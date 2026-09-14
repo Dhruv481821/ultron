@@ -1,0 +1,35 @@
+# Architecture Decision Record Index
+
+Status terms: **Accepted** is binding until superseded; **Provisional** requires experiment/review; **Deferred** intentionally has no current choice.
+
+## ADR-001: Local-first, single-user initial scope — Accepted
+
+**Context:** privacy and learning-oriented incremental delivery. **Alternatives:** hosted multi-tenant first; hybrid first. **Decision:** local persistence and single-user boundaries lead. **Reasoning:** reduces exposure and operational complexity. **Consequences:** deployment and collaboration features are deferred; schema retains ownership boundaries.
+
+## ADR-002: Policy gateway mediates all tool actions — Accepted
+
+**Context:** LLM output is untrusted and tools can cause side effects. **Alternatives:** direct function calling; per-tool ad hoc checks. **Decision:** a single deterministic gateway validates capability, scope, approval, and schema. **Consequences:** initial implementation is slower but auditable; direct model credentials are prohibited.
+
+## ADR-003: One orchestrated agent first — Accepted
+
+**Context:** multi-agent systems increase coordination and authority risks. **Alternatives:** role-based swarm. **Decision:** one agent with typed plans and isolated tool runners. **Consequences:** specialized agents need evidence and a new ADR.
+
+## ADR-004: TypeScript/Node + React; SQLite initially — Provisional
+
+**Context:** need maintainable, typed local implementation. **Alternatives:** Python backend; desktop-native stack; PostgreSQL from day one. **Decision:** evaluate TypeScript/Node, React, and SQLite through a minimal security prototype. **Consequences:** no dependency commitment until benchmark, threat review, and owner approval.
+
+## ADR-005: High-risk operations are blocked or just-in-time approved — Accepted
+
+**Context:** irreversible or external-account actions create disproportionate harm. **Alternatives:** broad persistent delegation. **Decision:** apply GREEN/YELLOW/RED/BLOCKED policy. Financial execution, privilege escalation, credential export, and disabling controls are BLOCKED. **Consequences:** convenience is deliberately limited; approval UX is core functionality.
+
+## ADR-006: ULTRON control system is separate from the LLM — Accepted
+
+**Context:** a model provider/model can change and must not become the application’s authority. **Alternatives:** provider-specific agent implementation; direct model-to-tool calls. **Decision:** ULTRON owns orchestration, memory, policy, approval, tools, execution boundaries, persistence, scheduling, audit, and UI; the LLM is reached only through a replaceable reasoning abstraction. **Consequences:** provider adapters require normalized contracts and consent/redaction; no model receives ambient system or account access.
+
+## ADR-007: Single-owner local MVP identity and audit chain — Accepted
+
+**Context:** the initial product is local-first and must avoid accidental enterprise scope while retaining traceability. **Alternatives:** multi-user/OIDC first; no local identity; claim immutable local audit storage. **Decision:** MVP binds actions to one local owner and uses an application-append-only, hash-chain tamper-evident audit log. **Consequences:** remote access, roles/tenancy, centralized identity, WORM storage, and enterprise observability are deferred; audit records never contain raw secrets.
+
+## ADR-008: MVP complexity boundary — Accepted
+
+**Context:** advanced resilience and containment controls are valuable but can block a safe first vertical slice if treated as prerequisites. **Alternatives:** enterprise-grade infrastructure before MVP; omit future controls entirely. **Decision:** retain deterministic policy, approval, audit, local OS restrictions, and mock/read-only tools in MVP; defer distributed tracing, circuit breakers, job leases, advanced DLP, dedicated capability-token infrastructure, hardened container/VM isolation, multi-user authorization, remote deployment, and enterprise observability. **Consequences:** any browser, terminal, computer-control, live integration, or remote deployment phase must pass an additional security/containment review before implementation.
