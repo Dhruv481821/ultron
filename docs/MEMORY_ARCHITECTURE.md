@@ -4,13 +4,13 @@ Memory serves the user, not model convenience. Store structured facts with owner
 
 Memory is canonical local data. A remote LLM receives only the minimum retrieved material the owner explicitly consents to transmit; semantic indexing and remote storage are deferred unless separately approved.
 
-| Layer | Purpose | Retention |
-|---|---|---|
-| Short-term context | active conversation/tool window | session or task end |
-| Working memory | current plan, constraints, checkpoints | task completion plus short review period |
-| Long-term structured | tasks, events, projects, people, preferences | user-controlled until deletion |
-| Semantic | indexed, user-approved knowledge snippets | policy-controlled, re-indexable |
-| Episodic | concise records of completed work and outcomes | limited, user-reviewable |
+| Layer                | Purpose                                        | Retention                                |
+| -------------------- | ---------------------------------------------- | ---------------------------------------- |
+| Short-term context   | active conversation/tool window                | session or task end                      |
+| Working memory       | current plan, constraints, checkpoints         | task completion plus short review period |
+| Long-term structured | tasks, events, projects, people, preferences   | user-controlled until deletion           |
+| Semantic             | indexed, user-approved knowledge snippets      | policy-controlled, re-indexable          |
+| Episodic             | concise records of completed work and outcomes | limited, user-reviewable                 |
 
 Core records include Task, Project, Event, Entity, Preference, MemoryItem, Source, and Correction. A memory item has content or encrypted reference, type, source, confidence, timestamps, access scope, sensitivity label, expiry, and supersedes relation. Semantic embeddings are an index, not canonical truth; canonical facts remain structured records with sources.
 

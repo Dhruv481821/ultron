@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+data/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+apps/**/test/**/*.js
+apps/**/test/**/*.d.ts
+apps/**/test/**/*.d.ts.map

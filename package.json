@@ -1,0 +1,38 @@
+{
+  "name": "ultron",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Local-first ULTRON foundation",
+  "engines": {
+    "node": ">=24.0.0",
+    "npm": ">=11.0.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces",
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @ultron/api\" \"npm run dev -w @ultron/web\"",
+    "dev:api": "npm run dev -w @ultron/api",
+    "dev:web": "npm run dev -w @ultron/web",
+    "test": "npm run test --workspaces",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -b",
+    "start": "npm run start -w @ultron/api"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "@types/node": "^24.0.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.24.0",
+    "eslint-config-prettier": "^10.1.1",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.29.0"
+  }
+}

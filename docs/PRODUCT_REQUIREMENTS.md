@@ -31,12 +31,12 @@ Non-functional requirements: secure defaults, graceful failure, accessible UI (W
 
 The definitions in [Autonomy and Permissions](AUTONOMY_AND_PERMISSIONS.md) are authoritative: **GREEN** actions are non-sensitive, read-only or locally generated drafts and may run automatically within scope; **YELLOW** actions are bounded, reversible local changes or approved read-only syncs and require a preconfigured scope plus enhanced logging; **RED** actions create an external side effect, materially alter data/policy, grant access, send/publish/share/delete, or control a browser/computer and require exact just-in-time owner approval; **BLOCKED** actions (including financial transactions, credential export, self-privilege grant, disabling controls, and destructive OS commands) are never autonomously executable. An uncertain class is RED until the owner decides, and may not execute.
 
-| Stage | Included | Excluded |
-|---|---|---|
-| MVP | single-owner local workspace; tasks; bounded chat/planning; provider abstraction; local authorization; audit log; mock or read-only tool contracts; approval framework | live accounts, browser control, background autonomy, enterprise identity/observability |
-| V1 | approved integrations, scheduling, encrypted secrets, memory management, selected read/write tools | computer control, unsupervised publishing/payments |
-| V2 | browser sessions, user-configured workflows, richer integrations, optional remote deployment | unrestricted OS or account delegation |
-| Long-term | multi-step autonomy, commercial multi-user capability, specialized workflows | removal of approval/policy boundaries |
+| Stage     | Included                                                                                                                                                               | Excluded                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| MVP       | single-owner local workspace; tasks; bounded chat/planning; provider abstraction; local authorization; audit log; mock or read-only tool contracts; approval framework | live accounts, browser control, background autonomy, enterprise identity/observability |
+| V1        | approved integrations, scheduling, encrypted secrets, memory management, selected read/write tools                                                                     | computer control, unsupervised publishing/payments                                     |
+| V2        | browser sessions, user-configured workflows, richer integrations, optional remote deployment                                                                           | unrestricted OS or account delegation                                                  |
+| Long-term | multi-step autonomy, commercial multi-user capability, specialized workflows                                                                                           | removal of approval/policy boundaries                                                  |
 
 ## Constraints and assumptions
 

@@ -1,0 +1,23 @@
+{
+  "name": "@ultron/api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "typecheck": "tsc -b --pretty false"
+  },
+  "dependencies": {
+    "@ultron/contracts": "*",
+    "dotenv": "^16.5.0",
+    "fastify": "^5.3.2",
+    "zod": "^3.24.3"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "vitest": "^3.1.2"
+  }
+}

@@ -27,11 +27,11 @@ This diagram supersedes the earlier overview diagram below where they differ.
 
 ## MVP complexity boundary (authoritative)
 
-| Classification | Components |
-|---|---|
-| MVP required | owner UI/stop; local owner identity; orchestrator; LLM abstraction; local persistence; task/working-memory state; tool registry; deterministic policy/approval check; read-only/mock bounded runner; append-only tamper-evident audit chain; local structured logs |
-| MVP deferred | live integrations, browser/computer control, background scheduling, encrypted external credentials, remote access, semantic index, write-capable tools, stronger process/container sandboxing |
-| Future / scale | multi-user roles/tenancy, OIDC, remote deployment, distributed tracing, circuit breakers, job leases, enterprise DLP, advanced capability-token service, SIEM/centralized observability |
+| Classification | Components                                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| MVP required   | owner UI/stop; local owner identity; orchestrator; LLM abstraction; local persistence; task/working-memory state; tool registry; deterministic policy/approval check; read-only/mock bounded runner; append-only tamper-evident audit chain; local structured logs |
+| MVP deferred   | live integrations, browser/computer control, background scheduling, encrypted external credentials, remote access, semantic index, write-capable tools, stronger process/container sandboxing                                                                      |
+| Future / scale | multi-user roles/tenancy, OIDC, remote deployment, distributed tracing, circuit breakers, job leases, enterprise DLP, advanced capability-token service, SIEM/centralized observability                                                                            |
 
 The MVP runner has no ambient secret access and uses OS-level path/network restrictions where available. Stronger isolated runtime containment is a prerequisite for browser, terminal, or computer control, not for read-only mock tools.
 

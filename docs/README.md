@@ -26,17 +26,17 @@ Security and permission documents override convenience-oriented designs. Product
 
 ## Documentation map
 
-| Document | Purpose |
-|---|---|
-| PRODUCT_REQUIREMENTS | Scope, users, phased outcomes |
-| SYSTEM_ARCHITECTURE | Component boundaries and flows |
-| TECHNICAL_ARCHITECTURE | Technology evaluation |
-| SECURITY_ARCHITECTURE | Threats and mandatory controls |
-| AUTONOMY_AND_PERMISSIONS | Action authority and approval policy |
-| AGENT_ARCHITECTURE / MEMORY_ARCHITECTURE / TOOL_SYSTEM | Core AI subsystem designs |
-| DATA_ARCHITECTURE / API_ARCHITECTURE / INTEGRATION_STRATEGY | Contracts and persistence |
-| DEVELOPMENT_STANDARDS / TESTING_STRATEGY | Engineering quality gates |
-| ROADMAP / DECISIONS | Sequencing and recorded choices |
-| AI_AGENT_INSTRUCTIONS | Operating contract for future agents |
+| Document                                                    | Purpose                              |
+| ----------------------------------------------------------- | ------------------------------------ |
+| PRODUCT_REQUIREMENTS                                        | Scope, users, phased outcomes        |
+| SYSTEM_ARCHITECTURE                                         | Component boundaries and flows       |
+| TECHNICAL_ARCHITECTURE                                      | Technology evaluation                |
+| SECURITY_ARCHITECTURE                                       | Threats and mandatory controls       |
+| AUTONOMY_AND_PERMISSIONS                                    | Action authority and approval policy |
+| AGENT_ARCHITECTURE / MEMORY_ARCHITECTURE / TOOL_SYSTEM      | Core AI subsystem designs            |
+| DATA_ARCHITECTURE / API_ARCHITECTURE / INTEGRATION_STRATEGY | Contracts and persistence            |
+| DEVELOPMENT_STANDARDS / TESTING_STRATEGY                    | Engineering quality gates            |
+| ROADMAP / DECISIONS                                         | Sequencing and recorded choices      |
+| AI_AGENT_INSTRUCTIONS                                       | Operating contract for future agents |
 
 Developers and coding agents must read this index, the relevant requirements, security, and permission documents before modifying code.

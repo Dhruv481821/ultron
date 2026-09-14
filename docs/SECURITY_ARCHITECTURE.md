@@ -18,12 +18,12 @@ Prompt injection is data, never authority: isolate instructions from retrieved c
 
 ## Action policy
 
-| Class | Examples | Rule |
-|---|---|---|
-| GREEN | local read of owner-selected non-sensitive record; local draft generation | automatic within registered scope and logs |
-| YELLOW | reversible local edit; approved read-only sync; low-risk query | preconfigured narrow scope and enhanced logs |
-| RED | send/publish/share/delete; OAuth grant; material data/policy change; filesystem write outside workspace; browser/computer control | explicit just-in-time owner approval with exact parameters |
-| BLOCKED | financial transactions, credential export, disabling audit/policy, self-granting privileges, destructive OS commands | autonomous agent may never execute |
+| Class   | Examples                                                                                                                          | Rule                                                       |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| GREEN   | local read of owner-selected non-sensitive record; local draft generation                                                         | automatic within registered scope and logs                 |
+| YELLOW  | reversible local edit; approved read-only sync; low-risk query                                                                    | preconfigured narrow scope and enhanced logs               |
+| RED     | send/publish/share/delete; OAuth grant; material data/policy change; filesystem write outside workspace; browser/computer control | explicit just-in-time owner approval with exact parameters |
+| BLOCKED | financial transactions, credential export, disabling audit/policy, self-granting privileges, destructive OS commands              | autonomous agent may never execute                         |
 
 These action classes are defined jointly with, and defer to, [Autonomy and Permissions](AUTONOMY_AND_PERMISSIONS.md). If classification is uncertain, dispatch is denied pending owner decision; it is never treated as GREEN or YELLOW.
 

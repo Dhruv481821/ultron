@@ -1,0 +1,22 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #e8edf7;
+  background: #101827;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 42rem;
+  margin: 12vh auto;
+  padding: 2rem;
+  border: 1px solid #334155;
+  border-radius: 0.75rem;
+  background: #172033;
+}
+h1 {
+  margin-top: 0;
+}
+p {
+  line-height: 1.5;
+}
