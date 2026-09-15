@@ -49,3 +49,31 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 **Reasoning:** Keeps Phase 1 acceptance criteria (bounded answers, no tool execution) testable and auditable at a single boundary. Dependency injection lets any `LLMProvider` be substituted — including test doubles — without changing orchestration logic. Separating prompt construction into its own module makes the security boundary explicit and independently testable. A minimal interface defers planning loops, memory retrieval, tool dispatch, and agent sub-roles to later phases without blocking the current deliverable.
 
 **Consequences:** Tool execution, memory retrieval, autonomous planning, policy/approval checks, and multi-step loops are not present and must not be added here without a new ADR and the relevant phase security gates passing. The `MAX_INPUT_LENGTH` constant (4000 characters) and the system preamble are intentional product decisions; changes to either require review. The `OrchestrationErrorCode` type extends `LLMErrorCode` with `invalid_input`; future orchestration-specific codes must be added here, not to `LLMErrorCode`.
+
+## ADR-011: Tool registry and policy gateway as the controlled execution boundary — Accepted
+
+**Context:** Phase 2 requires establishing the architecture through which ULTRON can eventually propose and execute tools safely. The critical non-negotiable constraint from ADR-002, ADR-005, and ADR-006 is that the LLM must never directly execute code or call tools; it may only produce bounded reasoning artifacts. Without a formal, tested boundary between LLM output and tool execution, any future tool capability would have no reliable security control point.
+
+**Problem with direct LLM tool execution:** If the orchestrator passed LLM output directly to a tool executor, the model could fabricate tool names, supply executable code as arguments, escalate risk classification by claiming a tool is safe, or cause financial or destructive side effects without owner review. LLM output is untrusted data, never an authority.
+
+**Decision:** Introduce `apps/api/src/tools/` as a dedicated, security-critical module with five independent boundaries wired together:
+
+1. **ToolRegistry** — application-owned map of trusted `ToolDefinition` records, frozen on insertion. The LLM cannot register, modify, or override a definition or its risk classification. Only application startup code may call `register()`.
+
+2. **PolicyGateway** — a pure, deterministic function of the tool's registered `RiskClassification`. GREEN → ALLOW; YELLOW/RED → REQUIRE_APPROVAL; BLOCKED → BLOCK; unknown → BLOCK (fail closed). No LLM-generated claim, runtime argument, or user-supplied string influences this decision.
+
+3. **PermissionGateway** — an in-memory approval boundary. `grant()` may only be called through a trusted application path; it must never be called as a consequence of LLM output. BLOCKED actions cannot be approved regardless of any grant. Missing approval fails closed.
+
+4. **AuditService** — an append-only in-memory event store. Every tool action that reaches the policy boundary is recorded regardless of outcome. No update or delete operation is exposed. Records contain no credentials, secrets, raw tokens, or unrestricted prompt content.
+
+5. **ToolRunner** — the single entry point for tool execution. Enforces a strict seven-step pipeline: resolve from registry → validate arguments → evaluate policy → check approval → record pre-execution audit → execute registered implementation → record outcome. The implementation is provided by application code, never by LLM output. Failures at any step fail closed.
+
+**Fake/simulation tools:** One `system.echo` tool (GREEN, no side effects) proves the complete pipeline end-to-end. One `finance.transfer` definition (BLOCKED, no implementation) proves financial tools are unconditionally blocked at the policy layer before any implementation is ever reached.
+
+**BLOCKED financial actions:** Financial transactions, payments, money movement, and equivalent operations must always carry `BLOCKED` classification. The policy gateway returns `BLOCK` without consulting approval state, and the runner throws `policy_blocked` before reaching any implementation. Tests verify this with `finance.transfer`.
+
+**Orchestrator integration:** The orchestrator (`apps/api/src/orchestrator/`) was not modified. Its current contract is bounded text-generation with no tool proposal or execution concept. Adding tool-proposal wiring to the orchestrator at this stage would require speculative abstractions not yet supported by the existing design. The tool system stands as an independently tested security boundary; integration with the orchestrator's planning loop is deferred to a later phase.
+
+**No HTTP endpoint for tool execution:** No `POST /v1/tools/execute` or equivalent endpoint was added. The tool runner is tested directly. Exposing a general-purpose tool execution endpoint before the orchestrator has a tool-proposal concept and before the approval UX exists would create an unapproved attack surface.
+
+**Consequences:** Real tool implementations (filesystem, browser, email, integrations) must not be added without passing the Phase 2–4 security gates defined in `ROADMAP.md`. The approval boundary (`PermissionGateway`) is in-memory only; persistent grants are deferred per ADR-008. The audit store is in-memory; tamper-evident hash-chain persistence is deferred. Single-use capability tokens and hardened container/VM sandboxing are future controls. The `RiskClassification` type, `PolicyDecision` type, and all tool contract types in `@ultron/contracts` are the authoritative shared contract for any future tool integration.
