@@ -248,3 +248,90 @@ export interface ToolAuditEvent {
   /** Correlation identifier linking related events. */
   correlationId: string;
 }
+
+// ---------------------------------------------------------------------------
+// Tool capability and proposal contracts
+// ---------------------------------------------------------------------------
+
+/**
+ * A read-only, safe projection of a registered ToolDefinition.
+ *
+ * This is the only representation of tool metadata that should be shared with
+ * model reasoning or external consumers. It contains no implementation
+ * references, no module paths, no credentials, no secrets, and no internal
+ * application state.
+ *
+ * The values here are derived from the trusted ToolRegistry. The LLM may read
+ * capability metadata to understand which tools exist but must never be able
+ * to register tools, modify their metadata, or alter their riskClassification
+ * through this contract.
+ */
+export interface ToolCapability {
+  /** Stable unique identifier for this tool. Read-only; sourced from the registry. */
+  readonly id: string;
+  /** Human-readable tool name. */
+  readonly name: string;
+  /** Short description of what the tool does. Safe to display or log. */
+  readonly description: string;
+  /**
+   * Risk classification from trusted application metadata.
+   * This value is sourced from the ToolDefinition registered by application
+   * code. It must never be supplied or overridden by LLM output or proposal data.
+   */
+  readonly riskClassification: RiskClassification;
+  /**
+   * JSON Schema object describing accepted input arguments.
+   * Shared so consumers know which arguments a tool requires.
+   */
+  readonly inputSchema: Record<string, unknown>;
+  /** Human-readable description of the tool output. */
+  readonly outputDescription: string;
+}
+
+/**
+ * An untrusted tool invocation proposal.
+ *
+ * A ToolProposal represents intent — typically derived from LLM reasoning or
+ * application logic — about which tool should be called and with what
+ * arguments. It is UNTRUSTED input that must be validated by the application
+ * before it can produce a ToolInvocation.
+ *
+ * SECURITY CONTRACT:
+ * - A ToolProposal is NOT authoritative.
+ * - It must NOT contain a risk classification field. Risk is always sourced
+ *   from the registered ToolDefinition, never from proposal data.
+ * - It must NOT contain an implementation, function reference, module path,
+ *   executable code, filesystem path, credential, token, or permission grant.
+ * - It must NOT be passed directly to the ToolRunner.
+ * - It MUST be validated by a ProposalValidator before producing a ToolInvocation.
+ * - An unknown toolId must cause validation to fail closed.
+ */
+export interface ToolProposal {
+  /**
+   * Unique identifier for this proposal instance.
+   * Must be a non-empty string; validated before use.
+   */
+  proposalId: string;
+  /**
+   * The tool the proposer intends to invoke.
+   * Must match a registered ToolDefinition.id; validated before use.
+   * The LLM may not fabricate a tool ID that causes an unregistered tool to run.
+   */
+  toolId: string;
+  /**
+   * Arguments intended for the tool.
+   * Must conform to the registered ToolDefinition.inputSchema after validation.
+   * Arguments are treated as untrusted data until validated.
+   */
+  arguments: Record<string, unknown>;
+}
+
+/**
+ * Typed error codes for ToolProposal validation failures.
+ */
+export type ProposalValidationErrorCode =
+  | 'invalid_proposal_id' // proposalId is missing, empty, or not a string
+  | 'invalid_tool_id' // toolId is missing, empty, or not a string
+  | 'unknown_tool' // toolId does not match any registered ToolDefinition
+  | 'missing_required_argument' // a required argument is absent from the proposal
+  | 'invalid_argument_type'; // an argument value does not match the expected schema type
