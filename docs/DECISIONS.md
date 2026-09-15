@@ -77,3 +77,26 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 **No HTTP endpoint for tool execution:** No `POST /v1/tools/execute` or equivalent endpoint was added. The tool runner is tested directly. Exposing a general-purpose tool execution endpoint before the orchestrator has a tool-proposal concept and before the approval UX exists would create an unapproved attack surface.
 
 **Consequences:** Real tool implementations (filesystem, browser, email, integrations) must not be added without passing the Phase 2–4 security gates defined in `ROADMAP.md`. The approval boundary (`PermissionGateway`) is in-memory only; persistent grants are deferred per ADR-008. The audit store is in-memory; tamper-evident hash-chain persistence is deferred. Single-use capability tokens and hardened container/VM sandboxing are future controls. The `RiskClassification` type, `PolicyDecision` type, and all tool contract types in `@ultron/contracts` are the authoritative shared contract for any future tool integration.
+
+
+## ADR-012: Tool capability and proposal boundary — Accepted
+
+**Context:** Phase 2B requires a formal boundary between untrusted future LLM-generated tool proposals and the trusted tool execution system established by ADR-011. The LLM must never determine tool authority, risk classification, or execution policy. A proposal is untrusted input and must be validated before it can become a tool invocation.
+
+**Problem:** Without an explicit capability and proposal boundary, future orchestrator integration could accidentally expose the full tool registry, allow fabricated tool definitions, permit invalid arguments, or allow LLM output to influence risk classification or execution authority.
+
+**Decision:** Introduce a read-only capability projection and a validated tool-proposal boundary in `apps/api/src/tools/`.
+
+1. **Capability projection** exposes only safe metadata from the trusted `ToolRegistry`: tool ID, name, description, risk classification, input schema, and output description. The projection cannot register, modify, or execute tools.
+
+2. **Tool proposals** are untrusted data containing only a proposal ID, trusted tool ID, and arguments. Proposal data cannot define or override a tool's risk classification, implementation, permissions, or policy.
+
+3. **Proposal validation** resolves the referenced tool only through the application-owned `ToolRegistry` and validates arguments against the registered tool definition. Unknown tools and invalid arguments are rejected.
+
+4. **Invocation conversion** converts a validated proposal into the existing `ToolInvocation` contract. The resulting invocation remains subject to the existing `PolicyGateway`, `PermissionGateway`, `AuditService`, and `ToolRunner` established by ADR-011.
+
+5. **Risk authority remains application-owned.** Risk classification is always read from the trusted `ToolDefinition`; no LLM-generated field or proposal field can change it.
+
+6. **Orchestrator integration is deferred.** Phase 2B does not connect Ollama or the orchestrator to proposal generation, does not introduce an agent loop, and does not add real-world tools or a general-purpose HTTP execution endpoint.
+
+**Consequences:** Future LLM tool-calling can be integrated through a narrow, testable boundary without granting the model execution authority. Proposal validation becomes an explicit security control point. Real tools, automated proposal generation, persistent capability grants, capability tokens, sandboxing, and orchestrator planning-loop integration remain deferred until their respective security gates are satisfied.
