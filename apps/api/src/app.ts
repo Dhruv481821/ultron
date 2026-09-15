@@ -1,8 +1,17 @@
-import type { CreateTaskRequest, ServiceStatus, Task, TaskList } from '@ultron/contracts';
+import type {
+  CreateTaskRequest,
+  OrchestrateRequest,
+  OrchestrateResponse,
+  ServiceStatus,
+  Task,
+  TaskList
+} from '@ultron/contracts';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from './config.js';
 import { openDatabase, type DatabaseConnection } from './database.js';
+import { createLLMProvider } from './llm/index.js';
+import { createOrchestrator, MAX_INPUT_LENGTH, OrchestrationError } from './orchestrator/index.js';
 import { createTaskRepository } from './tasks.js';
 
 export interface UltronApp {
@@ -18,9 +27,19 @@ const createTaskSchema = z.object({
   description: z.string().max(5000, 'description must not exceed 5000 characters').optional()
 });
 
+const orchestrateSchema = z.object({
+  input: z
+    .string()
+    .min(1, 'input must not be empty')
+    .max(MAX_INPUT_LENGTH, `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`)
+    .refine((s) => s.trim().length > 0, 'input must not be whitespace only')
+});
+
 export function buildApp(config: AppConfig): UltronApp {
   const database: DatabaseConnection = openDatabase(config.databasePath);
   const tasks = createTaskRepository(database.db);
+  const llmProvider = createLLMProvider(config);
+  const orchestrator = createOrchestrator(llmProvider);
 
   const app = Fastify({
     logger: {
@@ -71,6 +90,54 @@ export function buildApp(config: AppConfig): UltronApp {
   app.get('/v1/tasks', async (): Promise<TaskList> => ({
     tasks: tasks.list()
   }));
+
+  app.post<{ Body: OrchestrateRequest }>(
+    '/v1/orchestrate',
+    async (request, reply): Promise<OrchestrateResponse> => {
+      const parsed = orchestrateSchema.safeParse(request.body);
+
+      if (!parsed.success) {
+        const details = parsed.error.issues.map((issue) => ({
+          field: issue.path.join('.') || 'input',
+          message: issue.message
+        }));
+
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: 'Request body is invalid.',
+            requestId: request.id,
+            details
+          }
+        });
+      }
+
+      try {
+        const result = await orchestrator.handle({ input: parsed.data.input });
+        return reply.status(200).send(result);
+      } catch (error) {
+        if (error instanceof OrchestrationError) {
+          const statusCode = error.code === 'invalid_input' ? 400 : 503;
+          return reply.status(statusCode).send({
+            error: {
+              code: error.code,
+              message: error.message,
+              requestId: request.id
+            }
+          });
+        }
+
+        request.log.error({ err: error }, 'Orchestration failed unexpectedly');
+        return reply.status(500).send({
+          error: {
+            code: 'internal_error',
+            message: 'The local service could not complete the request.',
+            requestId: request.id
+          }
+        });
+      }
+    }
+  );
 
   app.setErrorHandler((error, request, reply) => {
     const statusCode =

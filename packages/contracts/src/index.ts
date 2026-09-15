@@ -68,3 +68,40 @@ export type LLMErrorCode =
   | 'invalid_response' // provider response did not match the expected shape
   | 'empty_response' // provider returned no generated content
   | 'provider_not_configured'; // no LLM provider is configured (provider = 'none')
+
+// ---------------------------------------------------------------------------
+// Orchestration contracts
+// ---------------------------------------------------------------------------
+
+/**
+ * A bounded request to the orchestrator.
+ *
+ * Contains only the validated user input. The orchestrator is responsible for
+ * constructing the full prompt; no credentials, filesystem content, database
+ * state, or environment values may be included here.
+ */
+export interface OrchestrateRequest {
+  /** The user's input text. Must be non-empty and within the allowed length. */
+  input: string;
+}
+
+/**
+ * A normalised orchestration response.
+ *
+ * Exposes only the generated reply and the model that produced it.
+ * Raw provider shapes, internal state, and prompt content are never included.
+ */
+export interface OrchestrateResponse {
+  /** The model-generated reply to the user's input. */
+  reply: string;
+  /** The model identifier that produced this reply. */
+  model: string;
+}
+
+/**
+ * Typed error codes for orchestration failures.
+ *
+ * Includes all LLM provider error codes plus orchestration-specific codes.
+ * Safe for API consumers; never exposes stack traces, secrets, or internals.
+ */
+export type OrchestrationErrorCode = LLMErrorCode | 'invalid_input';
