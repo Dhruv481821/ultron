@@ -81,8 +81,12 @@ export function buildApp(config: AppConfig): UltronApp {
         ? error.statusCode
         : 500;
 
+    // Map 4xx parse/validation errors (including 415 Unsupported Media Type
+    // returned by Fastify when the request body cannot be parsed as JSON) to
+    // a uniform 400 validation_failed response so callers get a consistent
+    // error envelope regardless of content-type issues.
     if (statusCode >= 400 && statusCode < 500) {
-      return reply.status(statusCode).send({
+      return reply.status(400).send({
         error: {
           code: 'validation_failed',
           message: 'Request body could not be parsed.',

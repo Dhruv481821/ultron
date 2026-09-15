@@ -42,7 +42,7 @@ export function createTaskRepository(database: DatabaseSync): TaskRepository {
   const listStmt = database.prepare(
     `SELECT id, title, description, status, created_at, updated_at
      FROM tasks
-     ORDER BY created_at DESC, id DESC`
+     ORDER BY created_at DESC, rowid DESC`
   );
 
   return {
