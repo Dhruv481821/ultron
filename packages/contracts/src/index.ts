@@ -97,11 +97,7 @@ export interface OrchestrateRequest {
  * - 'proposal_invalid' — the model proposed an invalid or unrecognised tool call.
  */
 export type OrchestrationOutcome =
-  | 'text'
-  | 'tool_executed'
-  | 'approval_required'
-  | 'tool_blocked'
-  | 'proposal_invalid';
+  'text' | 'tool_executed' | 'approval_required' | 'tool_blocked' | 'proposal_invalid';
 
 /**
  * Safe metadata describing a tool invocation involved in an orchestration turn.

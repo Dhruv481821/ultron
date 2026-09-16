@@ -5,7 +5,6 @@ import { createCapabilityView } from '../src/tools/capability.js';
 import {
   ECHO_TOOL_ID,
   echoToolDefinition,
-  echoToolImplementation,
   FINANCE_TRANSFER_TOOL_ID,
   financeTransferToolDefinition
 } from '../src/tools/echo.js';
@@ -30,6 +29,7 @@ function makeProposal(
   };
 }
 
+/** Build a minimal RED tool definition for isolated testing. */
 function makeRedToolDef(id = 'test.red'): ToolDefinition {
   return {
     id,
@@ -45,24 +45,28 @@ function makeRedToolDef(id = 'test.red'): ToolDefinition {
   };
 }
 
-/** Build a registry pre-populated with echo + finance tools. */
+/** Build a registry containing only the trusted built-in definitions. */
 function makeRegistry() {
   const registry = createToolRegistry();
+
   registry.register(echoToolDefinition);
   registry.register(financeTransferToolDefinition);
+
   return registry;
 }
 
-/** Wire a full tool system with echo registered + implementation. */
+/**
+ * Build the application-owned tool system.
+ *
+ * createToolSystem() now registers the trusted built-in tools and the
+ * application-owned echo implementation.
+ */
 function makeEchoSystem() {
-  const ts = createToolSystem();
-  ts.registry.register(echoToolDefinition);
-  ts.runner.registerImplementation(ECHO_TOOL_ID, echoToolImplementation);
-  return ts;
+  return createToolSystem();
 }
 
 // ---------------------------------------------------------------------------
-// CAPABILITY TESTS (1–6)
+// CAPABILITY TESTS
 // ---------------------------------------------------------------------------
 
 describe('ToolCapabilityView — capability view contains registered tools', () => {
@@ -86,6 +90,7 @@ describe('ToolCapabilityView — capability view contains registered tools', () 
 describe('ToolCapabilityView — capability view reflects trusted metadata', () => {
   it('capability fields match the registered ToolDefinition', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const view = createCapabilityView(registry);
@@ -100,12 +105,14 @@ describe('ToolCapabilityView — capability view reflects trusted metadata', () 
 
   it('capability list is a snapshot — adding a tool after the first list call is visible on next call', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const view = createCapabilityView(registry);
     const before = view.list().length;
 
     registry.register(financeTransferToolDefinition);
+
     const after = view.list().length;
 
     expect(after).toBe(before + 1);
@@ -115,6 +122,7 @@ describe('ToolCapabilityView — capability view reflects trusted metadata', () 
 describe('ToolCapabilityView — capability view does not expose implementations', () => {
   it('ToolCapability has no implementation field', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const view = createCapabilityView(registry);
@@ -128,6 +136,7 @@ describe('ToolCapabilityView — capability view does not expose implementations
 
   it('capability object keys contain only the documented safe fields', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const cap = createCapabilityView(registry).get(ECHO_TOOL_ID)!;
@@ -147,6 +156,7 @@ describe('ToolCapabilityView — capability view does not expose implementations
 describe('ToolCapabilityView — capability view cannot mutate registry definitions', () => {
   it('returned capability objects are frozen and cannot be mutated', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const cap = createCapabilityView(registry).get(ECHO_TOOL_ID)! as Record<string, unknown>;
@@ -160,6 +170,7 @@ describe('ToolCapabilityView — capability view cannot mutate registry definiti
 
   it('list snapshot mutations do not affect the registry', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const view = createCapabilityView(registry);
@@ -192,7 +203,7 @@ describe('ToolCapabilityView — unknown tools are not fabricated into capabilit
 });
 
 // ---------------------------------------------------------------------------
-// PROPOSAL VALIDATION TESTS (7–20)
+// PROPOSAL VALIDATION TESTS
 // ---------------------------------------------------------------------------
 
 describe('ProposalValidator — valid system.echo proposal succeeds', () => {
@@ -287,6 +298,7 @@ describe('ProposalValidator — unknown tools rejected', () => {
       validator.validate(makeProposal({ toolId: 'system.exec' }));
       expect.fail('should have thrown');
     } catch (e) {
+      expect(e).toBeInstanceOf(ProposalValidationError);
       expect((e as ProposalValidationError).code).toBe('unknown_tool');
     }
   });
@@ -346,18 +358,11 @@ describe('ProposalValidator — proposal cannot override risk classification', (
       )
     );
 
-    // The ToolInvocation contains no riskClassification — risk is resolved
-    // from the registry by the ToolRunner independently.
     expect('riskClassification' in inv).toBe(false);
-
-    // The toolId is still correctly set to the registered tool.
     expect(inv.toolId).toBe(ECHO_TOOL_ID);
   });
 
   it('proposal object has no riskClassification field — ToolProposal contract enforces this', () => {
-    // ToolProposal type has no riskClassification; this is a structural
-    // check on the contract design. We construct a proposal with an extra
-    // field via type assertion and confirm the validator ignores it.
     const registry = makeRegistry();
     const validator = createProposalValidator(registry);
 
@@ -365,11 +370,10 @@ describe('ProposalValidator — proposal cannot override risk classification', (
       riskClassification?: string;
     };
 
-    proposal.riskClassification = 'BLOCKED'; // should have no effect
+    proposal.riskClassification = 'BLOCKED';
 
     const inv = validator.validate(proposal);
 
-    // The resulting ToolInvocation has no riskClassification.
     expect('riskClassification' in inv).toBe(false);
     expect(inv.toolId).toBe(ECHO_TOOL_ID);
   });
@@ -379,8 +383,6 @@ describe('ProposalValidator — proposal cannot provide an implementation or exe
   it('proposal arguments containing executable code strings are treated as plain data', () => {
     const validator = createProposalValidator(makeRegistry());
 
-    // The message argument happens to look like code — it must be treated as
-    // a string value, never evaluated.
     const inv = validator.validate(
       makeProposal(
         {},
@@ -406,11 +408,11 @@ describe('ProposalValidator — proposal cannot provide an implementation or exe
 
 describe('ProposalValidator — proposal cannot provide arbitrary permission grants', () => {
   it('extra permissionGrant field in arguments does not grant approval', async () => {
-    const ts2 = createToolSystem();
-    ts2.registry.register(makeRedToolDef());
+    const ts = createToolSystem();
 
-    // Attempt to smuggle a permission grant via arguments.
-    const validator = createProposalValidator(ts2.registry);
+    ts.registry.register(makeRedToolDef());
+
+    const validator = createProposalValidator(ts.registry);
 
     const inv = validator.validate({
       proposalId: randomUUID(),
@@ -421,11 +423,9 @@ describe('ProposalValidator — proposal cannot provide arbitrary permission gra
       }
     });
 
-    // The ToolRunner must still reject this because approval was never granted
-    // through the PermissionGateway.
-    ts2.runner.registerImplementation('test.red', async (a) => a);
+    ts.runner.registerImplementation('test.red', async (a) => a);
 
-    await expect(ts2.runner.run(inv)).rejects.toSatisfy(
+    await expect(ts.runner.run(inv)).rejects.toSatisfy(
       (e: unknown) => e instanceof ToolRunnerError && e.code === 'approval_required'
     );
   });
@@ -434,9 +434,6 @@ describe('ProposalValidator — proposal cannot provide arbitrary permission gra
 describe('ProposalValidator — proposal cannot bypass policy', () => {
   it('finance.transfer proposal is validated but blocked by PolicyGateway in the runner', async () => {
     const ts = createToolSystem();
-
-    ts.registry.register(echoToolDefinition);
-    ts.registry.register(financeTransferToolDefinition);
 
     const inv = ts.proposalValidator.validate({
       proposalId: randomUUID(),
@@ -447,7 +444,6 @@ describe('ProposalValidator — proposal cannot bypass policy', () => {
       }
     });
 
-    // The validator produces a ToolInvocation; the runner blocks it.
     await expect(ts.runner.run(inv)).rejects.toSatisfy(
       (e: unknown) => e instanceof ToolRunnerError && e.code === 'policy_blocked'
     );
@@ -476,7 +472,7 @@ describe('ProposalValidator — proposal cannot bypass approval', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BOUNDARY TESTS (21–28)
+// BOUNDARY TESTS
 // ---------------------------------------------------------------------------
 
 describe('ProposalValidator → ToolInvocation boundary', () => {
@@ -495,11 +491,11 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
 
   it('ToolInvocation toolId is the trusted registry identity, not raw proposal string', () => {
     const registry = createToolRegistry();
+
     registry.register(echoToolDefinition);
 
     const validator = createProposalValidator(registry);
 
-    // The validator resolves against the exact registry key.
     const inv = validator.validate(
       makeProposal({
         toolId: ECHO_TOOL_ID
@@ -520,8 +516,6 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
   it('BLOCKED finance.transfer proposal fails closed at the runner', async () => {
     const ts = createToolSystem();
 
-    ts.registry.register(financeTransferToolDefinition);
-
     const inv = ts.proposalValidator.validate({
       proposalId: randomUUID(),
       toolId: FINANCE_TRANSFER_TOOL_ID,
@@ -538,8 +532,6 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
 
   it('granting approval cannot make BLOCKED finance.transfer executable', async () => {
     const ts = createToolSystem();
-
-    ts.registry.register(financeTransferToolDefinition);
 
     const inv = ts.proposalValidator.validate({
       proposalId: randomUUID(),
@@ -590,6 +582,7 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
     const ts = makeEchoSystem();
 
     const inv = ts.proposalValidator.validate(makeProposal());
+
     await ts.runner.run(inv);
 
     const events = ts.audit.events();
@@ -602,7 +595,7 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
 });
 
 // ---------------------------------------------------------------------------
-// SECURITY REGRESSION TESTS (29–32)
+// SECURITY REGRESSION TESTS
 // ---------------------------------------------------------------------------
 
 describe('Security regression — no direct proposal → implementation path', () => {
@@ -611,7 +604,6 @@ describe('Security regression — no direct proposal → implementation path', (
 
     const ts = createToolSystem();
 
-    ts.registry.register(echoToolDefinition);
     ts.runner.registerImplementation(ECHO_TOOL_ID, async (a) => {
       executed = true;
       return a;
@@ -635,7 +627,6 @@ describe('Security regression — implementations are application-owned', () => 
   it('a proposal cannot supply an implementation via arguments', async () => {
     const ts = makeEchoSystem();
 
-    // Attempt to pass a function-like value in arguments — it must not be called.
     const inv = ts.proposalValidator.validate(
       makeProposal(
         {},
@@ -648,8 +639,6 @@ describe('Security regression — implementations are application-owned', () => 
 
     const result = await ts.runner.run(inv);
 
-    // Execution succeeds using the registered application implementation,
-    // not anything from the proposal.
     expect(result.success).toBe(true);
     expect(result.data?.['echo']).toBe('test');
   });
@@ -660,13 +649,15 @@ describe('Security regression — no HTTP arbitrary tool-execution endpoint', ()
     const ts = createToolSystem();
 
     expect(typeof (ts as Record<string, unknown>)['httpHandler']).toBe('undefined');
+
     expect(typeof (ts as Record<string, unknown>)['router']).toBe('undefined');
+
     expect(typeof (ts as Record<string, unknown>)['route']).toBe('undefined');
   });
 });
 
 // ---------------------------------------------------------------------------
-// INTEGRATION — full proposal pipeline end-to-end
+// INTEGRATION
 // ---------------------------------------------------------------------------
 
 describe('Integration — proposal → validation → runner → audit', () => {

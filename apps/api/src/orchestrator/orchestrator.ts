@@ -8,10 +8,7 @@ import { z } from 'zod';
 import { LLMProviderError, type LLMProvider } from '../llm/provider.js';
 import { OrchestrationError } from './errors.js';
 import { buildPrompt } from './prompt.js';
-import {
-  ProposalValidationError,
-  type ProposalValidator
-} from '../tools/proposal.js';
+import { ProposalValidationError, type ProposalValidator } from '../tools/proposal.js';
 import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 
 // ---------------------------------------------------------------------------
@@ -25,10 +22,7 @@ const inputSchema = z.object({
   input: z
     .string()
     .min(1, 'input must not be empty')
-    .max(
-      MAX_INPUT_LENGTH,
-      `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`
-    )
+    .max(MAX_INPUT_LENGTH, `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`)
     .refine((s) => s.trim().length > 0, 'input must not be whitespace only')
 });
 
@@ -102,12 +96,8 @@ function buildToolResultMetadata(result: ToolResult): ToolResult {
     invocationId: result.invocationId,
     success: result.success,
     ...(result.data !== undefined ? { data: result.data } : {}),
-    ...(result.errorCode !== undefined
-      ? { errorCode: result.errorCode }
-      : {}),
-    ...(result.errorMessage !== undefined
-      ? { errorMessage: result.errorMessage }
-      : {})
+    ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
+    ...(result.errorMessage !== undefined ? { errorMessage: result.errorMessage } : {})
   };
 }
 

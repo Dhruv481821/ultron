@@ -78,7 +78,6 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 
 **Consequences:** Real tool implementations (filesystem, browser, email, integrations) must not be added without passing the Phase 2–4 security gates defined in `ROADMAP.md`. The approval boundary (`PermissionGateway`) is in-memory only; persistent grants are deferred per ADR-008. The audit store is in-memory; tamper-evident hash-chain persistence is deferred. Single-use capability tokens and hardened container/VM sandboxing are future controls. The `RiskClassification` type, `PolicyDecision` type, and all tool contract types in `@ultron/contracts` are the authoritative shared contract for any future tool integration.
 
-
 ## ADR-012: Tool capability and proposal boundary — Accepted
 
 **Context:** Phase 2B requires a formal boundary between untrusted future LLM-generated tool proposals and the trusted tool execution system established by ADR-011. The LLM must never determine tool authority, risk classification, or execution policy. A proposal is untrusted input and must be validated before it can become a tool invocation.

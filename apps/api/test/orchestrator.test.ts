@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  GenerateRequest,
-  GenerateResponse,
-  OrchestrateResponse
-} from '@ultron/contracts';
+import type { GenerateRequest, GenerateResponse, OrchestrateResponse } from '@ultron/contracts';
 import type { LLMProvider } from '../src/llm/provider.js';
 import { LLMProviderError } from '../src/llm/provider.js';
 import { buildApp, type UltronApp } from '../src/app.js';
@@ -28,10 +24,7 @@ function makeTestConfig() {
 }
 
 /** A fake LLMProvider that always resolves successfully. */
-function makeSuccessProvider(
-  text = 'A helpful reply',
-  model = 'test-model'
-): LLMProvider {
+function makeSuccessProvider(text = 'A helpful reply', model = 'test-model'): LLMProvider {
   return {
     generate(): Promise<GenerateResponse> {
       return Promise.resolve({ text, model });
@@ -110,8 +103,7 @@ describe('createOrchestrator — input validation', () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
 
     await expect(orchestrator.handle({ input: '' })).rejects.toSatisfy(
-      (e: unknown) =>
-        e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
@@ -119,8 +111,7 @@ describe('createOrchestrator — input validation', () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
 
     await expect(orchestrator.handle({ input: '   ' })).rejects.toSatisfy(
-      (e: unknown) =>
-        e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
@@ -128,8 +119,7 @@ describe('createOrchestrator — input validation', () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
 
     await expect(orchestrator.handle({ input: '\t\n' })).rejects.toSatisfy(
-      (e: unknown) =>
-        e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
@@ -138,8 +128,7 @@ describe('createOrchestrator — input validation', () => {
     const oversize = 'a'.repeat(MAX_INPUT_LENGTH + 1);
 
     await expect(orchestrator.handle({ input: oversize })).rejects.toSatisfy(
-      (e: unknown) =>
-        e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
@@ -268,9 +257,7 @@ describe('createOrchestrator — prompt construction', () => {
 
 describe('createOrchestrator — success', () => {
   it('returns reply, model, and text outcome from provider response', async () => {
-    const orchestrator = createOrchestrator(
-      makeSuccessProvider('Hello there', 'llama3.2')
-    );
+    const orchestrator = createOrchestrator(makeSuccessProvider('Hello there', 'llama3.2'));
 
     const result = await orchestrator.handle({ input: 'Hi' });
 
@@ -354,9 +341,7 @@ describe('createOrchestrator — tool proposal detection', () => {
       riskClassification: 'GREEN'
     });
 
-    const orchestrator = createOrchestrator(
-      makeSuccessProvider(response, 'test-model')
-    );
+    const orchestrator = createOrchestrator(makeSuccessProvider(response, 'test-model'));
 
     const result = await orchestrator.handle({
       input: 'test'
@@ -376,9 +361,7 @@ describe('createOrchestrator — tool proposal detection', () => {
       }
     });
 
-    const orchestrator = createOrchestrator(
-      makeSuccessProvider(response, 'test-model')
-    );
+    const orchestrator = createOrchestrator(makeSuccessProvider(response, 'test-model'));
 
     const result = await orchestrator.handle({
       input: 'test'
@@ -405,9 +388,7 @@ describe('createOrchestrator — tool proposal detection', () => {
       credential: 'secret-token'
     });
 
-    const orchestrator = createOrchestrator(
-      makeSuccessProvider(response, 'test-model')
-    );
+    const orchestrator = createOrchestrator(makeSuccessProvider(response, 'test-model'));
 
     const result = await orchestrator.handle({
       input: 'test'
@@ -437,11 +418,8 @@ describe('createOrchestrator — provider error mapping', () => {
     it(`maps LLMProviderError(${code}) to OrchestrationError with same code`, async () => {
       const orchestrator = createOrchestrator(makeFailingProvider(code));
 
-      await expect(
-        orchestrator.handle({ input: 'hello' })
-      ).rejects.toSatisfy(
-        (e: unknown) =>
-          e instanceof OrchestrationError && e.code === code
+      await expect(orchestrator.handle({ input: 'hello' })).rejects.toSatisfy(
+        (e: unknown) => e instanceof OrchestrationError && e.code === code
       );
     });
   }
@@ -457,12 +435,8 @@ describe('createOrchestrator — provider error mapping', () => {
 
     const orchestrator = createOrchestrator(provider);
 
-    await expect(
-      orchestrator.handle({ input: 'hello' })
-    ).rejects.toSatisfy(
-      (e: unknown) =>
-        e instanceof OrchestrationError &&
-        e.code === 'provider_unavailable'
+    await expect(orchestrator.handle({ input: 'hello' })).rejects.toSatisfy(
+      (e: unknown) => e instanceof OrchestrationError && e.code === 'provider_unavailable'
     );
   });
 
@@ -492,15 +466,11 @@ describe('createOrchestrator — provider error mapping', () => {
 
 describe('OrchestrationError', () => {
   it('is an instance of Error', () => {
-    expect(
-      new OrchestrationError('invalid_input', 'bad')
-    ).toBeInstanceOf(Error);
+    expect(new OrchestrationError('invalid_input', 'bad')).toBeInstanceOf(Error);
   });
 
   it('has name OrchestrationError', () => {
-    expect(
-      new OrchestrationError('invalid_input', 'bad').name
-    ).toBe('OrchestrationError');
+    expect(new OrchestrationError('invalid_input', 'bad').name).toBe('OrchestrationError');
   });
 
   it('exposes the typed error code', () => {
@@ -509,10 +479,7 @@ describe('OrchestrationError', () => {
   });
 
   it('preserves the message', () => {
-    const err = new OrchestrationError(
-      'provider_unavailable',
-      'cannot reach model'
-    );
+    const err = new OrchestrationError('provider_unavailable', 'cannot reach model');
 
     expect(err.message).toBe('cannot reach model');
   });
@@ -685,19 +652,13 @@ describe('POST /v1/orchestrate', () => {
   });
 
   it('successful response exposes the bounded orchestration contract', async () => {
-    const orchestrator = createOrchestrator(
-      makeSuccessProvider('Test reply', 'test-model')
-    );
+    const orchestrator = createOrchestrator(makeSuccessProvider('Test reply', 'test-model'));
 
     const result: OrchestrateResponse = await orchestrator.handle({
       input: 'test'
     });
 
-    expect(Object.keys(result).sort()).toEqual([
-      'model',
-      'outcome',
-      'reply'
-    ]);
+    expect(Object.keys(result).sort()).toEqual(['model', 'outcome', 'reply']);
 
     expect(result.reply).toBe('Test reply');
     expect(result.model).toBe('test-model');
