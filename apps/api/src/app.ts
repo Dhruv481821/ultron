@@ -13,6 +13,7 @@ import { openDatabase, type DatabaseConnection } from './database.js';
 import { createLLMProvider } from './llm/index.js';
 import { createOrchestrator, MAX_INPUT_LENGTH, OrchestrationError } from './orchestrator/index.js';
 import { createTaskRepository } from './tasks.js';
+import { createToolSystem } from './tools/index.js';
 
 export interface UltronApp {
   app: FastifyInstance;
@@ -39,7 +40,34 @@ export function buildApp(config: AppConfig): UltronApp {
   const database: DatabaseConnection = openDatabase(config.databasePath);
   const tasks = createTaskRepository(database.db);
   const llmProvider = createLLMProvider(config);
-  const orchestrator = createOrchestrator(llmProvider);
+
+  /*
+   * The tool system is application-owned.
+   *
+   * The LLM receives no direct access to tool implementations.
+   * Tool proposals must pass through:
+   *
+   *   proposal validation
+   *        ↓
+   *   trusted registry
+   *        ↓
+   *   policy
+   *        ↓
+   *   permission
+   *        ↓
+   *   audit
+   *        ↓
+   *   tool runner
+   *
+   * This keeps the model outside the security boundary.
+   */
+  const toolSystem = createToolSystem();
+
+  const orchestrator = createOrchestrator(
+    llmProvider,
+    toolSystem.proposalValidator,
+    toolSystem.runner
+  );
 
   const app = Fastify({
     logger: {
@@ -113,11 +141,15 @@ export function buildApp(config: AppConfig): UltronApp {
       }
 
       try {
-        const result = await orchestrator.handle({ input: parsed.data.input });
+        const result = await orchestrator.handle({
+          input: parsed.data.input
+        });
+
         return reply.status(200).send(result);
       } catch (error) {
         if (error instanceof OrchestrationError) {
           const statusCode = error.code === 'invalid_input' ? 400 : 503;
+
           return reply.status(statusCode).send({
             error: {
               code: error.code,
@@ -128,6 +160,7 @@ export function buildApp(config: AppConfig): UltronApp {
         }
 
         request.log.error({ err: error }, 'Orchestration failed unexpectedly');
+
         return reply.status(500).send({
           error: {
             code: 'internal_error',
@@ -148,10 +181,12 @@ export function buildApp(config: AppConfig): UltronApp {
         ? error.statusCode
         : 500;
 
-    // Map 4xx parse/validation errors (including 415 Unsupported Media Type
-    // returned by Fastify when the request body cannot be parsed as JSON) to
-    // a uniform 400 validation_failed response so callers get a consistent
-    // error envelope regardless of content-type issues.
+    /*
+     * Map 4xx parse/validation errors (including 415 Unsupported Media Type
+     * returned by Fastify when the request body cannot be parsed as JSON) to
+     * a uniform 400 validation_failed response so callers get a consistent
+     * error envelope regardless of content-type issues.
+     */
     if (statusCode >= 400 && statusCode < 500) {
       return reply.status(400).send({
         error: {
