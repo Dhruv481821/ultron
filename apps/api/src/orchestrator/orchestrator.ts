@@ -1,8 +1,18 @@
-import type { OrchestrateRequest, OrchestrateResponse } from '@ultron/contracts';
+import type {
+  OrchestrateRequest,
+  OrchestrateResponse,
+  ToolProposal,
+  ToolResult
+} from '@ultron/contracts';
 import { z } from 'zod';
 import { LLMProviderError, type LLMProvider } from '../llm/provider.js';
 import { OrchestrationError } from './errors.js';
 import { buildPrompt } from './prompt.js';
+import {
+  ProposalValidationError,
+  type ProposalValidator
+} from '../tools/proposal.js';
+import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 
 // ---------------------------------------------------------------------------
 // Input validation
@@ -15,22 +25,110 @@ const inputSchema = z.object({
   input: z
     .string()
     .min(1, 'input must not be empty')
-    .max(MAX_INPUT_LENGTH, `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`)
+    .max(
+      MAX_INPUT_LENGTH,
+      `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`
+    )
     .refine((s) => s.trim().length > 0, 'input must not be whitespace only')
 });
+
+// ---------------------------------------------------------------------------
+// Tool proposal parsing
+// ---------------------------------------------------------------------------
+
+/**
+ * Strict schema for the untrusted tool-proposal envelope.
+ *
+ * SECURITY BOUNDARY:
+ * The model is allowed to express intent only through this bounded structure.
+ * The model cannot supply risk classification, permissions, implementation
+ * references, executable code, filesystem paths, credentials, or other
+ * authority-bearing fields.
+ */
+const toolProposalSchema = z
+  .object({
+    proposalId: z.string().min(1),
+    toolId: z.string().min(1),
+    arguments: z.record(z.string(), z.unknown())
+  })
+  .strict();
+
+/**
+ * Parse a possible ToolProposal from model output.
+ *
+ * Returns undefined when the model response is ordinary text or malformed
+ * JSON. A parsed proposal is still UNTRUSTED and must pass ProposalValidator
+ * before it can reach ToolRunner.
+ */
+function parseToolProposal(text: string): ToolProposal | undefined {
+  const trimmed = text.trim();
+
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+    return undefined;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    const result = toolProposalSchema.safeParse(parsed);
+
+    if (!result.success) {
+      return undefined;
+    }
+
+    return result.data;
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tool result helpers
+// ---------------------------------------------------------------------------
+
+function buildToolInvocationMetadata(
+  toolId: string,
+  invocationId: string,
+  args: Record<string, unknown>
+) {
+  return {
+    toolId,
+    invocationId,
+    arguments: { ...args }
+  };
+}
+
+function buildToolResultMetadata(result: ToolResult): ToolResult {
+  return {
+    invocationId: result.invocationId,
+    success: result.success,
+    ...(result.data !== undefined ? { data: result.data } : {}),
+    ...(result.errorCode !== undefined
+      ? { errorCode: result.errorCode }
+      : {}),
+    ...(result.errorMessage !== undefined
+      ? { errorMessage: result.errorMessage }
+      : {})
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Orchestrator interface
 // ---------------------------------------------------------------------------
 
 /**
- * The orchestrator mediates between the API boundary and the LLM provider.
+ * The orchestrator mediates between the API boundary, LLM provider, and the
+ * application-owned tool security pipeline.
  *
- * SECURITY BOUNDARY: The orchestrator constructs a bounded prompt from
- * validated user input and delegates text generation to the injected
- * LLMProvider. It has no access to tools, filesystem, shell, database,
- * credentials, or environment secrets, and it does not expose any direct
- * model-to-tool path. No autonomous execution occurs here.
+ * SECURITY BOUNDARY:
+ *
+ * The model produces only untrusted text. If that text matches the bounded
+ * ToolProposal envelope, the application passes it through ProposalValidator.
+ * Only the resulting trusted ToolInvocation can reach ToolRunner.
+ *
+ * ToolRunner remains the final authority for policy, approval, audit, and
+ * execution.
+ *
+ * The orchestrator itself does not execute arbitrary model-generated code.
  */
 export interface Orchestrator {
   handle(request: OrchestrateRequest): Promise<OrchestrateResponse>;
@@ -41,45 +139,239 @@ export interface Orchestrator {
 // ---------------------------------------------------------------------------
 
 /**
- * Create an Orchestrator backed by the supplied LLMProvider.
+ * Create an Orchestrator backed by the supplied LLMProvider and application-
+ * owned tool security boundaries.
  *
- * The provider is injected rather than instantiated internally so that any
- * LLMProvider implementation can be substituted without changing orchestration
- * logic (including test doubles).
+ * The ProposalValidator and ToolRunner are injected so the orchestrator cannot
+ * construct or execute arbitrary tool implementations itself.
  */
-export function createOrchestrator(provider: LLMProvider): Orchestrator {
+export function createOrchestrator(
+  provider: LLMProvider,
+  proposalValidator?: ProposalValidator,
+  toolRunner?: ToolRunner
+): Orchestrator {
   return {
     async handle(request: OrchestrateRequest): Promise<OrchestrateResponse> {
-      // 1. Validate input.
+      // ---------------------------------------------------------------------
+      // 1. Validate user input.
+      // ---------------------------------------------------------------------
+
       const parsed = inputSchema.safeParse(request);
+
       if (!parsed.success) {
         const first = parsed.error.issues[0];
+
         throw new OrchestrationError(
           'invalid_input',
           first?.message ?? 'Request input is invalid.'
         );
       }
 
-      // 2. Build a bounded prompt. No env vars, secrets, or DB content.
+      // ---------------------------------------------------------------------
+      // 2. Build a bounded prompt.
+      //
+      // No environment variables, secrets, filesystem content, database
+      // content, credentials, or unrestricted application state are included.
+      // ---------------------------------------------------------------------
+
       const prompt = buildPrompt(parsed.data.input);
 
-      // 3. Call the injected provider. Map typed provider errors to
-      //    OrchestrationError so callers get a uniform error type.
+      // ---------------------------------------------------------------------
+      // 3. Generate model output.
+      // ---------------------------------------------------------------------
+
       let generated;
+
       try {
         generated = await provider.generate({ prompt });
       } catch (error) {
         if (error instanceof LLMProviderError) {
           throw new OrchestrationError(error.code, error.message);
         }
+
         throw new OrchestrationError(
           'provider_unavailable',
           'The language model provider encountered an unexpected error.'
         );
       }
 
-      // 4. Normalise and return the result.
-      return { reply: generated.text, model: generated.model };
+      // ---------------------------------------------------------------------
+      // 4. Detect bounded tool-proposal intent.
+      //
+      // Detection does NOT grant execution authority.
+      // ---------------------------------------------------------------------
+
+      const toolProposal = parseToolProposal(generated.text);
+
+      if (toolProposal === undefined) {
+        return {
+          reply: generated.text,
+          model: generated.model,
+          outcome: 'text'
+        };
+      }
+
+      // ---------------------------------------------------------------------
+      // 5. Require the application-owned security pipeline.
+      //
+      // If the tool system has not been wired into the orchestrator, a valid
+      // model proposal cannot execute. This fails closed.
+      // ---------------------------------------------------------------------
+
+      if (proposalValidator === undefined || toolRunner === undefined) {
+        return {
+          reply: 'The model proposed a tool invocation.',
+          model: generated.model,
+          outcome: 'proposal_invalid',
+          toolInvocation: {
+            toolId: toolProposal.toolId,
+            arguments: { ...toolProposal.arguments }
+          },
+          details:
+            'Tool execution is unavailable because the application tool security pipeline is not configured.'
+        };
+      }
+
+      // ---------------------------------------------------------------------
+      // 6. Validate the untrusted proposal.
+      //
+      // ProposalValidator resolves the tool only from the trusted registry,
+      // validates its arguments, and creates the application-owned invocation.
+      // ---------------------------------------------------------------------
+
+      let invocation;
+
+      try {
+        invocation = proposalValidator.validate(toolProposal);
+      } catch (error) {
+        if (error instanceof ProposalValidationError) {
+          return {
+            reply: 'The model proposed an invalid tool invocation.',
+            model: generated.model,
+            outcome: 'proposal_invalid',
+            toolInvocation: {
+              toolId: toolProposal.toolId,
+              arguments: { ...toolProposal.arguments }
+            },
+            details: error.message
+          };
+        }
+
+        return {
+          reply: 'The model proposed an invalid tool invocation.',
+          model: generated.model,
+          outcome: 'proposal_invalid',
+          toolInvocation: {
+            toolId: toolProposal.toolId,
+            arguments: { ...toolProposal.arguments }
+          },
+          details: 'The tool proposal could not be validated.'
+        };
+      }
+
+      // ---------------------------------------------------------------------
+      // 7. Execute ONLY through ToolRunner.
+      //
+      // ToolRunner is the mandatory authority for:
+      //   registry resolution
+      //   argument validation
+      //   policy
+      //   permission
+      //   audit
+      //   trusted implementation execution
+      // ---------------------------------------------------------------------
+
+      try {
+        const result = await toolRunner.run(invocation);
+
+        const boundedResult = buildToolResultMetadata(result);
+
+        if (!result.success) {
+          return {
+            reply: 'The tool execution failed.',
+            model: generated.model,
+            outcome: 'tool_executed',
+            toolInvocation: buildToolInvocationMetadata(
+              invocation.toolId,
+              invocation.invocationId,
+              invocation.arguments
+            ),
+            toolResult: boundedResult,
+            details: result.errorMessage ?? 'The tool execution failed.'
+          };
+        }
+
+        return {
+          reply: 'The tool executed successfully.',
+          model: generated.model,
+          outcome: 'tool_executed',
+          toolInvocation: buildToolInvocationMetadata(
+            invocation.toolId,
+            invocation.invocationId,
+            invocation.arguments
+          ),
+          toolResult: boundedResult
+        };
+      } catch (error) {
+        // ---------------------------------------------------------------
+        // Policy and approval failures are expected security outcomes.
+        // They must be represented safely rather than leaking internals.
+        // ---------------------------------------------------------------
+
+        if (error instanceof ToolRunnerError) {
+          if (error.code === 'approval_required') {
+            return {
+              reply: 'The tool requires explicit owner approval before execution.',
+              model: generated.model,
+              outcome: 'approval_required',
+              toolInvocation: buildToolInvocationMetadata(
+                invocation.toolId,
+                invocation.invocationId,
+                invocation.arguments
+              ),
+              details: error.message
+            };
+          }
+
+          if (error.code === 'policy_blocked') {
+            return {
+              reply: 'The requested tool is blocked by policy.',
+              model: generated.model,
+              outcome: 'tool_blocked',
+              toolInvocation: buildToolInvocationMetadata(
+                invocation.toolId,
+                invocation.invocationId,
+                invocation.arguments
+              ),
+              details: error.message
+            };
+          }
+
+          return {
+            reply: 'The tool could not be executed.',
+            model: generated.model,
+            outcome: 'tool_blocked',
+            toolInvocation: buildToolInvocationMetadata(
+              invocation.toolId,
+              invocation.invocationId,
+              invocation.arguments
+            ),
+            details: error.message
+          };
+        }
+
+        return {
+          reply: 'The tool could not be executed.',
+          model: generated.model,
+          outcome: 'tool_blocked',
+          toolInvocation: buildToolInvocationMetadata(
+            invocation.toolId,
+            invocation.invocationId,
+            invocation.arguments
+          ),
+          details: 'The tool execution failed unexpectedly.'
+        };
+      }
     }
   };
 }

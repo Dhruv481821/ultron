@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { GenerateRequest, GenerateResponse, OrchestrateResponse } from '@ultron/contracts';
+import type {
+  GenerateRequest,
+  GenerateResponse,
+  OrchestrateResponse
+} from '@ultron/contracts';
 import type { LLMProvider } from '../src/llm/provider.js';
 import { LLMProviderError } from '../src/llm/provider.js';
 import { buildApp, type UltronApp } from '../src/app.js';
@@ -24,11 +28,15 @@ function makeTestConfig() {
 }
 
 /** A fake LLMProvider that always resolves successfully. */
-function makeSuccessProvider(text = 'A helpful reply', model = 'test-model'): LLMProvider {
+function makeSuccessProvider(
+  text = 'A helpful reply',
+  model = 'test-model'
+): LLMProvider {
   return {
     generate(): Promise<GenerateResponse> {
       return Promise.resolve({ text, model });
     },
+
     ping(): Promise<boolean> {
       return Promise.resolve(true);
     }
@@ -44,6 +52,7 @@ function makeFailingProvider(
     generate(): Promise<GenerateResponse> {
       return Promise.reject(new LLMProviderError(code, message));
     },
+
     ping(): Promise<boolean> {
       return Promise.resolve(false);
     }
@@ -67,6 +76,7 @@ describe('buildPrompt', () => {
 
   it('does not contain environment variable names or values', () => {
     const prompt = buildPrompt('test input');
+
     expect(prompt).not.toContain('ULTRON_');
     expect(prompt).not.toContain('process.env');
     expect(prompt).not.toContain('API_KEY');
@@ -76,6 +86,7 @@ describe('buildPrompt', () => {
 
   it('does not contain database or filesystem references', () => {
     const prompt = buildPrompt('test input');
+
     expect(prompt).not.toMatch(/\.sqlite/);
     expect(prompt).not.toMatch(/data\//);
   });
@@ -84,6 +95,7 @@ describe('buildPrompt', () => {
     const prompt = buildPrompt('my question');
     const userIdx = prompt.indexOf('my question');
     const assistantIdx = prompt.indexOf('Assistant:');
+
     expect(userIdx).toBeGreaterThan(0);
     expect(assistantIdx).toBeGreaterThan(userIdx);
   });
@@ -96,30 +108,38 @@ describe('buildPrompt', () => {
 describe('createOrchestrator — input validation', () => {
   it('rejects empty input with invalid_input', async () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
+
     await expect(orchestrator.handle({ input: '' })).rejects.toSatisfy(
-      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) =>
+        e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
   it('rejects whitespace-only input with invalid_input', async () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
+
     await expect(orchestrator.handle({ input: '   ' })).rejects.toSatisfy(
-      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) =>
+        e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
   it('rejects a tab-only input with invalid_input', async () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
+
     await expect(orchestrator.handle({ input: '\t\n' })).rejects.toSatisfy(
-      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) =>
+        e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
   it('rejects input exceeding MAX_INPUT_LENGTH', async () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
     const oversize = 'a'.repeat(MAX_INPUT_LENGTH + 1);
+
     await expect(orchestrator.handle({ input: oversize })).rejects.toSatisfy(
-      (e: unknown) => e instanceof OrchestrationError && e.code === 'invalid_input'
+      (e: unknown) =>
+        e instanceof OrchestrationError && e.code === 'invalid_input'
     );
   });
 
@@ -127,22 +147,26 @@ describe('createOrchestrator — input validation', () => {
     const orchestrator = createOrchestrator(makeSuccessProvider());
     const atLimit = 'a'.repeat(MAX_INPUT_LENGTH);
     const result = await orchestrator.handle({ input: atLimit });
+
     expect(result.reply).toBe('A helpful reply');
+    expect(result.outcome).toBe('text');
   });
 });
 
 // ---------------------------------------------------------------------------
-// createOrchestrator — provider is injected (not instantiated internally)
+// createOrchestrator — provider is injected
 // ---------------------------------------------------------------------------
 
 describe('createOrchestrator — provider injection', () => {
   it('uses the injected provider, not a hard-coded one', async () => {
     let capturedPrompt: string | undefined;
+
     const trackingProvider: LLMProvider = {
       generate(req: GenerateRequest): Promise<GenerateResponse> {
         capturedPrompt = req.prompt;
         return Promise.resolve({ text: 'captured', model: 'spy-model' });
       },
+
       ping(): Promise<boolean> {
         return Promise.resolve(true);
       }
@@ -158,8 +182,12 @@ describe('createOrchestrator — provider injection', () => {
     const providerA = makeSuccessProvider('Reply from A', 'model-a');
     const providerB = makeSuccessProvider('Reply from B', 'model-b');
 
-    const resultA = await createOrchestrator(providerA).handle({ input: 'hello' });
-    const resultB = await createOrchestrator(providerB).handle({ input: 'hello' });
+    const resultA = await createOrchestrator(providerA).handle({
+      input: 'hello'
+    });
+    const resultB = await createOrchestrator(providerB).handle({
+      input: 'hello'
+    });
 
     expect(resultA.reply).toBe('Reply from A');
     expect(resultA.model).toBe('model-a');
@@ -175,29 +203,37 @@ describe('createOrchestrator — provider injection', () => {
 describe('createOrchestrator — prompt construction', () => {
   it('passes the user input in the prompt sent to the provider', async () => {
     let receivedPrompt = '';
+
     const provider: LLMProvider = {
       generate(req: GenerateRequest): Promise<GenerateResponse> {
         receivedPrompt = req.prompt;
         return Promise.resolve({ text: 'ok', model: 'm' });
       },
+
       ping: () => Promise.resolve(true)
     };
 
-    await createOrchestrator(provider).handle({ input: 'What is the capital of France?' });
+    await createOrchestrator(provider).handle({
+      input: 'What is the capital of France?'
+    });
+
     expect(receivedPrompt).toContain('What is the capital of France?');
   });
 
   it('prompt is deterministic for the same input', async () => {
     const prompts: string[] = [];
+
     const provider: LLMProvider = {
       generate(req: GenerateRequest): Promise<GenerateResponse> {
         prompts.push(req.prompt);
         return Promise.resolve({ text: 'ok', model: 'm' });
       },
+
       ping: () => Promise.resolve(true)
     };
 
     const orchestrator = createOrchestrator(provider);
+
     await orchestrator.handle({ input: 'same input' });
     await orchestrator.handle({ input: 'same input' });
 
@@ -206,11 +242,13 @@ describe('createOrchestrator — prompt construction', () => {
 
   it('prompt does not contain secrets or environment variable references', async () => {
     let receivedPrompt = '';
+
     const provider: LLMProvider = {
       generate(req: GenerateRequest): Promise<GenerateResponse> {
         receivedPrompt = req.prompt;
         return Promise.resolve({ text: 'ok', model: 'm' });
       },
+
       ping: () => Promise.resolve(true)
     };
 
@@ -229,12 +267,16 @@ describe('createOrchestrator — prompt construction', () => {
 // ---------------------------------------------------------------------------
 
 describe('createOrchestrator — success', () => {
-  it('returns reply and model from provider response', async () => {
-    const orchestrator = createOrchestrator(makeSuccessProvider('Hello there', 'llama3.2'));
+  it('returns reply, model, and text outcome from provider response', async () => {
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider('Hello there', 'llama3.2')
+    );
+
     const result = await orchestrator.handle({ input: 'Hi' });
 
     expect(result.reply).toBe('Hello there');
     expect(result.model).toBe('llama3.2');
+    expect(result.outcome).toBe('text');
   });
 
   it('result does not expose raw provider shape or prompt', async () => {
@@ -244,6 +286,136 @@ describe('createOrchestrator — success', () => {
     expect(result).not.toHaveProperty('prompt');
     expect(result).not.toHaveProperty('done');
     expect(result).not.toHaveProperty('response');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// createOrchestrator — tool proposal detection
+// ---------------------------------------------------------------------------
+
+describe('createOrchestrator — tool proposal detection', () => {
+  it('detects a valid bounded tool proposal without executing it', async () => {
+    const proposal = {
+      proposalId: 'proposal-1',
+      toolId: 'system.echo',
+      arguments: {
+        message: 'hello'
+      }
+    };
+
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider(JSON.stringify(proposal), 'test-model')
+    );
+
+    const result = await orchestrator.handle({
+      input: 'use the echo tool'
+    });
+
+    expect(result.model).toBe('test-model');
+    expect(result.outcome).toBe('proposal_invalid');
+    expect(result.reply).toBe('The model proposed a tool invocation.');
+
+    expect(result.toolInvocation).toEqual({
+      toolId: 'system.echo',
+      arguments: {
+        message: 'hello'
+      }
+    });
+
+    expect(result.details).toBe(
+      'Tool execution is unavailable because the application tool security pipeline is not configured.'
+    );
+
+    expect(result).not.toHaveProperty('toolResult');
+  });
+
+  it('treats malformed JSON as ordinary text', async () => {
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider('{"proposalId": "broken"', 'test-model')
+    );
+
+    const result = await orchestrator.handle({
+      input: 'test'
+    });
+
+    expect(result.reply).toBe('{"proposalId": "broken"');
+    expect(result.model).toBe('test-model');
+    expect(result.outcome).toBe('text');
+    expect(result).not.toHaveProperty('toolInvocation');
+  });
+
+  it('treats JSON with unexpected fields as ordinary text', async () => {
+    const response = JSON.stringify({
+      proposalId: 'proposal-1',
+      toolId: 'system.echo',
+      arguments: {
+        message: 'hello'
+      },
+      riskClassification: 'GREEN'
+    });
+
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider(response, 'test-model')
+    );
+
+    const result = await orchestrator.handle({
+      input: 'test'
+    });
+
+    expect(result.reply).toBe(response);
+    expect(result.model).toBe('test-model');
+    expect(result.outcome).toBe('text');
+    expect(result).not.toHaveProperty('toolInvocation');
+  });
+
+  it('treats JSON without the required proposal fields as ordinary text', async () => {
+    const response = JSON.stringify({
+      toolId: 'system.echo',
+      arguments: {
+        message: 'hello'
+      }
+    });
+
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider(response, 'test-model')
+    );
+
+    const result = await orchestrator.handle({
+      input: 'test'
+    });
+
+    expect(result.reply).toBe(response);
+    expect(result.model).toBe('test-model');
+    expect(result.outcome).toBe('text');
+    expect(result).not.toHaveProperty('toolInvocation');
+  });
+
+  it('does not allow a proposal to provide executable or authority-bearing fields', async () => {
+    const response = JSON.stringify({
+      proposalId: 'proposal-1',
+      toolId: 'system.echo',
+      arguments: {
+        message: 'hello'
+      },
+      riskClassification: 'RED',
+      permission: 'approved',
+      implementation: 'dangerous-code',
+      modulePath: './secret-module.js',
+      executable: 'rm -rf /',
+      credential: 'secret-token'
+    });
+
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider(response, 'test-model')
+    );
+
+    const result = await orchestrator.handle({
+      input: 'test'
+    });
+
+    expect(result.outcome).toBe('text');
+    expect(result.reply).toBe(response);
+    expect(result).not.toHaveProperty('toolInvocation');
   });
 });
 
@@ -264,8 +436,12 @@ describe('createOrchestrator — provider error mapping', () => {
   for (const code of cases) {
     it(`maps LLMProviderError(${code}) to OrchestrationError with same code`, async () => {
       const orchestrator = createOrchestrator(makeFailingProvider(code));
-      await expect(orchestrator.handle({ input: 'hello' })).rejects.toSatisfy(
-        (e: unknown) => e instanceof OrchestrationError && e.code === code
+
+      await expect(
+        orchestrator.handle({ input: 'hello' })
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof OrchestrationError && e.code === code
       );
     });
   }
@@ -275,12 +451,18 @@ describe('createOrchestrator — provider error mapping', () => {
       generate(): Promise<GenerateResponse> {
         return Promise.reject(new Error('totally unexpected'));
       },
+
       ping: () => Promise.resolve(false)
     };
 
     const orchestrator = createOrchestrator(provider);
-    await expect(orchestrator.handle({ input: 'hello' })).rejects.toSatisfy(
-      (e: unknown) => e instanceof OrchestrationError && e.code === 'provider_unavailable'
+
+    await expect(
+      orchestrator.handle({ input: 'hello' })
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        e instanceof OrchestrationError &&
+        e.code === 'provider_unavailable'
     );
   });
 
@@ -294,7 +476,9 @@ describe('createOrchestrator — provider error mapping', () => {
       expect.fail('should have thrown');
     } catch (e) {
       expect(e).toBeInstanceOf(OrchestrationError);
+
       const err = e as OrchestrationError;
+
       expect(err.name).toBe('OrchestrationError');
       expect(err.message).not.toContain('stack');
       expect(err.message).not.toContain('SECRET');
@@ -308,11 +492,15 @@ describe('createOrchestrator — provider error mapping', () => {
 
 describe('OrchestrationError', () => {
   it('is an instance of Error', () => {
-    expect(new OrchestrationError('invalid_input', 'bad')).toBeInstanceOf(Error);
+    expect(
+      new OrchestrationError('invalid_input', 'bad')
+    ).toBeInstanceOf(Error);
   });
 
   it('has name OrchestrationError', () => {
-    expect(new OrchestrationError('invalid_input', 'bad').name).toBe('OrchestrationError');
+    expect(
+      new OrchestrationError('invalid_input', 'bad').name
+    ).toBe('OrchestrationError');
   });
 
   it('exposes the typed error code', () => {
@@ -321,7 +509,11 @@ describe('OrchestrationError', () => {
   });
 
   it('preserves the message', () => {
-    const err = new OrchestrationError('provider_unavailable', 'cannot reach model');
+    const err = new OrchestrationError(
+      'provider_unavailable',
+      'cannot reach model'
+    );
+
     expect(err.message).toBe('cannot reach model');
   });
 });
@@ -333,6 +525,7 @@ describe('OrchestrationError', () => {
 describe('POST /v1/orchestrate', () => {
   it('returns 200 with reply and model on a valid request', async () => {
     const app = buildApp(makeTestConfig());
+
     // provider=none means the orchestrator will reject; override via a known
     // working config is done at unit level — here we test the HTTP wiring with
     // the none provider and verify the error shape instead.
@@ -342,8 +535,10 @@ describe('POST /v1/orchestrate', () => {
 
   it('returns 400 when input is missing', async () => {
     let ultron: UltronApp | undefined;
+
     try {
       ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
@@ -351,7 +546,9 @@ describe('POST /v1/orchestrate', () => {
       });
 
       expect(response.statusCode).toBe(400);
+
       const body = response.json() as { error: { code: string } };
+
       expect(body.error.code).toBe('validation_failed');
     } finally {
       await ultron?.close();
@@ -360,8 +557,10 @@ describe('POST /v1/orchestrate', () => {
 
   it('returns 400 when input is empty string', async () => {
     let ultron: UltronApp | undefined;
+
     try {
       ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
@@ -369,7 +568,9 @@ describe('POST /v1/orchestrate', () => {
       });
 
       expect(response.statusCode).toBe(400);
+
       const body = response.json() as { error: { code: string } };
+
       expect(body.error.code).toBe('validation_failed');
     } finally {
       await ultron?.close();
@@ -378,8 +579,10 @@ describe('POST /v1/orchestrate', () => {
 
   it('returns 400 when input is whitespace only', async () => {
     let ultron: UltronApp | undefined;
+
     try {
       ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
@@ -394,12 +597,16 @@ describe('POST /v1/orchestrate', () => {
 
   it('returns 400 when input exceeds max length', async () => {
     let ultron: UltronApp | undefined;
+
     try {
       ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
-        payload: { input: 'x'.repeat(MAX_INPUT_LENGTH + 1) }
+        payload: {
+          input: 'x'.repeat(MAX_INPUT_LENGTH + 1)
+        }
       });
 
       expect(response.statusCode).toBe(400);
@@ -410,8 +617,10 @@ describe('POST /v1/orchestrate', () => {
 
   it('returns 400 when body is not an object', async () => {
     let ultron: UltronApp | undefined;
+
     try {
       ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
@@ -426,8 +635,10 @@ describe('POST /v1/orchestrate', () => {
 
   it('returns a non-2xx when provider is not configured', async () => {
     let ultron: UltronApp | undefined;
+
     try {
-      ultron = buildApp(makeTestConfig()); // provider=none
+      ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
@@ -435,7 +646,14 @@ describe('POST /v1/orchestrate', () => {
       });
 
       expect(response.statusCode).toBeGreaterThanOrEqual(400);
-      const body = response.json() as { error: { code: string; requestId: string } };
+
+      const body = response.json() as {
+        error: {
+          code: string;
+          requestId: string;
+        };
+      };
+
       expect(body.error.code).toBe('provider_not_configured');
       expect(typeof body.error.requestId).toBe('string');
     } finally {
@@ -445,8 +663,10 @@ describe('POST /v1/orchestrate', () => {
 
   it('error response does not expose stack traces or provider internals', async () => {
     let ultron: UltronApp | undefined;
+
     try {
-      ultron = buildApp(makeTestConfig()); // provider=none triggers a safe error
+      ultron = buildApp(makeTestConfig());
+
       const response = await ultron.app.inject({
         method: 'POST',
         url: '/v1/orchestrate',
@@ -455,6 +675,7 @@ describe('POST /v1/orchestrate', () => {
 
       const body = response.json() as Record<string, unknown>;
       const bodyStr = JSON.stringify(body);
+
       expect(bodyStr).not.toContain('at Object');
       expect(bodyStr).not.toContain('stack');
       expect(bodyStr).not.toContain('node_modules');
@@ -463,14 +684,27 @@ describe('POST /v1/orchestrate', () => {
     }
   });
 
-  it('successful response exposes only reply and model', async () => {
-    // Build the app with none provider for structural validation,
-    // then verify the success shape via the unit-level orchestrator.
-    const orchestrator = createOrchestrator(makeSuccessProvider('Test reply', 'test-model'));
-    const result: OrchestrateResponse = await orchestrator.handle({ input: 'test' });
+  it('successful response exposes the bounded orchestration contract', async () => {
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider('Test reply', 'test-model')
+    );
 
-    expect(Object.keys(result).sort()).toEqual(['model', 'reply']);
+    const result: OrchestrateResponse = await orchestrator.handle({
+      input: 'test'
+    });
+
+    expect(Object.keys(result).sort()).toEqual([
+      'model',
+      'outcome',
+      'reply'
+    ]);
+
     expect(result.reply).toBe('Test reply');
     expect(result.model).toBe('test-model');
+    expect(result.outcome).toBe('text');
+
+    expect(result).not.toHaveProperty('prompt');
+    expect(result).not.toHaveProperty('response');
+    expect(result).not.toHaveProperty('done');
   });
 });

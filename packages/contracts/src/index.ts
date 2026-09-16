@@ -37,6 +37,7 @@ export interface CreateTaskRequest {
 export interface GenerateRequest {
   /** The prompt text to send to the model. Must not contain secrets. */
   prompt: string;
+
   /**
    * Optional model identifier override. When omitted the provider uses the
    * model configured for the current deployment.
@@ -51,6 +52,7 @@ export interface GenerateRequest {
 export interface GenerateResponse {
   /** The generated text returned by the model. */
   text: string;
+
   /** The model identifier that produced this response. */
   model: string;
 }
@@ -62,12 +64,12 @@ export interface GenerateResponse {
  * provider internals, stack traces, or secrets.
  */
 export type LLMErrorCode =
-  | 'provider_unavailable' // could not reach the provider endpoint
-  | 'request_timeout' // request exceeded the configured timeout
-  | 'provider_error' // provider returned a non-2xx HTTP status
-  | 'invalid_response' // provider response did not match the expected shape
-  | 'empty_response' // provider returned no generated content
-  | 'provider_not_configured'; // no LLM provider is configured (provider = 'none')
+  | 'provider_unavailable'
+  | 'request_timeout'
+  | 'provider_error'
+  | 'invalid_response'
+  | 'empty_response'
+  | 'provider_not_configured';
 
 // ---------------------------------------------------------------------------
 // Orchestration contracts
@@ -86,16 +88,57 @@ export interface OrchestrateRequest {
 }
 
 /**
+ * The category of outcome produced by an orchestration turn.
+ *
+ * - 'text' — normal conversational reply from the model.
+ * - 'tool_executed' — a proposed tool was validated and executed successfully.
+ * - 'approval_required' — a proposed tool requires owner approval before execution.
+ * - 'tool_blocked' — a proposed tool is blocked by policy and cannot execute.
+ * - 'proposal_invalid' — the model proposed an invalid or unrecognised tool call.
+ */
+export type OrchestrationOutcome =
+  | 'text'
+  | 'tool_executed'
+  | 'approval_required'
+  | 'tool_blocked'
+  | 'proposal_invalid';
+
+/**
+ * Safe metadata describing a tool invocation involved in an orchestration turn.
+ *
+ * This contains no implementation references, credentials, permissions,
+ * risk authority, or executable code.
+ */
+export interface OrchestrateToolInvocation {
+  toolId: string;
+  invocationId?: string;
+  arguments?: Record<string, unknown>;
+}
+
+/**
  * A normalised orchestration response.
  *
- * Exposes only the generated reply and the model that produced it.
  * Raw provider shapes, internal state, and prompt content are never included.
+ * Structured tool information is exposed only as bounded application metadata.
  */
 export interface OrchestrateResponse {
-  /** The model-generated reply to the user's input. */
+  /** The human-readable response or outcome summary. */
   reply: string;
-  /** The model identifier that produced this reply. */
+
+  /** The model identifier that produced this response. */
   model: string;
+
+  /** The category of outcome produced by this orchestration turn. */
+  outcome?: OrchestrationOutcome;
+
+  /** Safe metadata about the tool invocation, when applicable. */
+  toolInvocation?: OrchestrateToolInvocation;
+
+  /** The bounded tool result, when a tool was executed. */
+  toolResult?: ToolResult;
+
+  /** Safe explanation for an invalid, blocked, or approval-required outcome. */
+  details?: string;
 }
 
 /**
@@ -133,14 +176,19 @@ export type RiskClassification = 'GREEN' | 'YELLOW' | 'RED' | 'BLOCKED';
 export interface ToolDefinition {
   /** Stable unique identifier for this tool (e.g. "system.echo"). */
   id: string;
+
   /** Human-readable tool name. */
   name: string;
+
   /** Short description of what the tool does. Safe to log. */
   description: string;
+
   /** Risk classification from trusted application metadata — never from LLM output. */
   riskClassification: RiskClassification;
+
   /** JSON Schema object describing the expected input arguments. */
   inputSchema: Record<string, unknown>;
+
   /** Human-readable description of the tool output. */
   outputDescription: string;
 }
@@ -154,8 +202,10 @@ export interface ToolDefinition {
 export interface ToolInvocation {
   /** Unique identifier for this invocation instance. */
   invocationId: string;
+
   /** The registered tool ID to invoke. Must match a ToolDefinition.id. */
   toolId: string;
+
   /** Validated, sanitised arguments. Must conform to the tool's inputSchema. */
   arguments: Record<string, unknown>;
 }
@@ -169,12 +219,16 @@ export interface ToolInvocation {
 export interface ToolResult {
   /** The invocation ID this result corresponds to. */
   invocationId: string;
+
   /** Whether execution succeeded. */
   success: boolean;
+
   /** Bounded result payload on success. Never contains secrets. */
   data?: Record<string, unknown>;
+
   /** Application-level error code on failure. */
   errorCode?: ToolRunnerErrorCode;
+
   /** Safe error description on failure. No stack traces or internals. */
   errorMessage?: string;
 }
@@ -203,8 +257,10 @@ export type PolicyDecision = 'ALLOW' | 'REQUIRE_APPROVAL' | 'BLOCK';
 export interface PolicyOutcome {
   /** The access decision. */
   decision: PolicyDecision;
+
   /** Human-readable reason for the decision. Safe to log. */
   reason: string;
+
   /** Whether explicit owner approval is required before execution. */
   approvalRequired: boolean;
 }
@@ -229,22 +285,31 @@ export type ExecutionState = 'not_executed' | 'succeeded' | 'failed' | 'blocked'
 export interface ToolAuditEvent {
   /** Unique event identifier. */
   eventId: string;
+
   /** UTC timestamp of the event. */
   timestampUtc: string;
+
   /** The tool invocation this event describes. */
   invocationId: string;
+
   /** The tool identifier. */
   toolId: string;
+
   /** The risk classification evaluated. */
   riskClassification: RiskClassification;
+
   /** The policy gateway's decision. */
   policyDecision: PolicyDecision;
+
   /** Approval state at time of this event. */
   approvalState: ApprovalState;
+
   /** Execution state at time of this event. */
   executionState: ExecutionState;
+
   /** Application-level result classification. */
   resultClassification: 'success' | 'failure' | 'blocked' | 'pending_approval';
+
   /** Correlation identifier linking related events. */
   correlationId: string;
 }
@@ -269,21 +334,26 @@ export interface ToolAuditEvent {
 export interface ToolCapability {
   /** Stable unique identifier for this tool. Read-only; sourced from the registry. */
   readonly id: string;
+
   /** Human-readable tool name. */
   readonly name: string;
+
   /** Short description of what the tool does. Safe to display or log. */
   readonly description: string;
+
   /**
    * Risk classification from trusted application metadata.
    * This value is sourced from the ToolDefinition registered by application
    * code. It must never be supplied or overridden by LLM output or proposal data.
    */
   readonly riskClassification: RiskClassification;
+
   /**
    * JSON Schema object describing accepted input arguments.
    * Shared so consumers know which arguments a tool requires.
    */
   readonly inputSchema: Record<string, unknown>;
+
   /** Human-readable description of the tool output. */
   readonly outputDescription: string;
 }
@@ -312,12 +382,14 @@ export interface ToolProposal {
    * Must be a non-empty string; validated before use.
    */
   proposalId: string;
+
   /**
    * The tool the proposer intends to invoke.
    * Must match a registered ToolDefinition.id; validated before use.
    * The LLM may not fabricate a tool ID that causes an unregistered tool to run.
    */
   toolId: string;
+
   /**
    * Arguments intended for the tool.
    * Must conform to the registered ToolDefinition.inputSchema after validation.
@@ -330,8 +402,8 @@ export interface ToolProposal {
  * Typed error codes for ToolProposal validation failures.
  */
 export type ProposalValidationErrorCode =
-  | 'invalid_proposal_id' // proposalId is missing, empty, or not a string
-  | 'invalid_tool_id' // toolId is missing, empty, or not a string
-  | 'unknown_tool' // toolId does not match any registered ToolDefinition
-  | 'missing_required_argument' // a required argument is absent from the proposal
-  | 'invalid_argument_type'; // an argument value does not match the expected schema type
+  | 'invalid_proposal_id'
+  | 'invalid_tool_id'
+  | 'unknown_tool'
+  | 'missing_required_argument'
+  | 'invalid_argument_type';
