@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ToolDefinition, ToolInvocation } from '@ultron/contracts';
-import { createAuditService } from '../src/tools/audit.js';
+import {
+  createAuditService,
+  verifyApprovalAuditChain,
+  verifyToolAuditChain
+} from '../src/tools/audit.js';
 import { createPermissionGateway } from '../src/tools/approval.js';
 import { createPolicyGateway } from '../src/tools/policy.js';
 import {
@@ -481,6 +485,266 @@ describe('AuditService — append-only boundary', () => {
   });
 });
 
+
+describe('AuditService - hash-chain tamper evidence (ADR-007)', () => {
+  it('verifyEvents() reports valid for an empty chain', () => {
+    const audit = createAuditService();
+
+    expect(audit.verifyEvents()).toEqual({ valid: true, brokenAtIndex: null, reason: null });
+  });
+
+  it('verifyEvents() reports valid for an untampered chain of several events', () => {
+    const audit = createAuditService();
+
+    for (let i = 0; i < 5; i++) {
+      audit.record({
+        invocationId: `inv-${i.toString()}`,
+        toolId: 'system.echo',
+        riskClassification: 'GREEN',
+        policyDecision: 'ALLOW',
+        approvalState: 'not_required',
+        executionState: 'succeeded',
+        resultClassification: 'success',
+        correlationId: `corr-${i.toString()}`
+      });
+    }
+
+    expect(audit.verifyEvents()).toEqual({ valid: true, brokenAtIndex: null, reason: null });
+  });
+
+  it('each event chains to the previous event\u2019s eventHash', () => {
+    const audit = createAuditService();
+
+    const first = audit.record({
+      invocationId: 'inv-1',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c1'
+    });
+
+    const second = audit.record({
+      invocationId: 'inv-2',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c2'
+    });
+
+    expect(second.previousEventHash).toBe(first.eventHash);
+  });
+
+  it('stored events are frozen - mutation attempts are rejected', () => {
+    const audit = createAuditService();
+
+    audit.record({
+      invocationId: 'inv-frozen',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c'
+    });
+
+    const [event] = audit.events();
+    const mutableEvent = event as unknown as Record<string, unknown>;
+
+    expect(() => {
+      mutableEvent['toolId'] = 'tampered.tool';
+    }).toThrow();
+  });
+
+  it('verifyToolAuditChain() detects a modified event (payloadHash mismatch)', () => {
+    const audit = createAuditService();
+
+    audit.record({
+      invocationId: 'inv-1',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c1'
+    });
+
+    const [original] = audit.events();
+    const tampered = { ...original!, toolId: 'finance.transfer' };
+
+    const result = verifyToolAuditChain([tampered]);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtIndex).toBe(0);
+    expect(result.reason).toMatch(/payloadHash/);
+  });
+
+  it('verifyToolAuditChain() detects a removed event (chain link breaks)', () => {
+    const audit = createAuditService();
+
+    audit.record({
+      invocationId: 'inv-1',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c1'
+    });
+
+    audit.record({
+      invocationId: 'inv-2',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c2'
+    });
+
+    audit.record({
+      invocationId: 'inv-3',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c3'
+    });
+
+    const allEvents = audit.events();
+    const withMiddleEventRemoved = [allEvents[0]!, allEvents[2]!];
+
+    const result = verifyToolAuditChain(withMiddleEventRemoved);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtIndex).toBe(1);
+    expect(result.reason).toMatch(/previousEventHash/);
+  });
+
+  it('verifyToolAuditChain() detects reordered events', () => {
+    const audit = createAuditService();
+
+    audit.record({
+      invocationId: 'inv-1',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c1'
+    });
+
+    audit.record({
+      invocationId: 'inv-2',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c2'
+    });
+
+    const [firstEvent, secondEvent] = audit.events();
+    const reordered = [secondEvent!, firstEvent!];
+
+    const result = verifyToolAuditChain(reordered);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtIndex).toBe(0);
+  });
+
+  it('verifyToolAuditChain() detects an inserted, unlinked event', () => {
+    const audit = createAuditService();
+
+    const genuine = audit.record({
+      invocationId: 'inv-1',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c1'
+    });
+
+    const foreignAudit = createAuditService();
+    const foreignEvent = foreignAudit.record({
+      invocationId: 'inv-foreign',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c-foreign'
+    });
+
+    const result = verifyToolAuditChain([genuine, foreignEvent]);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtIndex).toBe(1);
+  });
+
+  it('verifyApprovalAuditChain() reports valid for an untampered chain', () => {
+    const audit = createAuditService();
+
+    audit.recordApproval({ invocationId: 'inv-1', toolId: 'system.echo', decision: 'granted' });
+    audit.recordApproval({ invocationId: 'inv-1', toolId: 'system.echo', decision: 'revoked' });
+
+    expect(audit.verifyApprovalEvents()).toEqual({
+      valid: true,
+      brokenAtIndex: null,
+      reason: null
+    });
+  });
+
+  it('verifyApprovalAuditChain() detects a modified approval decision', () => {
+    const audit = createAuditService();
+
+    audit.recordApproval({ invocationId: 'inv-1', toolId: 'system.echo', decision: 'granted' });
+
+    const [original] = audit.approvalEvents();
+    const tampered = { ...original!, decision: 'revoked' as const };
+
+    const result = verifyApprovalAuditChain([tampered]);
+
+    expect(result.valid).toBe(false);
+    expect(result.reason).toMatch(/payloadHash/);
+  });
+
+  it('the tool-event chain and the approval-event chain are independent', () => {
+    const audit = createAuditService();
+
+    audit.record({
+      invocationId: 'inv-1',
+      toolId: 'system.echo',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c1'
+    });
+
+    audit.recordApproval({ invocationId: 'inv-1', toolId: 'system.echo', decision: 'granted' });
+
+    expect(audit.verifyEvents().valid).toBe(true);
+    expect(audit.verifyApprovalEvents().valid).toBe(true);
+  });
+});
 // ---------------------------------------------------------------------------
 // TOOL RUNNER
 // ---------------------------------------------------------------------------

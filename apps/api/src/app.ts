@@ -86,7 +86,7 @@ export function buildApp(config: AppConfig): UltronApp {
    *
    * This keeps the model outside the security boundary.
    */
-  const toolSystem = createToolSystem();
+  const toolSystem = createToolSystem(database.db);
 
   const orchestrator = createOrchestrator(
     llmProvider,

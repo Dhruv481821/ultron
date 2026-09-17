@@ -321,6 +321,24 @@ export interface ToolAuditEvent {
 
   /** Correlation identifier linking related events. */
   correlationId: string;
+
+  /**
+   * SHA-256 hash of this event's own content fields, excluding the three
+   * chain-linking fields below. Per ADR-007 (tamper-evident audit chain).
+   */
+  payloadHash: string;
+
+  /**
+   * eventHash of the immediately preceding event in this chain, or
+   * AUDIT_CHAIN_GENESIS_HASH for the first event in the chain.
+   */
+  previousEventHash: string;
+
+  /**
+   * SHA-256 hash combining previousEventHash and payloadHash - this event's
+   * link in the chain.
+   */
+  eventHash: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -439,6 +457,15 @@ export interface ApprovalAuditEvent {
   invocationId: string;
   toolId: string;
   decision: 'granted' | 'revoked';
+
+  /** SHA-256 hash of this event's own content fields. Independent chain from ToolAuditEvent's. */
+  payloadHash: string;
+
+  /** eventHash of the preceding event in this chain, or AUDIT_CHAIN_GENESIS_HASH for the first. */
+  previousEventHash: string;
+
+  /** SHA-256 hash combining previousEventHash and payloadHash. */
+  eventHash: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -467,4 +494,20 @@ export interface ApprovalResponse {
   invocationId: string;
   toolId: string;
   status: 'granted' | 'revoked';
+}
+
+/**
+ * Genesis value used as previousEventHash for the first event in a chain.
+ * Not a real hash of any event - a fixed, known starting anchor.
+ */
+export const AUDIT_CHAIN_GENESIS_HASH = '0'.repeat(64);
+
+/**
+ * Result of walking an audit hash chain to verify its integrity.
+ * Per ADR-007 / SECURITY_ARCHITECTURE.md.
+ */
+export interface AuditChainVerificationResult {
+  valid: boolean;
+  brokenAtIndex: number | null;
+  reason: string | null;
 }

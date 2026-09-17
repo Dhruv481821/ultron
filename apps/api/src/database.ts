@@ -40,6 +40,51 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
         updated_at TEXT NOT NULL
       );
     `
+  },
+  {
+    /*
+     * Persistent, append-only, hash-chain audit log (ADR-007).
+     *
+     * id is an autoincrementing integer primary key used purely to fix the
+     * chain's insertion order deterministically - it is not exposed on the
+     * domain type, and no row is ever updated or deleted.
+     *
+     * Two independent chains, matching AuditService: tool_audit_events for
+     * execution outcomes, approval_audit_events for owner approval
+     * decisions. See docs/DECISIONS.md ADR-007/ADR-008 and
+     * docs/SECURITY_ARCHITECTURE.md for the tamper-evidence model.
+     */
+    id: '003-audit',
+    sql: `
+      CREATE TABLE IF NOT EXISTS tool_audit_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        timestamp_utc TEXT NOT NULL,
+        invocation_id TEXT NOT NULL,
+        tool_id TEXT NOT NULL,
+        risk_classification TEXT NOT NULL,
+        policy_decision TEXT NOT NULL,
+        approval_state TEXT NOT NULL,
+        execution_state TEXT NOT NULL,
+        result_classification TEXT NOT NULL,
+        correlation_id TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        previous_event_hash TEXT NOT NULL,
+        event_hash TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS approval_audit_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        timestamp_utc TEXT NOT NULL,
+        invocation_id TEXT NOT NULL,
+        tool_id TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK (decision IN ('granted', 'revoked')),
+        payload_hash TEXT NOT NULL,
+        previous_event_hash TEXT NOT NULL,
+        event_hash TEXT NOT NULL
+      );
+    `
   }
 ];
 
