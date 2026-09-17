@@ -1,4 +1,6 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { createAuditService, type AuditService } from './audit.js';
+import { createSqliteAuditService } from './audit-sqlite.js';
 import { createPermissionGateway, type PermissionGateway } from './approval.js';
 import { createCapabilityView, type ToolCapabilityView } from './capability.js';
 import {
@@ -61,7 +63,7 @@ export interface ToolSystem {
  *        ↓
  *   Application-owned implementation
  */
-export function createToolSystem(): ToolSystem {
+export function createToolSystem(database?: DatabaseSync): ToolSystem {
   const registry = createToolRegistry();
 
   /*
@@ -81,7 +83,7 @@ export function createToolSystem(): ToolSystem {
 
   const policy = createPolicyGateway();
   const permissions = createPermissionGateway();
-  const audit = createAuditService();
+  const audit = database ? createSqliteAuditService(database) : createAuditService();
 
   const runner = createToolRunner(registry, policy, permissions, audit);
 
