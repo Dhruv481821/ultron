@@ -1,246 +1,273 @@
 import { randomUUID } from 'node:crypto';
-import type { ToolInvocation, ToolResult } from '@ultron/contracts';
-import type { AuditService } from './audit.js';
+
+import type {
+  ToolDefinition,
+  ToolInvocation,
+  ToolResult,
+} from '@ultron/contracts';
+
 import type { PermissionGateway } from './approval.js';
+import type { AuditService } from './audit.js';
 import type { PolicyGateway } from './policy.js';
 import type { ToolRegistry } from './registry.js';
 
-/**
- * A registered tool implementation.
- *
- * SECURITY BOUNDARY: Implementations are registered by application code only.
- * The LLM must never be able to supply, replace, or call an implementation
- * directly. There is no path from LLM output to arbitrary function execution.
- *
- * Implementations receive only the validated, sanitised arguments that have
- * already passed schema validation. They must not access filesystem, shell,
- * network, credentials, or environment variables outside their documented scope.
- */
 export type ToolImplementation = (
-  args: Record<string, unknown>
+  argumentsValue: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
 
-/**
- * Typed error thrown by the ToolRunner.
- *
- * Messages are safe for logging; they contain no secrets, stack traces, or
- * internal topology.
- */
-export class ToolRunnerError extends Error {
-  readonly code: import('@ultron/contracts').ToolRunnerErrorCode;
+export type ToolRunnerErrorCode =
+  | 'tool_not_found'
+  | 'invalid_arguments'
+  | 'policy_blocked'
+  | 'approval_required'
+  | 'execution_failed';
 
-  constructor(code: import('@ultron/contracts').ToolRunnerErrorCode, message: string) {
+export class ToolRunnerError extends Error {
+  public readonly code: ToolRunnerErrorCode;
+
+  public constructor(code: ToolRunnerErrorCode, message: string) {
     super(message);
     this.name = 'ToolRunnerError';
     this.code = code;
   }
 }
 
-/**
- * The ToolRunner orchestrates the complete, mandatory execution pipeline:
- *   resolve → validate → policy → approval → audit → execute → record
- *
- * SECURITY BOUNDARY: The runner must never execute arbitrary code supplied by
- * the LLM. Every invocation must pass through PolicyGateway and — where
- * required — PermissionGateway before the registered implementation is called.
- * Failures at any step fail closed.
- */
-export interface ToolRunner {
-  /**
-   * Register an implementation for a tool ID.
-   *
-   * Must only be called from application startup code. Must never be called
-   * as a consequence of LLM output.
-   */
-  registerImplementation(toolId: string, impl: ToolImplementation): void;
+function hasRequiredFields(
+  definition: ToolDefinition,
+  argumentsValue: Record<string, unknown>,
+): boolean {
+  const requiredFields = Array.isArray(definition.inputSchema.required)
+    ? definition.inputSchema.required.filter(
+        (field: unknown): field is string => typeof field === 'string',
+      )
+    : [];
 
-  /**
-   * Execute the complete secure pipeline for the given invocation.
-   *
-   * Execution order is strictly enforced:
-   *   1. Resolve tool from registry (fails closed if unknown)
-   *   2. Validate invocation arguments (fails closed on schema mismatch)
-   *   3. Evaluate PolicyGateway (fails closed on BLOCK)
-   *   4. Check PermissionGateway (fails closed if approval required but absent)
-   *   5. Record pre-execution audit event
-   *   6. Execute the registered implementation
-   *   7. Record post-execution audit event
-   *   8. Return bounded ToolResult
-   */
-  run(invocation: ToolInvocation): Promise<ToolResult>;
+  return requiredFields.every((field: string) =>
+    Object.prototype.hasOwnProperty.call(argumentsValue, field),
+  );
 }
 
-/**
- * Create the ToolRunner with all required security dependencies injected.
- *
- * Dependencies are injected so each boundary can be independently tested and
- * future implementations substituted without changing runner logic.
- */
+function validateArguments(
+  definition: ToolDefinition,
+  argumentsValue: Record<string, unknown>,
+): boolean {
+  /*
+   * The runner only enforces required fields here.
+   *
+   * Additional argument fields are treated as data. They cannot:
+   * - change the trusted tool identity
+   * - change the trusted risk classification
+   * - grant permissions
+   * - provide executable implementations
+   *
+   * Those security properties are enforced by the application-owned
+   * registry, policy gateway, permission service, and implementation map.
+   */
+  return hasRequiredFields(definition, argumentsValue);
+}
+
+export interface ToolRunnerDependencies {
+  registry: ToolRegistry;
+  policy: PolicyGateway;
+  permissions: PermissionGateway;
+  audit: AuditService;
+}
+
+export class ToolRunner {
+  private readonly implementations = new Map<
+    string,
+    ToolImplementation
+  >();
+
+  private readonly registry: ToolRegistry;
+  private readonly policy: PolicyGateway;
+  private readonly permissions: PermissionGateway;
+  private readonly audit: AuditService;
+
+  public constructor(dependencies: ToolRunnerDependencies) {
+    this.registry = dependencies.registry;
+    this.policy = dependencies.policy;
+    this.permissions = dependencies.permissions;
+    this.audit = dependencies.audit;
+  }
+
+  public registerImplementation(
+    toolId: string,
+    implementation: ToolImplementation,
+  ): void {
+    if (!this.registry.get(toolId)) {
+      throw new ToolRunnerError(
+        'tool_not_found',
+        'The requested tool does not exist.',
+      );
+    }
+
+    this.implementations.set(toolId, implementation);
+  }
+
+  public async run(invocation: ToolInvocation): Promise<ToolResult> {
+    const correlationId = randomUUID();
+    const definition = this.registry.get(invocation.toolId);
+
+    if (!definition) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: invocation.toolId,
+        riskClassification: 'BLOCKED',
+        policyDecision: 'BLOCK',
+        approvalState: 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'blocked',
+        correlationId,
+      });
+
+      throw new ToolRunnerError(
+        'tool_not_found',
+        'The requested tool does not exist.',
+      );
+    }
+
+    if (!validateArguments(definition, invocation.arguments)) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: 'BLOCK',
+        approvalState: 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'failure',
+        correlationId,
+      });
+
+      throw new ToolRunnerError(
+        'invalid_arguments',
+        'The tool arguments are invalid.',
+      );
+    }
+
+    const policyOutcome = this.policy.evaluate(definition);
+
+    if (policyOutcome.decision === 'BLOCK') {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: 'BLOCK',
+        approvalState: 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'blocked',
+        correlationId,
+      });
+
+      throw new ToolRunnerError(
+        'policy_blocked',
+        'The tool execution was blocked by policy.',
+      );
+    }
+
+    if (policyOutcome.approvalRequired) {
+      if (!this.permissions.isApproved(invocation)) {
+        this.audit.record({
+          invocationId: invocation.invocationId,
+          toolId: definition.id,
+          riskClassification: definition.riskClassification,
+          policyDecision: 'REQUIRE_APPROVAL',
+          approvalState: 'pending',
+          executionState: 'not_executed',
+          resultClassification: 'pending_approval',
+          correlationId,
+        });
+
+        throw new ToolRunnerError(
+          'approval_required',
+          'Explicit approval is required for this tool.',
+        );
+      }
+
+      this.permissions.consume(invocation);
+    }
+
+    const implementation = this.implementations.get(definition.id);
+
+    if (!implementation) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired
+          ? 'approved'
+          : 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'failure',
+        correlationId,
+      });
+
+      throw new ToolRunnerError(
+        'tool_not_found',
+        'The requested tool does not exist.',
+      );
+    }
+
+    try {
+      const data = await implementation(invocation.arguments);
+
+      const result: ToolResult = {
+        invocationId: invocation.invocationId,
+        success: true,
+        data,
+      };
+
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired
+          ? 'approved'
+          : 'not_required',
+        executionState: 'succeeded',
+        resultClassification: 'success',
+        correlationId,
+      });
+
+      return result;
+    } catch {
+      const result: ToolResult = {
+        invocationId: invocation.invocationId,
+        success: false,
+        errorCode: 'execution_failed',
+        errorMessage: 'The tool execution failed.',
+      };
+
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired
+          ? 'approved'
+          : 'not_required',
+        executionState: 'failed',
+        resultClassification: 'failure',
+        correlationId,
+      });
+
+      return result;
+    }
+  }
+}
+
 export function createToolRunner(
   registry: ToolRegistry,
   policy: PolicyGateway,
   permissions: PermissionGateway,
-  audit: AuditService
+  audit: AuditService,
 ): ToolRunner {
-  const implementations = new Map<string, ToolImplementation>();
-
-  return {
-    registerImplementation(toolId: string, impl: ToolImplementation): void {
-      implementations.set(toolId, impl);
-    },
-
-    async run(invocation: ToolInvocation): Promise<ToolResult> {
-      const correlationId = randomUUID();
-
-      // -----------------------------------------------------------------------
-      // Step 1: Resolve the tool from the trusted registry.
-      // An unknown tool ID fails closed; the LLM cannot fabricate a tool.
-      // -----------------------------------------------------------------------
-      const tool = registry.get(invocation.toolId);
-      if (!tool) {
-        throw new ToolRunnerError(
-          'tool_not_found',
-          `Tool '${invocation.toolId}' is not registered. Only trusted application-defined tools may execute.`
-        );
-      }
-
-      // -----------------------------------------------------------------------
-      // Step 2: Validate invocation arguments against the tool's input schema.
-      // Arguments are sanitised before any further processing.
-      // -----------------------------------------------------------------------
-      const schemaProperties = tool.inputSchema['properties'];
-      const requiredFields = Array.isArray(tool.inputSchema['required'])
-        ? (tool.inputSchema['required'] as string[])
-        : [];
-
-      if (schemaProperties && typeof schemaProperties === 'object') {
-        for (const field of requiredFields) {
-          if (!(field in invocation.arguments)) {
-            throw new ToolRunnerError(
-              'invalid_arguments',
-              `Required argument '${field}' is missing for tool '${tool.id}'.`
-            );
-          }
-        }
-      }
-
-      // -----------------------------------------------------------------------
-      // Step 3: Evaluate the policy gateway.
-      // The decision is based solely on the trusted risk classification from the
-      // ToolDefinition. LLM claims must never influence this decision.
-      // -----------------------------------------------------------------------
-      const outcome = policy.evaluate(tool);
-
-      if (outcome.decision === 'BLOCK') {
-        audit.record({
-          invocationId: invocation.invocationId,
-          toolId: tool.id,
-          riskClassification: tool.riskClassification,
-          policyDecision: 'BLOCK',
-          approvalState: 'not_required',
-          executionState: 'blocked',
-          resultClassification: 'blocked',
-          correlationId
-        });
-        throw new ToolRunnerError(
-          'policy_blocked',
-          `Tool '${tool.id}' is blocked by policy and must never execute. Reason: ${outcome.reason}`
-        );
-      }
-
-      // -----------------------------------------------------------------------
-      // Step 4: Check approval when required.
-      // BLOCKED is already handled above. For REQUIRE_APPROVAL the invocation
-      // must have an explicit prior grant; missing approval fails closed.
-      // -----------------------------------------------------------------------
-      const approvalState = outcome.approvalRequired
-        ? permissions.isApproved(invocation.invocationId)
-          ? ('approved' as const)
-          : ('pending' as const)
-        : ('not_required' as const);
-
-      if (outcome.approvalRequired && approvalState !== 'approved') {
-        audit.record({
-          invocationId: invocation.invocationId,
-          toolId: tool.id,
-          riskClassification: tool.riskClassification,
-          policyDecision: outcome.decision,
-          approvalState,
-          executionState: 'not_executed',
-          resultClassification: 'pending_approval',
-          correlationId
-        });
-        throw new ToolRunnerError(
-          'approval_required',
-          `Tool '${tool.id}' requires explicit owner approval before execution.`
-        );
-      }
-
-      // -----------------------------------------------------------------------
-      // Step 5: Resolve the registered implementation.
-      // The implementation must come from trusted application code only.
-      // -----------------------------------------------------------------------
-      const impl = implementations.get(tool.id);
-      if (!impl) {
-        audit.record({
-          invocationId: invocation.invocationId,
-          toolId: tool.id,
-          riskClassification: tool.riskClassification,
-          policyDecision: outcome.decision,
-          approvalState,
-          executionState: 'failed',
-          resultClassification: 'failure',
-          correlationId
-        });
-        throw new ToolRunnerError(
-          'tool_not_found',
-          `No implementation is registered for tool '${tool.id}'.`
-        );
-      }
-
-      // -----------------------------------------------------------------------
-      // Step 6 & 7: Execute and record the outcome.
-      // -----------------------------------------------------------------------
-      let data: Record<string, unknown>;
-      try {
-        data = await impl(invocation.arguments);
-      } catch (error) {
-        audit.record({
-          invocationId: invocation.invocationId,
-          toolId: tool.id,
-          riskClassification: tool.riskClassification,
-          policyDecision: outcome.decision,
-          approvalState,
-          executionState: 'failed',
-          resultClassification: 'failure',
-          correlationId
-        });
-        const message =
-          error instanceof Error ? error.message : 'Tool implementation threw an unexpected error.';
-        return {
-          invocationId: invocation.invocationId,
-          success: false,
-          errorCode: 'execution_failed',
-          errorMessage: message
-        };
-      }
-
-      audit.record({
-        invocationId: invocation.invocationId,
-        toolId: tool.id,
-        riskClassification: tool.riskClassification,
-        policyDecision: outcome.decision,
-        approvalState,
-        executionState: 'succeeded',
-        resultClassification: 'success',
-        correlationId
-      });
-
-      return {
-        invocationId: invocation.invocationId,
-        success: true,
-        data
-      };
-    }
-  };
+  return new ToolRunner({
+    registry,
+    policy,
+    permissions,
+    audit,
+  });
 }

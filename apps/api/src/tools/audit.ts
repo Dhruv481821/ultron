@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  ApprovalAuditEvent,
   ApprovalState,
   ExecutionState,
   PolicyDecision,
@@ -10,7 +11,7 @@ import type {
 /**
  * The audit service records security-relevant events at the tool boundary.
  *
- * SECURITY BOUNDARY: The store is append-only â€” no update or delete operation
+ * SECURITY BOUNDARY: The store is append-only — no update or delete operation
  * is exposed. Audit records must never contain credentials, secrets, raw
  * authorization tokens, or unrestricted prompt content. Every proposed tool
  * action that reaches the policy boundary must produce an audit event
@@ -43,6 +44,27 @@ export interface AuditService {
    * The returned array is a snapshot; mutations to it do not affect the store.
    */
   events(): ReadonlyArray<ToolAuditEvent>;
+
+  /**
+   * Append a new audit event for an owner's approval decision (grant or
+   * revoke) on one exact invocation.
+   *
+   * The returned event contains a generated eventId and timestampUtc.
+   * Kept in a separate store from execution ToolAuditEvents — see
+   * ApprovalAuditEvent for why the two are not merged.
+   */
+  recordApproval(entry: {
+    invocationId: string;
+    toolId: string;
+    decision: 'granted' | 'revoked';
+  }): ApprovalAuditEvent;
+
+  /**
+   * Return all recorded approval-decision audit events in insertion order.
+   *
+   * The returned array is a snapshot; mutations to it do not affect the store.
+   */
+  approvalEvents(): ReadonlyArray<ApprovalAuditEvent>;
 }
 
 /**
@@ -53,6 +75,7 @@ export interface AuditService {
  */
 export function createAuditService(): AuditService {
   const store: ToolAuditEvent[] = [];
+  const approvalStore: ApprovalAuditEvent[] = [];
 
   return {
     record(entry): ToolAuditEvent {
@@ -74,6 +97,22 @@ export function createAuditService(): AuditService {
 
     events(): ReadonlyArray<ToolAuditEvent> {
       return [...store];
+    },
+
+    recordApproval(entry): ApprovalAuditEvent {
+      const event: ApprovalAuditEvent = {
+        eventId: randomUUID(),
+        timestampUtc: new Date().toISOString(),
+        invocationId: entry.invocationId,
+        toolId: entry.toolId,
+        decision: entry.decision
+      };
+      approvalStore.push(event);
+      return event;
+    },
+
+    approvalEvents(): ReadonlyArray<ApprovalAuditEvent> {
+      return [...approvalStore];
     }
   };
 }

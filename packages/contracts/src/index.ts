@@ -24,6 +24,19 @@ export interface CreateTaskRequest {
   description?: string;
 }
 
+export interface ApprovalRequest {
+  invocationId: string;
+  toolId: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface ApprovalResponse {
+  invocationId: string;
+  toolId: string;
+  status: 'granted' | 'revoked';
+}
+
+
 // ---------------------------------------------------------------------------
 // LLM provider contracts
 // ---------------------------------------------------------------------------
@@ -403,3 +416,55 @@ export type ProposalValidationErrorCode =
   | 'unknown_tool'
   | 'missing_required_argument'
   | 'invalid_argument_type';
+
+// ---------------------------------------------------------------------------
+// Approval workflow contracts
+// ---------------------------------------------------------------------------
+
+/**
+ * An audit record of an explicit approval decision made by the application
+ * owner — a grant or a revocation of approval for one exact invocation.
+ *
+ * This is deliberately a separate, smaller record than ToolAuditEvent: an
+ * owner's approval decision is not a policy evaluation or an execution
+ * outcome, and forcing it into that shape (fabricating a riskClassification,
+ * policyDecision, etc.) would misrepresent what happened. This event only
+ * ever describes: who decided what, for which exact invocation, and when.
+ *
+ * Append-only, same as ToolAuditEvent — no update or delete is ever exposed.
+ */
+export interface ApprovalAuditEvent {
+  eventId: string;
+  timestampUtc: string;
+  invocationId: string;
+  toolId: string;
+  decision: 'granted' | 'revoked';
+}
+
+// ---------------------------------------------------------------------------
+// Approval workflow contracts
+// ---------------------------------------------------------------------------
+
+/**
+ * The exact, application-owned approval a human owner grants or revokes for
+ * a single pending tool invocation.
+ *
+ * SECURITY BOUNDARY:
+ * This is submitted only by a trusted client acting as the application
+ * owner (e.g. a local UI approving a pending invocation) â€” never derived
+ * from or influenced by LLM output. It must match the invocationId, toolId,
+ * and arguments of the exact ToolInvocation the owner reviewed; any
+ * mismatch is treated as a different, unapproved invocation.
+ */
+export interface ApprovalRequest {
+  invocationId: string;
+  toolId: string;
+  arguments: Record<string, unknown>;
+}
+
+/** Result of an approval grant or revoke operation. */
+export interface ApprovalResponse {
+  invocationId: string;
+  toolId: string;
+  status: 'granted' | 'revoked';
+}

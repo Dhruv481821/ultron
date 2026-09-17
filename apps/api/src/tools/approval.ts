@@ -1,58 +1,124 @@
+import { createHash } from 'node:crypto';
+
+import type { ToolInvocation } from '@ultron/contracts';
+
 /**
  * Permission / approval boundary for tool invocations.
  *
- * SECURITY BOUNDARY: Only explicit, application-mediated grant calls may
- * approve an invocation. The LLM must never be able to call grant() or
- * approve its own proposed action. BLOCKED actions cannot be approved
- * regardless of any grant.
+ * SECURITY BOUNDARY:
+ * Only explicit, application-mediated grant calls may approve an invocation.
+ * The LLM must never be able to grant or approve its own proposed action.
  *
- * For this milestone the approval store is in-memory. Persistence is
- * deferred per ADR-008; the interface is designed to be replaceable.
+ * Approval is bound to:
+ * - invocationId
+ * - toolId
+ * - deterministic arguments fingerprint
+ *
+ * The legacy invocationId-only overload exists solely as a standalone,
+ * string-keyed convenience for isolated unit tests. It is intentionally
+ * NOT consulted when checking, consuming, or revoking approval for a full
+ * ToolInvocation — a grant made by invocationId alone must never authorize
+ * a different toolId or a different set of arguments that happens to share
+ * that id. The two key spaces are kept fully separate.
+ *
+ * BLOCKED actions cannot be approved regardless of any grant.
  */
 export interface PermissionGateway {
-  /**
-   * Record explicit owner approval for an invocation.
-   *
-   * Must only be called through a trusted application path (e.g. an owner
-   * action in the UI). Must never be called as a consequence of LLM output.
-   */
+  grant(invocation: ToolInvocation): void;
   grant(invocationId: string): void;
-
-  /**
-   * Check whether an invocation has been explicitly approved.
-   *
-   * Returns true only if grant() was previously called for this invocationId.
-   */
+  isApproved(invocation: ToolInvocation): boolean;
   isApproved(invocationId: string): boolean;
-
-  /**
-   * Revoke a previously granted approval.
-   *
-   * Once revoked the invocation must not proceed.
-   */
+  consume(invocation: ToolInvocation): boolean;
+  consume(invocationId: string): boolean;
+  revoke(invocation: ToolInvocation): void;
   revoke(invocationId: string): void;
 }
 
-/**
- * Create an in-memory permission gateway.
- *
- * Approvals do not persist across process restarts. This is acceptable for
- * the Phase 2A simulation boundary; persistent grants are deferred.
- */
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, canonicalize(record[key])]),
+    );
+  }
+
+  return value;
+}
+
+export function fingerprintArguments(
+  args: Record<string, unknown>,
+): string {
+  const canonical = JSON.stringify(canonicalize(args));
+
+  return createHash('sha256')
+    .update(canonical ?? '')
+    .digest('hex');
+}
+
+function createApprovalKey(invocation: ToolInvocation): string {
+  return [
+    invocation.invocationId,
+    invocation.toolId,
+    fingerprintArguments(invocation.arguments),
+  ].join(':');
+}
+
 export function createPermissionGateway(): PermissionGateway {
-  const approvals = new Set<string>();
+  const exactApprovals = new Set<string>();
+  const legacyApprovals = new Set<string>();
 
   return {
-    grant(invocationId: string): void {
-      approvals.add(invocationId);
+    grant(invocationOrId: ToolInvocation | string): void {
+      if (typeof invocationOrId === 'string') {
+        legacyApprovals.add(invocationOrId);
+        return;
+      }
+
+      exactApprovals.add(createApprovalKey(invocationOrId));
     },
 
-    isApproved(invocationId: string): boolean {
-      return approvals.has(invocationId);
+    isApproved(invocationOrId: ToolInvocation | string): boolean {
+      if (typeof invocationOrId === 'string') {
+        return legacyApprovals.has(invocationOrId);
+      }
+
+      return exactApprovals.has(createApprovalKey(invocationOrId));
     },
 
-    revoke(invocationId: string): void {
-      approvals.delete(invocationId);
-    }
+    consume(invocationOrId: ToolInvocation | string): boolean {
+      if (typeof invocationOrId === 'string') {
+        if (!legacyApprovals.has(invocationOrId)) {
+          return false;
+        }
+
+        legacyApprovals.delete(invocationOrId);
+        return true;
+      }
+
+      const exactKey = createApprovalKey(invocationOrId);
+
+      if (exactApprovals.has(exactKey)) {
+        exactApprovals.delete(exactKey);
+        return true;
+      }
+
+      return false;
+    },
+
+    revoke(invocationOrId: ToolInvocation | string): void {
+      if (typeof invocationOrId === 'string') {
+        legacyApprovals.delete(invocationOrId);
+        return;
+      }
+
+      exactApprovals.delete(createApprovalKey(invocationOrId));
+    },
   };
 }

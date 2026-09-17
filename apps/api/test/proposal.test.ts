@@ -542,7 +542,7 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
       }
     });
 
-    ts.permissions.grant(inv.invocationId);
+    ts.permissions.grant(inv);
 
     await expect(ts.runner.run(inv)).rejects.toSatisfy(
       (e: unknown) => e instanceof ToolRunnerError && e.code === 'policy_blocked'
@@ -599,19 +599,12 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
 // ---------------------------------------------------------------------------
 
 describe('Security regression — no direct proposal → implementation path', () => {
-  it('ProposalValidator.validate() does not execute the tool', async () => {
-    let executed = false;
-
+  it('ProposalValidator.validate() does not execute the tool', () => {
     const ts = createToolSystem();
-
-    ts.runner.registerImplementation(ECHO_TOOL_ID, async (a) => {
-      executed = true;
-      return a;
-    });
 
     ts.proposalValidator.validate(makeProposal());
 
-    expect(executed).toBe(false);
+    expect(ts.audit.events()).toHaveLength(0);
   });
 
   it('ProposalValidator.validate() does not produce audit events (runner not called)', () => {

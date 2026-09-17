@@ -410,6 +410,75 @@ describe('AuditService — append-only boundary', () => {
 
     expect(audit.events()).toHaveLength(1);
   });
+
+  it('recordApproval() records a granted decision with a generated eventId and timestampUtc', () => {
+    const audit = createAuditService();
+
+    const event = audit.recordApproval({
+      invocationId: 'inv-approval-1',
+      toolId: 'system.echo',
+      decision: 'granted'
+    });
+
+    expect(event.eventId).toBeTruthy();
+    expect(event.timestampUtc).toBeTruthy();
+    expect(event.invocationId).toBe('inv-approval-1');
+    expect(event.toolId).toBe('system.echo');
+    expect(event.decision).toBe('granted');
+  });
+
+  it('recordApproval() records a revoked decision', () => {
+    const audit = createAuditService();
+
+    audit.recordApproval({
+      invocationId: 'inv-approval-2',
+      toolId: 'system.echo',
+      decision: 'revoked'
+    });
+
+    expect(audit.approvalEvents()).toHaveLength(1);
+    expect(audit.approvalEvents()[0]?.decision).toBe('revoked');
+  });
+
+  it('approval decisions are stored separately from execution audit events', () => {
+    const audit = createAuditService();
+
+    audit.record({
+      invocationId: 'inv-exec',
+      toolId: 't',
+      riskClassification: 'GREEN',
+      policyDecision: 'ALLOW',
+      approvalState: 'not_required',
+      executionState: 'succeeded',
+      resultClassification: 'success',
+      correlationId: 'c'
+    });
+
+    audit.recordApproval({
+      invocationId: 'inv-exec',
+      toolId: 't',
+      decision: 'granted'
+    });
+
+    expect(audit.events()).toHaveLength(1);
+    expect(audit.approvalEvents()).toHaveLength(1);
+  });
+
+  it('approvalEvents() returns a snapshot � mutations do not affect the internal store', () => {
+    const audit = createAuditService();
+
+    audit.recordApproval({
+      invocationId: 'inv-approval-3',
+      toolId: 'system.echo',
+      decision: 'granted'
+    });
+
+    const snapshot = audit.approvalEvents() as unknown[];
+
+    snapshot.push({} as never);
+
+    expect(audit.approvalEvents()).toHaveLength(1);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -508,7 +577,7 @@ describe('ToolRunner — RED tool cannot execute without approval', () => {
       value: 'approved-value'
     });
 
-    ts.permissions.grant(inv.invocationId);
+    ts.permissions.grant(inv);
 
     const result = await ts.runner.run(inv);
 
@@ -538,7 +607,7 @@ describe('ToolRunner — BLOCKED tool cannot execute', () => {
       recipient: 'x'
     });
 
-    ts.permissions.grant(inv.invocationId);
+    ts.permissions.grant(inv);
 
     await expect(ts.runner.run(inv)).rejects.toSatisfy(
       (e: unknown) => e instanceof ToolRunnerError && e.code === 'policy_blocked'
