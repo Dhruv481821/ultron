@@ -1,6 +1,9 @@
 import type {
+  ApprovalAuditEventList,
   ApprovalRequest,
   ApprovalResponse,
+  AuditEventList,
+  AuditVerificationReport,
   CreateTaskRequest,
   OrchestrateRequest,
   OrchestrateResponse,
@@ -302,6 +305,20 @@ export function buildApp(config: AppConfig): UltronApp {
       });
     },
   );
+
+
+  app.get('/v1/audit/events', async (): Promise<AuditEventList> => ({
+    events: [...toolSystem.audit.events()]
+  }));
+
+  app.get('/v1/audit/approvals', async (): Promise<ApprovalAuditEventList> => ({
+    approvalEvents: [...toolSystem.audit.approvalEvents()]
+  }));
+
+  app.get('/v1/audit/verify', async (): Promise<AuditVerificationReport> => ({
+    events: toolSystem.audit.verifyEvents(),
+    approvalEvents: toolSystem.audit.verifyApprovalEvents()
+  }));
 
   app.setErrorHandler((error, request, reply) => {
     const statusCode =

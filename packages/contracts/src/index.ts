@@ -24,19 +24,6 @@ export interface CreateTaskRequest {
   description?: string;
 }
 
-export interface ApprovalRequest {
-  invocationId: string;
-  toolId: string;
-  arguments: Record<string, unknown>;
-}
-
-export interface ApprovalResponse {
-  invocationId: string;
-  toolId: string;
-  status: 'granted' | 'revoked';
-}
-
-
 // ---------------------------------------------------------------------------
 // LLM provider contracts
 // ---------------------------------------------------------------------------
@@ -103,11 +90,11 @@ export interface OrchestrateRequest {
 /**
  * The category of outcome produced by an orchestration turn.
  *
- * - 'text' — normal conversational reply from the model.
- * - 'tool_executed' — a proposed tool was validated and executed successfully.
- * - 'approval_required' — a proposed tool requires owner approval before execution.
- * - 'tool_blocked' — a proposed tool is blocked by policy and cannot execute.
- * - 'proposal_invalid' — the model proposed an invalid or unrecognised tool call.
+ * - 'text' - normal conversational reply from the model.
+ * - 'tool_executed' - a proposed tool was validated and executed successfully.
+ * - 'approval_required' - a proposed tool requires owner approval before execution.
+ * - 'tool_blocked' - a proposed tool is blocked by policy and cannot execute.
+ * - 'proposal_invalid' - the model proposed an invalid or unrecognised tool call.
  */
 export type OrchestrationOutcome =
   'text' | 'tool_executed' | 'approval_required' | 'tool_blocked' | 'proposal_invalid';
@@ -169,10 +156,10 @@ export type OrchestrationErrorCode = LLMErrorCode | 'invalid_input';
  * The LLM must never be able to supply, override, or influence a tool's
  * risk classification.
  *
- * GREEN  — non-sensitive, non-side-effecting; may run automatically within scope.
- * YELLOW — bounded/reversible local change; requires preconfigured narrow scope.
- * RED    — external side effect or sensitive operation; requires explicit owner approval.
- * BLOCKED — must never execute autonomously; no approval can override this.
+ * GREEN  - non-sensitive, non-side-effecting; may run automatically within scope.
+ * YELLOW - bounded/reversible local change; requires preconfigured narrow scope.
+ * RED    - external side effect or sensitive operation; requires explicit owner approval.
+ * BLOCKED - must never execute autonomously; no approval can override this.
  */
 export type RiskClassification = 'GREEN' | 'YELLOW' | 'RED' | 'BLOCKED';
 
@@ -192,7 +179,7 @@ export interface ToolDefinition {
   /** Short description of what the tool does. Safe to log. */
   description: string;
 
-  /** Risk classification from trusted application metadata — never from LLM output. */
+  /** Risk classification from trusted application metadata - never from LLM output. */
   riskClassification: RiskClassification;
 
   /** JSON Schema object describing the expected input arguments. */
@@ -336,9 +323,32 @@ export interface ToolAuditEvent {
 
   /**
    * SHA-256 hash combining previousEventHash and payloadHash - this event's
-   * link in the chain.
+   * link in the chain. Verification recomputes and compares this value to
+   * detect a modified, removed, reordered, or inserted event.
    */
   eventHash: string;
+}
+
+/**
+ * Genesis value used as previousEventHash for the first event in a chain.
+ * Not a real hash of any event - a fixed, known starting anchor.
+ */
+export const AUDIT_CHAIN_GENESIS_HASH = '0'.repeat(64);
+
+/**
+ * Result of walking an audit hash chain to verify its integrity.
+ *
+ * Per ADR-007 / SECURITY_ARCHITECTURE.md: tamper-evident means the chain can
+ * detect a modified, removed, reordered, or inserted event within the
+ * retained record - it does not mean protection from an owner with full
+ * machine control, and it must never be described as an immutable log.
+ */
+export interface AuditChainVerificationResult {
+  valid: boolean;
+  /** Index of the first event at which the chain was found broken, or null if valid. */
+  brokenAtIndex: number | null;
+  /** Human-readable reason for the break, or null if valid. */
+  reason: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -388,8 +398,8 @@ export interface ToolCapability {
 /**
  * An untrusted tool invocation proposal.
  *
- * A ToolProposal represents intent — typically derived from LLM reasoning or
- * application logic — about which tool should be called and with what
+ * A ToolProposal represents intent - typically derived from LLM reasoning or
+ * application logic - about which tool should be called and with what
  * arguments. It is UNTRUSTED input that must be validated by the application
  * before it can produce a ToolInvocation.
  *
@@ -441,7 +451,7 @@ export type ProposalValidationErrorCode =
 
 /**
  * An audit record of an explicit approval decision made by the application
- * owner � a grant or a revocation of approval for one exact invocation.
+ * owner - a grant or a revocation of approval for one exact invocation.
  *
  * This is deliberately a separate, smaller record than ToolAuditEvent: an
  * owner's approval decision is not a policy evaluation or an execution
@@ -449,16 +459,29 @@ export type ProposalValidationErrorCode =
  * policyDecision, etc.) would misrepresent what happened. This event only
  * ever describes: who decided what, for which exact invocation, and when.
  *
- * Append-only, same as ToolAuditEvent � no update or delete is ever exposed.
+ * Append-only, same as ToolAuditEvent - no update or delete is ever exposed.
  */
 export interface ApprovalAuditEvent {
+  /** Unique event identifier. */
   eventId: string;
+
+  /** UTC timestamp of the event. */
   timestampUtc: string;
+
+  /** The invocation this approval decision applies to. */
   invocationId: string;
+
+  /** The tool identifier. */
   toolId: string;
+
+  /** Whether approval was granted or revoked. */
   decision: 'granted' | 'revoked';
 
-  /** SHA-256 hash of this event's own content fields. Independent chain from ToolAuditEvent's. */
+  /**
+   * SHA-256 hash of this event's own content fields, excluding the three
+   * chain-linking fields below. This chain is independent from
+   * ToolAuditEvent's chain.
+   */
   payloadHash: string;
 
   /** eventHash of the preceding event in this chain, or AUDIT_CHAIN_GENESIS_HASH for the first. */
@@ -468,9 +491,21 @@ export interface ApprovalAuditEvent {
   eventHash: string;
 }
 
-// ---------------------------------------------------------------------------
-// Approval workflow contracts
-// ---------------------------------------------------------------------------
+/** Response envelope for GET /v1/audit/events. */
+export interface AuditEventList {
+  events: ToolAuditEvent[];
+}
+
+/** Response envelope for GET /v1/audit/approvals. */
+export interface ApprovalAuditEventList {
+  approvalEvents: ApprovalAuditEvent[];
+}
+
+/** Response envelope for GET /v1/audit/verify - both chains are independent, so both results are reported. */
+export interface AuditVerificationReport {
+  events: AuditChainVerificationResult;
+  approvalEvents: AuditChainVerificationResult;
+}
 
 /**
  * The exact, application-owned approval a human owner grants or revokes for
@@ -478,7 +513,7 @@ export interface ApprovalAuditEvent {
  *
  * SECURITY BOUNDARY:
  * This is submitted only by a trusted client acting as the application
- * owner (e.g. a local UI approving a pending invocation) — never derived
+ * owner (e.g. a local UI approving a pending invocation) - never derived
  * from or influenced by LLM output. It must match the invocationId, toolId,
  * and arguments of the exact ToolInvocation the owner reviewed; any
  * mismatch is treated as a different, unapproved invocation.
@@ -494,20 +529,4 @@ export interface ApprovalResponse {
   invocationId: string;
   toolId: string;
   status: 'granted' | 'revoked';
-}
-
-/**
- * Genesis value used as previousEventHash for the first event in a chain.
- * Not a real hash of any event - a fixed, known starting anchor.
- */
-export const AUDIT_CHAIN_GENESIS_HASH = '0'.repeat(64);
-
-/**
- * Result of walking an audit hash chain to verify its integrity.
- * Per ADR-007 / SECURITY_ARCHITECTURE.md.
- */
-export interface AuditChainVerificationResult {
-  valid: boolean;
-  brokenAtIndex: number | null;
-  reason: string | null;
 }
