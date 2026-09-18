@@ -20,7 +20,9 @@ describe('ULTRON API foundation', () => {
 
   describe('/v1/approvals', () => {
     it('grants approval for an exact invocation of a registered tool', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -41,7 +43,9 @@ describe('ULTRON API foundation', () => {
     });
 
     it('rejects granting approval for an unregistered tool', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -58,7 +62,9 @@ describe('ULTRON API foundation', () => {
     });
 
     it('rejects an approval body missing required fields', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -71,7 +77,9 @@ describe('ULTRON API foundation', () => {
     });
 
     it('revokes a previously granted approval', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       const body = {
         invocationId: 'inv-approve-3',
@@ -98,7 +106,9 @@ describe('ULTRON API foundation', () => {
 
   describe('/v1/audit', () => {
     it('GET /v1/audit/events returns an empty list before any tool has executed', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       const response = await ultron.app.inject({ method: 'GET', url: '/v1/audit/events' });
 
@@ -107,7 +117,9 @@ describe('ULTRON API foundation', () => {
     });
 
     it('GET /v1/audit/approvals reflects grant and revoke decisions in order', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       const body = {
         invocationId: 'inv-audit-1',
@@ -128,7 +140,9 @@ describe('ULTRON API foundation', () => {
     });
 
     it('GET /v1/audit/verify reports both chains valid after approval activity', async () => {
-      ultron = buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+      ultron = buildApp(
+        loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+      );
 
       await ultron.app.inject({
         method: 'POST',

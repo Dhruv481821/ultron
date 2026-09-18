@@ -13,19 +13,19 @@ import { AUDIT_CHAIN_GENESIS_HASH } from '@ultron/contracts';
 /**
  * The audit service records security-relevant events at the tool boundary.
  *
- * SECURITY BOUNDARY: The store is append-only — no update or delete operation
+ * SECURITY BOUNDARY: The store is append-only ï¿½ no update or delete operation
  * is exposed. Audit records must never contain credentials, secrets, raw
  * authorization tokens, or unrestricted prompt content. Every proposed tool
  * action that reaches the policy boundary must produce an audit event
  * regardless of whether execution proceeds.
  *
  * TAMPER EVIDENCE (ADR-007): every event is linked into a SHA-256 hash chain
- * — each event's payloadHash covers its own content, and its eventHash
+ * ï¿½ each event's payloadHash covers its own content, and its eventHash
  * covers previousEventHash + payloadHash. verifyEvents()/verifyApprovalEvents()
  * walk the chain and detect a modified, removed, reordered, or inserted
  * event. This is tamper-evidence, not tamper-proofing: it does not protect
  * against an owner with full machine control, and this store is in-memory
- * only for this milestone (per ADR-008) — persistence is deferred.
+ * only for this milestone (per ADR-008) ï¿½ persistence is deferred.
  *
  * ToolAuditEvent (execution outcomes) and ApprovalAuditEvent (owner approval
  * decisions) are kept in two independent chains, each internally
@@ -55,7 +55,7 @@ export interface AuditService {
    * Return all recorded audit events in insertion order.
    *
    * The returned array is a snapshot; mutations to it do not affect the
-   * store. The events themselves are frozen — a mutation attempt on a
+   * store. The events themselves are frozen ï¿½ a mutation attempt on a
    * returned event's fields is rejected (throws in strict mode), and even if
    * it were not, verifyEvents() would detect the resulting payloadHash
    * mismatch.
@@ -72,7 +72,7 @@ export interface AuditService {
    * Append a new audit event for an owner's approval decision (grant or
    * revoke) on one exact invocation.
    *
-   * Kept in a separate chain from execution ToolAuditEvents — see
+   * Kept in a separate chain from execution ToolAuditEvents ï¿½ see
    * ApprovalAuditEvent for why the two are not merged.
    */
   recordApproval(entry: {
@@ -150,7 +150,9 @@ export function computeEventHash(previousEventHash: string, payloadHash: string)
  * the same logic serves both the ToolAuditEvent chain and the
  * ApprovalAuditEvent chain.
  */
-function verifyChain<T extends { payloadHash: string; previousEventHash: string; eventHash: string }>(
+function verifyChain<
+  T extends { payloadHash: string; previousEventHash: string; eventHash: string }
+>(
   events: ReadonlyArray<T>,
   recomputePayloadHash: (event: T) => string
 ): AuditChainVerificationResult {
@@ -177,7 +179,7 @@ function verifyChain<T extends { payloadHash: string; previousEventHash: string;
       return {
         valid: false,
         brokenAtIndex: index,
-        reason: 'payloadHash does not match the event content — content was modified'
+        reason: 'payloadHash does not match the event content ï¿½ content was modified'
       };
     }
 
@@ -200,7 +202,7 @@ function verifyChain<T extends { payloadHash: string; previousEventHash: string;
 /**
  * Walk a ToolAuditEvent chain and verify its integrity. Exported as a
  * standalone function (not just via AuditService.verifyEvents()) so it can
- * be used to verify an arbitrary sequence — e.g. a persisted/exported log —
+ * be used to verify an arbitrary sequence ï¿½ e.g. a persisted/exported log ï¿½
  * not only the live in-memory store, and so it is independently testable.
  */
 export function verifyToolAuditChain(

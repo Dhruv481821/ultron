@@ -45,16 +45,14 @@ function canonicalize(value: unknown): unknown {
     return Object.fromEntries(
       Object.keys(record)
         .sort()
-        .map((key) => [key, canonicalize(record[key])]),
+        .map((key) => [key, canonicalize(record[key])])
     );
   }
 
   return value;
 }
 
-export function fingerprintArguments(
-  args: Record<string, unknown>,
-): string {
+export function fingerprintArguments(args: Record<string, unknown>): string {
   const canonical = JSON.stringify(canonicalize(args));
 
   return createHash('sha256')
@@ -66,7 +64,7 @@ function createApprovalKey(invocation: ToolInvocation): string {
   return [
     invocation.invocationId,
     invocation.toolId,
-    fingerprintArguments(invocation.arguments),
+    fingerprintArguments(invocation.arguments)
   ].join(':');
 }
 
@@ -119,6 +117,6 @@ export function createPermissionGateway(): PermissionGateway {
       }
 
       exactApprovals.delete(createApprovalKey(invocationOrId));
-    },
+    }
   };
 }

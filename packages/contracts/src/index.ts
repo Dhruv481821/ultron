@@ -237,7 +237,13 @@ export type ToolRunnerErrorCode =
   | 'invalid_arguments'
   | 'policy_blocked'
   | 'approval_required'
-  | 'execution_failed';
+  | 'execution_failed'
+  | 'capability_required'
+  | 'capability_invalid'
+  | 'capability_expired'
+  | 'capability_revoked'
+  | 'capability_consumed'
+  | 'capability_scope_mismatch';
 
 /**
  * The outcome of a policy gateway evaluation.

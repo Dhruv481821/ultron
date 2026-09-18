@@ -1,18 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  ToolDefinition,
-  ToolInvocation,
-  ToolResult,
-} from '@ultron/contracts';
+import type { ToolDefinition, ToolInvocation, ToolResult } from '@ultron/contracts';
 
 import type { PermissionGateway } from './approval.js';
 import type { AuditService } from './audit.js';
+import type { CapabilityService } from './capability-token.js';
 import type { PolicyGateway } from './policy.js';
 import type { ToolRegistry } from './registry.js';
 
 export type ToolImplementation = (
-  argumentsValue: Record<string, unknown>,
+  argumentsValue: Record<string, unknown>
 ) => Promise<Record<string, unknown>>;
 
 export type ToolRunnerErrorCode =
@@ -20,7 +17,13 @@ export type ToolRunnerErrorCode =
   | 'invalid_arguments'
   | 'policy_blocked'
   | 'approval_required'
-  | 'execution_failed';
+  | 'execution_failed'
+  | 'capability_required'
+  | 'capability_invalid'
+  | 'capability_expired'
+  | 'capability_revoked'
+  | 'capability_consumed'
+  | 'capability_scope_mismatch';
 
 export class ToolRunnerError extends Error {
   public readonly code: ToolRunnerErrorCode;
@@ -34,22 +37,22 @@ export class ToolRunnerError extends Error {
 
 function hasRequiredFields(
   definition: ToolDefinition,
-  argumentsValue: Record<string, unknown>,
+  argumentsValue: Record<string, unknown>
 ): boolean {
   const requiredFields = Array.isArray(definition.inputSchema.required)
     ? definition.inputSchema.required.filter(
-        (field: unknown): field is string => typeof field === 'string',
+        (field: unknown): field is string => typeof field === 'string'
       )
     : [];
 
   return requiredFields.every((field: string) =>
-    Object.prototype.hasOwnProperty.call(argumentsValue, field),
+    Object.prototype.hasOwnProperty.call(argumentsValue, field)
   );
 }
 
 function validateArguments(
   definition: ToolDefinition,
-  argumentsValue: Record<string, unknown>,
+  argumentsValue: Record<string, unknown>
 ): boolean {
   /*
    * The runner only enforces required fields here.
@@ -70,36 +73,30 @@ export interface ToolRunnerDependencies {
   registry: ToolRegistry;
   policy: PolicyGateway;
   permissions: PermissionGateway;
+  capabilityTokens: CapabilityService;
   audit: AuditService;
 }
 
 export class ToolRunner {
-  private readonly implementations = new Map<
-    string,
-    ToolImplementation
-  >();
+  private readonly implementations = new Map<string, ToolImplementation>();
 
   private readonly registry: ToolRegistry;
   private readonly policy: PolicyGateway;
   private readonly permissions: PermissionGateway;
+  private readonly capabilityTokens: CapabilityService;
   private readonly audit: AuditService;
 
   public constructor(dependencies: ToolRunnerDependencies) {
     this.registry = dependencies.registry;
     this.policy = dependencies.policy;
     this.permissions = dependencies.permissions;
+    this.capabilityTokens = dependencies.capabilityTokens;
     this.audit = dependencies.audit;
   }
 
-  public registerImplementation(
-    toolId: string,
-    implementation: ToolImplementation,
-  ): void {
+  public registerImplementation(toolId: string, implementation: ToolImplementation): void {
     if (!this.registry.get(toolId)) {
-      throw new ToolRunnerError(
-        'tool_not_found',
-        'The requested tool does not exist.',
-      );
+      throw new ToolRunnerError('tool_not_found', 'The requested tool does not exist.');
     }
 
     this.implementations.set(toolId, implementation);
@@ -118,13 +115,10 @@ export class ToolRunner {
         approvalState: 'not_required',
         executionState: 'blocked',
         resultClassification: 'blocked',
-        correlationId,
+        correlationId
       });
 
-      throw new ToolRunnerError(
-        'tool_not_found',
-        'The requested tool does not exist.',
-      );
+      throw new ToolRunnerError('tool_not_found', 'The requested tool does not exist.');
     }
 
     if (!validateArguments(definition, invocation.arguments)) {
@@ -136,13 +130,10 @@ export class ToolRunner {
         approvalState: 'not_required',
         executionState: 'blocked',
         resultClassification: 'failure',
-        correlationId,
+        correlationId
       });
 
-      throw new ToolRunnerError(
-        'invalid_arguments',
-        'The tool arguments are invalid.',
-      );
+      throw new ToolRunnerError('invalid_arguments', 'The tool arguments are invalid.');
     }
 
     const policyOutcome = this.policy.evaluate(definition);
@@ -156,13 +147,10 @@ export class ToolRunner {
         approvalState: 'not_required',
         executionState: 'blocked',
         resultClassification: 'blocked',
-        correlationId,
+        correlationId
       });
 
-      throw new ToolRunnerError(
-        'policy_blocked',
-        'The tool execution was blocked by policy.',
-      );
+      throw new ToolRunnerError('policy_blocked', 'The tool execution was blocked by policy.');
     }
 
     if (policyOutcome.approvalRequired) {
@@ -175,16 +163,47 @@ export class ToolRunner {
           approvalState: 'pending',
           executionState: 'not_executed',
           resultClassification: 'pending_approval',
-          correlationId,
+          correlationId
         });
 
         throw new ToolRunnerError(
           'approval_required',
-          'Explicit approval is required for this tool.',
+          'Explicit approval is required for this tool.'
         );
       }
 
       this.permissions.consume(invocation);
+    }
+
+    /*
+     * Capability authorization (ADR-013) - applies to every invocation that
+     * has passed policy (and approval, if required), not only RED/YELLOW
+     * tools. This is a distinct, narrower question than approval: "did the
+     * owner authorize this invocation" vs "is this specific execution
+     * attempt, right now, authorized to actually call the implementation".
+     *
+     * Mint and consume happen back-to-back in this same synchronous span -
+     * see capability-token.ts for why that is what makes single-use
+     * enforcement atomic. The token never leaves this function.
+     */
+    const capabilityToken = this.capabilityTokens.mint(invocation);
+    const capabilityResult = this.capabilityTokens.consume(capabilityToken, invocation);
+
+    if (!capabilityResult.ok) {
+      const reason = capabilityResult.reason ?? 'capability_invalid';
+
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'blocked',
+        correlationId
+      });
+
+      throw new ToolRunnerError(reason, 'Capability authorization failed.');
     }
 
     const implementation = this.implementations.get(definition.id);
@@ -195,18 +214,13 @@ export class ToolRunner {
         toolId: definition.id,
         riskClassification: definition.riskClassification,
         policyDecision: policyOutcome.decision,
-        approvalState: policyOutcome.approvalRequired
-          ? 'approved'
-          : 'not_required',
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'blocked',
         resultClassification: 'failure',
-        correlationId,
+        correlationId
       });
 
-      throw new ToolRunnerError(
-        'tool_not_found',
-        'The requested tool does not exist.',
-      );
+      throw new ToolRunnerError('tool_not_found', 'The requested tool does not exist.');
     }
 
     try {
@@ -215,7 +229,7 @@ export class ToolRunner {
       const result: ToolResult = {
         invocationId: invocation.invocationId,
         success: true,
-        data,
+        data
       };
 
       this.audit.record({
@@ -223,12 +237,10 @@ export class ToolRunner {
         toolId: definition.id,
         riskClassification: definition.riskClassification,
         policyDecision: policyOutcome.decision,
-        approvalState: policyOutcome.approvalRequired
-          ? 'approved'
-          : 'not_required',
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'succeeded',
         resultClassification: 'success',
-        correlationId,
+        correlationId
       });
 
       return result;
@@ -237,7 +249,7 @@ export class ToolRunner {
         invocationId: invocation.invocationId,
         success: false,
         errorCode: 'execution_failed',
-        errorMessage: 'The tool execution failed.',
+        errorMessage: 'The tool execution failed.'
       };
 
       this.audit.record({
@@ -245,12 +257,10 @@ export class ToolRunner {
         toolId: definition.id,
         riskClassification: definition.riskClassification,
         policyDecision: policyOutcome.decision,
-        approvalState: policyOutcome.approvalRequired
-          ? 'approved'
-          : 'not_required',
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'failed',
         resultClassification: 'failure',
-        correlationId,
+        correlationId
       });
 
       return result;
@@ -262,12 +272,14 @@ export function createToolRunner(
   registry: ToolRegistry,
   policy: PolicyGateway,
   permissions: PermissionGateway,
-  audit: AuditService,
+  capabilityTokens: CapabilityService,
+  audit: AuditService
 ): ToolRunner {
   return new ToolRunner({
     registry,
     policy,
     permissions,
-    audit,
+    capabilityTokens,
+    audit
   });
 }

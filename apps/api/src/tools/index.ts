@@ -3,6 +3,7 @@ import { createAuditService, type AuditService } from './audit.js';
 import { createSqliteAuditService } from './audit-sqlite.js';
 import { createPermissionGateway, type PermissionGateway } from './approval.js';
 import { createCapabilityView, type ToolCapabilityView } from './capability.js';
+import { createCapabilityService, type CapabilityService } from './capability-token.js';
 import {
   echoToolDefinition,
   echoToolImplementation,
@@ -16,6 +17,7 @@ import { createToolRunner, type ToolRunner } from './runner.js';
 export { type AuditService } from './audit.js';
 export { type PermissionGateway } from './approval.js';
 export { type ToolCapabilityView } from './capability.js';
+export { type CapabilityService, type ExecutionCapabilityToken } from './capability-token.js';
 export { type PolicyGateway } from './policy.js';
 
 export { ProposalValidationError, type ProposalValidator } from './proposal.js';
@@ -32,6 +34,7 @@ export interface ToolSystem {
   registry: ToolRegistry;
   policy: PolicyGateway;
   permissions: PermissionGateway;
+  capabilityTokens: CapabilityService;
   audit: AuditService;
   runner: ToolRunner;
   capability: ToolCapabilityView;
@@ -48,20 +51,29 @@ export interface ToolSystem {
  * Execution path:
  *
  *   LLM proposal
- *        ↓
+ *        |
  *   ProposalValidator
- *        ↓
+ *        |
  *   Trusted ToolRegistry
- *        ↓
+ *        |
  *   ToolRunner
- *        ↓
+ *        |
  *   Policy
- *        ↓
+ *        |
  *   Permission
- *        ↓
+ *        |
+ *   Capability token (mint -> validate -> consume; ADR-013)
+ *        |
  *   Audit
- *        ↓
+ *        |
  *   Application-owned implementation
+ *
+ * If a `database` is supplied, the audit trail persists to SQLite
+ * (tool_audit_events / approval_audit_events - see database.ts migration
+ * 003-audit) and survives a restart. Without one, the audit trail is
+ * in-memory only and is lost when the process exits - this is the default
+ * so that tests and other callers that don't need persistence don't have
+ * to open a database.
  */
 export function createToolSystem(database?: DatabaseSync): ToolSystem {
   const registry = createToolRegistry();
@@ -83,9 +95,10 @@ export function createToolSystem(database?: DatabaseSync): ToolSystem {
 
   const policy = createPolicyGateway();
   const permissions = createPermissionGateway();
+  const capabilityTokens = createCapabilityService();
   const audit = database ? createSqliteAuditService(database) : createAuditService();
 
-  const runner = createToolRunner(registry, policy, permissions, audit);
+  const runner = createToolRunner(registry, policy, permissions, capabilityTokens, audit);
 
   /*
    * Only trusted application startup code can register executable
@@ -102,6 +115,7 @@ export function createToolSystem(database?: DatabaseSync): ToolSystem {
     registry,
     policy,
     permissions,
+    capabilityTokens,
     audit,
     runner,
     capability,
