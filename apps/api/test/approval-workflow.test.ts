@@ -4,6 +4,7 @@ import type { ToolDefinition, ToolInvocation } from '@ultron/contracts';
 
 import { createPermissionGateway } from '../src/tools/approval.js';
 import { createAuditService } from '../src/tools/audit.js';
+import { createCapabilityService } from '../src/tools/capability-token.js';
 import { createPolicyGateway } from '../src/tools/policy.js';
 import { createToolRegistry } from '../src/tools/registry.js';
 import { createToolRunner } from '../src/tools/runner.js';
@@ -27,9 +28,7 @@ function makeRedTool(): ToolDefinition {
   };
 }
 
-function makeInvocation(
-  overrides: Partial<ToolInvocation> = {}
-): ToolInvocation {
+function makeInvocation(overrides: Partial<ToolInvocation> = {}): ToolInvocation {
   return {
     invocationId: 'invocation-001',
     toolId: 'test.red',
@@ -44,21 +43,18 @@ function makeRedRunner() {
   const registry = createToolRegistry();
   const policy = createPolicyGateway();
   const permissions = createPermissionGateway();
+  const capabilityTokens = createCapabilityService();
   const audit = createAuditService();
 
   registry.register(makeRedTool());
 
-  const runner = createToolRunner(
-    registry,
-    policy,
-    permissions,
-    audit
-  );
+  const runner = createToolRunner(registry, policy, permissions, capabilityTokens, audit);
 
   return {
     registry,
     policy,
     permissions,
+    capabilityTokens,
     audit,
     runner
   };
@@ -251,6 +247,7 @@ describe('approval workflow security', () => {
     const registry = createToolRegistry();
     const policy = createPolicyGateway();
     const permissions = createPermissionGateway();
+    const capabilityTokens = createCapabilityService();
     const audit = createAuditService();
 
     const blockedTool: ToolDefinition = {
@@ -272,12 +269,7 @@ describe('approval workflow security', () => {
 
     registry.register(blockedTool);
 
-    const runner = createToolRunner(
-      registry,
-      policy,
-      permissions,
-      audit
-    );
+    const runner = createToolRunner(registry, policy, permissions, capabilityTokens, audit);
 
     const implementation = vi.fn(async () => ({
       transferred: true
@@ -347,20 +339,25 @@ describe('approval workflow security', () => {
 
     permissions.grant(firstInvocation);
 
-    expect(
-      permissions.isApproved(sameArgumentsDifferentOrder)
-    ).toBe(true);
+    expect(permissions.isApproved(sameArgumentsDifferentOrder)).toBe(true);
   });
 
   it('does not let a legacy invocationId-only grant authorize a real ToolInvocation', () => {
     const permissions = createPermissionGateway();
     const invocation = makeInvocation();
 
+    /*
+     * Granting by the legacy string overload must stay isolated from the
+     * exact-invocation key space - it must not authorize any ToolInvocation
+     * that merely shares the same invocationId, regardless of toolId or
+     * arguments.
+     */
     permissions.grant(invocation.invocationId);
 
     expect(permissions.isApproved(invocation)).toBe(false);
     expect(permissions.consume(invocation)).toBe(false);
   });
+
   it('does not expose raw arguments through approval state', () => {
     const permissions = createPermissionGateway();
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ToolDefinition, ToolInvocation } from '@ultron/contracts';
 import {
   createAuditService,
@@ -7,13 +7,14 @@ import {
   verifyToolAuditChain
 } from '../src/tools/audit.js';
 import { createPermissionGateway } from '../src/tools/approval.js';
+import { createCapabilityService } from '../src/tools/capability-token.js';
 import { createPolicyGateway } from '../src/tools/policy.js';
 import {
   createToolRegistry,
   InvalidToolDefinitionError,
   ToolRegistrationError
 } from '../src/tools/registry.js';
-import { ToolRunnerError } from '../src/tools/runner.js';
+import { createToolRunner, ToolRunnerError } from '../src/tools/runner.js';
 import {
   ECHO_TOOL_ID,
   FINANCE_TRANSFER_TOOL_ID,
@@ -468,7 +469,7 @@ describe('AuditService — append-only boundary', () => {
     expect(audit.approvalEvents()).toHaveLength(1);
   });
 
-  it('approvalEvents() returns a snapshot � mutations do not affect the internal store', () => {
+  it('approvalEvents() returns a snapshot � mutations do not affect the internal store', () => {
     const audit = createAuditService();
 
     audit.recordApproval({
@@ -484,7 +485,6 @@ describe('AuditService — append-only boundary', () => {
     expect(audit.approvalEvents()).toHaveLength(1);
   });
 });
-
 
 describe('AuditService - hash-chain tamper evidence (ADR-007)', () => {
   it('verifyEvents() reports valid for an empty chain', () => {
@@ -1173,5 +1173,157 @@ describe('Integration — echo tool full pipeline', () => {
     await ts.runner.run(makeInvocation(ECHO_TOOL_ID, { message: 'second' }));
 
     expect(ts.audit.events()).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CAPABILITY TOKEN - RUNNER INTEGRATION (ADR-013)
+// ---------------------------------------------------------------------------
+
+/**
+ * These tests prove the capability gate is actually ENFORCED by ToolRunner,
+ * not merely present. createToolSystem() always uses a real, working
+ * CapabilityService, so a bug that quietly skipped the gate would not be
+ * caught by any test that only exercises the normal path (all of the tests
+ * above this point pass through the gate transparently and would keep
+ * passing even if the gate were a no-op). To actually prove enforcement, a
+ * deliberately-failing CapabilityService is injected directly, and the test
+ * confirms the trusted implementation is never reached.
+ */
+function makeRunnerWithCapabilityService(
+  capabilityTokens: ReturnType<typeof createCapabilityService>
+) {
+  const registry = createToolRegistry();
+  const policy = createPolicyGateway();
+  const permissions = createPermissionGateway();
+  const audit = createAuditService();
+
+  registry.register(makeGreenTool());
+  registry.register(makeRedTool());
+
+  const runner = createToolRunner(registry, policy, permissions, capabilityTokens, audit);
+
+  return { registry, policy, permissions, capabilityTokens, audit, runner };
+}
+
+describe('Capability token - direct runner enforcement', () => {
+  it('a GREEN tool is blocked from execution when capability validation fails', async () => {
+    const denyingCapabilities: ReturnType<typeof createCapabilityService> = {
+      mint: (invocation) => createCapabilityService().mint(invocation),
+      consume: () => ({ ok: false, reason: 'capability_invalid' }),
+      revoke: () => undefined
+    };
+
+    const { runner } = makeRunnerWithCapabilityService(denyingCapabilities);
+
+    const implementation = vi.fn(async () => ({ ok: true }));
+    runner.registerImplementation('test.green', implementation);
+
+    const invocation = makeInvocation('test.green', { value: 'x' });
+
+    await expect(runner.run(invocation)).rejects.toSatisfy(
+      (e: unknown) => e instanceof ToolRunnerError && e.code === 'capability_invalid'
+    );
+
+    // The single most important assertion in this whole section: the
+    // trusted implementation must never be reached when the capability
+    // gate denies, even though policy alone (GREEN) would have allowed it.
+    expect(implementation).not.toHaveBeenCalled();
+  });
+
+  it('approval alone is not sufficient - a RED tool with valid approval is still blocked if capability validation fails', async () => {
+    const denyingCapabilities: ReturnType<typeof createCapabilityService> = {
+      mint: (invocation) => createCapabilityService().mint(invocation),
+      consume: () => ({ ok: false, reason: 'capability_expired' }),
+      revoke: () => undefined
+    };
+
+    const { runner, permissions } = makeRunnerWithCapabilityService(denyingCapabilities);
+
+    const implementation = vi.fn(async () => ({ ok: true }));
+    runner.registerImplementation('test.red', implementation);
+
+    const invocation = makeInvocation('test.red', { value: 'x' });
+    permissions.grant(invocation);
+
+    expect(permissions.isApproved(invocation)).toBe(true);
+
+    await expect(runner.run(invocation)).rejects.toSatisfy(
+      (e: unknown) => e instanceof ToolRunnerError && e.code === 'capability_expired'
+    );
+
+    expect(implementation).not.toHaveBeenCalled();
+  });
+
+  it('a capability failure produces an audit event that reflects the true prior policy/approval state, not a fabricated one', async () => {
+    const denyingCapabilities: ReturnType<typeof createCapabilityService> = {
+      mint: (invocation) => createCapabilityService().mint(invocation),
+      consume: () => ({ ok: false, reason: 'capability_scope_mismatch' }),
+      revoke: () => undefined
+    };
+
+    const { runner, audit } = makeRunnerWithCapabilityService(denyingCapabilities);
+    runner.registerImplementation(
+      'test.green',
+      vi.fn(async () => ({ ok: true }))
+    );
+
+    const invocation = makeInvocation('test.green', { value: 'x' });
+
+    await expect(runner.run(invocation)).rejects.toThrow();
+
+    const events = audit.events();
+    expect(events).toHaveLength(1);
+    // Policy genuinely allowed this (GREEN) - the audit record must say so,
+    // not claim policy blocked it, since it was the capability gate, not
+    // policy, that stopped execution.
+    expect(events[0]?.policyDecision).toBe('ALLOW');
+    expect(events[0]?.executionState).toBe('blocked');
+    expect(events[0]?.resultClassification).toBe('blocked');
+  });
+
+  it('a working capability service (the real one) mints and consumes exactly one token per successful execution', async () => {
+    const realService = createCapabilityService();
+    const mintSpy = vi.spyOn(realService, 'mint');
+    const consumeSpy = vi.spyOn(realService, 'consume');
+
+    const { runner } = makeRunnerWithCapabilityService(realService);
+    runner.registerImplementation(
+      'test.green',
+      vi.fn(async () => ({ ok: true }))
+    );
+
+    const invocation = makeInvocation('test.green', { value: 'x' });
+
+    const result = await runner.run(invocation);
+
+    expect(result.success).toBe(true);
+    expect(mintSpy).toHaveBeenCalledTimes(1);
+    expect(consumeSpy).toHaveBeenCalledTimes(1);
+    expect(mintSpy).toHaveBeenCalledWith(invocation);
+  });
+
+  it('a real capability token cannot be replayed against a second call to run() for the same invocation object', async () => {
+    // This does not call capabilities.consume() directly - it proves the
+    // end-to-end property that ToolRunner itself never reuses a token
+    // across two separate run() calls, by exhausting approval via a GREEN
+    // tool (which needs no approval) and confirming the second run()
+    // succeeds independently with its OWN freshly minted token, rather than
+    // erroring in a way that would suggest token reuse. This is a
+    // regression guard: two runs of the same invocation must each get
+    // their own token, not share one.
+    const realService = createCapabilityService();
+    const { runner } = makeRunnerWithCapabilityService(realService);
+    const implementation = vi.fn(async () => ({ ok: true }));
+    runner.registerImplementation('test.green', implementation);
+
+    const invocation = makeInvocation('test.green', { value: 'x' });
+
+    const first = await runner.run(invocation);
+    const second = await runner.run(invocation);
+
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(true);
+    expect(implementation).toHaveBeenCalledTimes(2);
   });
 });
