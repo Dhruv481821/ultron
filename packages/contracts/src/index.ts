@@ -187,6 +187,14 @@ export interface ToolDefinition {
 
   /** Human-readable description of the tool output. */
   outputDescription: string;
+
+  /**
+   * Application-set execution budget in milliseconds. Optional; ToolRunner
+   * applies a default when omitted (see runner.ts DEFAULT_TOOL_TIMEOUT_MS).
+   * Never influenced by LLM output or proposal data - sourced only from the
+   * trusted, registered ToolDefinition, same as riskClassification.
+   */
+  timeoutMs?: number;
 }
 
 /**
@@ -243,7 +251,9 @@ export type ToolRunnerErrorCode =
   | 'capability_expired'
   | 'capability_revoked'
   | 'capability_consumed'
-  | 'capability_scope_mismatch';
+  | 'capability_scope_mismatch'
+  | 'timeout'
+  | 'cancelled';
 
 /**
  * The outcome of a policy gateway evaluation.
@@ -275,7 +285,8 @@ export type ApprovalState = 'not_required' | 'pending' | 'approved' | 'denied';
 /**
  * Execution state of a tool invocation.
  */
-export type ExecutionState = 'not_executed' | 'succeeded' | 'failed' | 'blocked';
+export type ExecutionState =
+  'not_executed' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
 
 /**
  * A single audit record produced at the policy/execution boundary.
@@ -310,7 +321,8 @@ export interface ToolAuditEvent {
   executionState: ExecutionState;
 
   /** Application-level result classification. */
-  resultClassification: 'success' | 'failure' | 'blocked' | 'pending_approval';
+  resultClassification:
+    'success' | 'failure' | 'blocked' | 'pending_approval' | 'timeout' | 'cancelled';
 
   /** Correlation identifier linking related events. */
   correlationId: string;

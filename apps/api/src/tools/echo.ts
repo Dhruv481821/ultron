@@ -2,7 +2,7 @@ import type { ToolDefinition } from '@ultron/contracts';
 import type { ToolImplementation } from './runner.js';
 
 /**
- * system.echo — GREEN simulation tool.
+ * system.echo - GREEN simulation tool.
  *
  * This tool exists solely to prove the complete security pipeline end-to-end
  * without any real-world side effect. It has no access to filesystem, shell,
@@ -26,7 +26,8 @@ export const echoToolDefinition: ToolDefinition = Object.freeze({
     },
     required: ['message']
   },
-  outputDescription: 'An object containing the echoed message: { echo: string }'
+  outputDescription: 'An object containing the echoed message: { echo: string }',
+  timeoutMs: 5_000
 });
 
 /**
@@ -49,7 +50,7 @@ export const echoToolImplementation: ToolImplementation = async (
  * A fake BLOCKED financial tool definition.
  *
  * This definition exists ONLY to prove that the policy gateway blocks
- * financial-risk tools. It has zero implementation — the policy will
+ * financial-risk tools. It has zero implementation - the policy will
  * prevent execution before any implementation is ever called.
  *
  * Must never be given an implementation. Must never perform any financial
@@ -71,5 +72,6 @@ export const financeTransferToolDefinition: ToolDefinition = Object.freeze({
     },
     required: ['amount', 'recipient']
   },
-  outputDescription: 'Never executed. Blocked by policy.'
+  outputDescription: 'Never executed. Blocked by policy.',
+  timeoutMs: 30_000
 });

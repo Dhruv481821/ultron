@@ -8,9 +8,34 @@ import type { CapabilityService } from './capability-token.js';
 import type { PolicyGateway } from './policy.js';
 import type { ToolRegistry } from './registry.js';
 
+/**
+ * Context passed to a tool implementation for cooperative cancellation.
+ *
+ * This is "soft"/cooperative cancellation only: the runner stops WAITING on
+ * the implementation's promise once `signal` aborts, and reports a timeout
+ * or cancellation outcome - but it cannot forcibly stop a non-cooperative
+ * implementation's actual in-flight work, which keeps running in the
+ * background until it naturally settles. A true hard-kill requires
+ * process/worker-level isolation, which is Phase 2H's job, not this one.
+ * Implementations that do real I/O (fetch, fs, child process) should pass
+ * this signal through so they CAN cooperate.
+ */
+export interface ToolExecutionContext {
+  signal: AbortSignal;
+}
+
 export type ToolImplementation = (
-  argumentsValue: Record<string, unknown>
+  argumentsValue: Record<string, unknown>,
+  context: ToolExecutionContext
 ) => Promise<Record<string, unknown>>;
+
+/** Applied when a ToolDefinition does not declare its own timeoutMs. */
+export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+
+export interface RunOptions {
+  /** Caller-supplied cancellation, e.g. propagated from an aborted HTTP request. */
+  signal?: AbortSignal;
+}
 
 export type ToolRunnerErrorCode =
   | 'tool_not_found'
@@ -23,7 +48,9 @@ export type ToolRunnerErrorCode =
   | 'capability_expired'
   | 'capability_revoked'
   | 'capability_consumed'
-  | 'capability_scope_mismatch';
+  | 'capability_scope_mismatch'
+  | 'timeout'
+  | 'cancelled';
 
 export class ToolRunnerError extends Error {
   public readonly code: ToolRunnerErrorCode;
@@ -102,7 +129,7 @@ export class ToolRunner {
     this.implementations.set(toolId, implementation);
   }
 
-  public async run(invocation: ToolInvocation): Promise<ToolResult> {
+  public async run(invocation: ToolInvocation, options?: RunOptions): Promise<ToolResult> {
     const correlationId = randomUUID();
     const definition = this.registry.get(invocation.toolId);
 
@@ -223,8 +250,69 @@ export class ToolRunner {
       throw new ToolRunnerError('tool_not_found', 'The requested tool does not exist.');
     }
 
+    if (options?.signal?.aborted) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+        executionState: 'cancelled',
+        resultClassification: 'cancelled',
+        correlationId
+      });
+
+      return {
+        invocationId: invocation.invocationId,
+        success: false,
+        errorCode: 'cancelled',
+        errorMessage: 'The tool invocation was cancelled.'
+      };
+    }
+
+    const timeoutMs = definition.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => {
+      timeoutController.abort();
+    }, timeoutMs);
+
+    const combinedSignal = options?.signal
+      ? AbortSignal.any([timeoutController.signal, options.signal])
+      : timeoutController.signal;
+
     try {
-      const data = await implementation(invocation.arguments);
+      const implementationPromise = implementation(invocation.arguments, {
+        signal: combinedSignal
+      });
+
+      /*
+       * If the timeout/cancellation branch wins the race below, this
+       * promise is still running in the background (see
+       * ToolExecutionContext's docstring - this is cooperative, not
+       * hard-kill, cancellation). Attach a silent catch now so a late
+       * rejection from the loser doesn't surface as an unhandled promise
+       * rejection after run() has already returned a timeout/cancelled
+       * ToolResult. The real error, if any, was already reported via that
+       * result - this catch exists only to prevent process-level noise.
+       */
+      implementationPromise.catch(() => undefined);
+
+      const data = await Promise.race([
+        implementationPromise,
+        new Promise<never>((_resolve, reject) => {
+          combinedSignal.addEventListener(
+            'abort',
+            () => {
+              reject(
+                timeoutController.signal.aborted
+                  ? new ToolRunnerError('timeout', 'The tool execution exceeded its time budget.')
+                  : new ToolRunnerError('cancelled', 'The tool invocation was cancelled.')
+              );
+            },
+            { once: true }
+          );
+        })
+      ]);
 
       const result: ToolResult = {
         invocationId: invocation.invocationId,
@@ -244,7 +332,47 @@ export class ToolRunner {
       });
 
       return result;
-    } catch {
+    } catch (error) {
+      if (error instanceof ToolRunnerError && error.code === 'timeout') {
+        this.audit.record({
+          invocationId: invocation.invocationId,
+          toolId: definition.id,
+          riskClassification: definition.riskClassification,
+          policyDecision: policyOutcome.decision,
+          approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+          executionState: 'timed_out',
+          resultClassification: 'timeout',
+          correlationId
+        });
+
+        return {
+          invocationId: invocation.invocationId,
+          success: false,
+          errorCode: 'timeout',
+          errorMessage: 'The tool execution exceeded its time budget.'
+        };
+      }
+
+      if (error instanceof ToolRunnerError && error.code === 'cancelled') {
+        this.audit.record({
+          invocationId: invocation.invocationId,
+          toolId: definition.id,
+          riskClassification: definition.riskClassification,
+          policyDecision: policyOutcome.decision,
+          approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+          executionState: 'cancelled',
+          resultClassification: 'cancelled',
+          correlationId
+        });
+
+        return {
+          invocationId: invocation.invocationId,
+          success: false,
+          errorCode: 'cancelled',
+          errorMessage: 'The tool invocation was cancelled.'
+        };
+      }
+
       const result: ToolResult = {
         invocationId: invocation.invocationId,
         success: false,
@@ -264,6 +392,8 @@ export class ToolRunner {
       });
 
       return result;
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
