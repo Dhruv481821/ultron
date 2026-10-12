@@ -154,11 +154,64 @@ describe('memory creation validation', () => {
     expect(result.sensitivity).toBe('normal');
   });
 
-  it('a default sensitivity inherited from a corrected item still needs the opt-in', () => {
-    expect(
-      failure(() => validateCreateInput(valid(), { now: NOW, defaultSensitivity: 'sensitive' }))
-        .code
-    ).toBe('sensitive_opt_in_required');
+  describe('sensitivity of a correction (inheritedSensitivity)', () => {
+    const sensitiveTarget = { now: NOW, inheritedSensitivity: 'sensitive' as const };
+
+    it('inherits sensitive when omitted and then requires the opt-in', () => {
+      expect(failure(() => validateCreateInput(valid(), sensitiveTarget)).code).toBe(
+        'sensitive_opt_in_required'
+      );
+      expect(
+        validateCreateInput({ ...valid(), sensitiveOptIn: true }, sensitiveTarget).sensitivity
+      ).toBe('sensitive');
+    });
+
+    it('requires the opt-in when sensitive is stated explicitly', () => {
+      expect(
+        failure(() =>
+          validateCreateInput({ ...valid(), sensitivity: 'sensitive' }, sensitiveTarget)
+        ).code
+      ).toBe('sensitive_opt_in_required');
+      expect(
+        validateCreateInput(
+          { ...valid(), sensitivity: 'sensitive', sensitiveOptIn: true },
+          sensitiveTarget
+        ).sensitivity
+      ).toBe('sensitive');
+    });
+
+    it('rejects an explicit normal deterministically, with or without the opt-in', () => {
+      for (const sensitiveOptIn of [undefined, false, true]) {
+        const error = failure(() =>
+          validateCreateInput(
+            { ...valid(), sensitivity: 'normal', sensitiveOptIn },
+            sensitiveTarget
+          )
+        );
+
+        expect(error.code).toBe('invalid_input');
+        expect(error.field).toBe('sensitivity');
+      }
+    });
+
+    it('still allows normal to stay normal and a deliberate raise with the opt-in', () => {
+      const normalTarget = { now: NOW, inheritedSensitivity: 'normal' as const };
+
+      expect(validateCreateInput(valid(), normalTarget).sensitivity).toBe('normal');
+      expect(
+        validateCreateInput({ ...valid(), sensitivity: 'normal' }, normalTarget).sensitivity
+      ).toBe('normal');
+      expect(
+        failure(() => validateCreateInput({ ...valid(), sensitivity: 'sensitive' }, normalTarget))
+          .code
+      ).toBe('sensitive_opt_in_required');
+      expect(
+        validateCreateInput(
+          { ...valid(), sensitivity: 'sensitive', sensitiveOptIn: true },
+          normalTarget
+        ).sensitivity
+      ).toBe('sensitive');
+    });
   });
 
   it('only accepts a canonical, real, future expiry and does not rewrite it', () => {

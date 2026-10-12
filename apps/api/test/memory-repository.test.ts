@@ -418,7 +418,7 @@ describe('memory repository', () => {
       );
     });
 
-    it('a correction of a sensitive item stays sensitive and still needs the opt-in', () => {
+    it('a correction of a sensitive item inherits sensitive and needs the opt-in', () => {
       const original = repository.create(
         OWNER_A,
         fact('Synthetic sensitive fact.', { sensitivity: 'sensitive', sensitiveOptIn: true })
@@ -427,14 +427,68 @@ describe('memory repository', () => {
       expect(
         code(() => repository.correct(OWNER_A, original.id, fact('Corrected sensitive fact.')))
       ).toBe('sensitive_opt_in_required');
+      expect(
+        code(() =>
+          repository.correct(
+            OWNER_A,
+            original.id,
+            fact('Corrected sensitive fact.', { sensitivity: 'sensitive' })
+          )
+        )
+      ).toBe('sensitive_opt_in_required');
 
-      const correction = repository.correct(
+      const inherited = repository.correct(
         OWNER_A,
         original.id,
         fact('Corrected sensitive fact.', { sensitiveOptIn: true })
       );
 
-      expect(correction.sensitivity).toBe('sensitive');
+      expect(inherited.sensitivity).toBe('sensitive');
+
+      const explicit = repository.correct(
+        OWNER_A,
+        inherited.id,
+        fact('Corrected again.', { sensitivity: 'sensitive', sensitiveOptIn: true })
+      );
+
+      expect(explicit.sensitivity).toBe('sensitive');
+    });
+
+    it('refuses to downgrade a sensitive item to normal through a correction', () => {
+      const original = repository.create(
+        OWNER_A,
+        fact('Synthetic sensitive fact.', { sensitivity: 'sensitive', sensitiveOptIn: true })
+      );
+
+      for (const extra of [{}, { sensitiveOptIn: true }]) {
+        expect(
+          code(() =>
+            repository.correct(
+              OWNER_A,
+              original.id,
+              fact('Downgraded text.', { sensitivity: 'normal', ...extra })
+            )
+          )
+        ).toBe('invalid_input');
+      }
+
+      expect(repository.list(OWNER_A)).toHaveLength(1);
+      expect(repository.get(OWNER_A, original.id)).toEqual(original);
+      expect(
+        repository.correct(
+          OWNER_A,
+          original.id,
+          fact('Legitimate correction.', { sensitiveOptIn: true })
+        ).sensitivity
+      ).toBe('sensitive');
+    });
+
+    it('a normal item can still be corrected as normal', () => {
+      const original = repository.create(OWNER_A, fact('Plain fact.'));
+
+      expect(repository.correct(OWNER_A, original.id, fact('Plain fact, fixed.')).sensitivity).toBe(
+        'normal'
+      );
     });
 
     it('the schema rejects a correction that points at nothing or at itself', () => {

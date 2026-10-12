@@ -119,8 +119,9 @@ export interface MemoryRepository {
 
   /**
    * Store a new item that supersedes `targetId`. The original is kept
-   * unchanged. Sensitivity defaults to the original's, so a correction cannot
-   * silently drop a sensitive label.
+   * unchanged. Sensitivity defaults to the original's, and a correction of a
+   * sensitive item must stay sensitive (an explicit 'normal' is rejected) and
+   * carry the sensitive opt-in, so a correction cannot drop the label.
    */
   correct(scope: MemoryScope, targetId: string, input: CorrectMemoryRequest | unknown): MemoryItem;
 

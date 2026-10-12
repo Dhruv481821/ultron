@@ -207,8 +207,13 @@ export interface ValidatedMemoryInput {
 export interface CreateValidationOptions {
   /** The current instant (canonical timestamp); expiry must be later than it. */
   now: string;
-  /** Used when the request omits `sensitivity` (a correction inherits its target's). */
-  defaultSensitivity?: MemorySensitivity;
+  /**
+   * Set for a correction: the sensitivity of the item being corrected. It is
+   * the default when the request omits `sensitivity`, and when it is
+   * 'sensitive' an explicit 'normal' is rejected, so a correction can never
+   * drop the label. The usual opt-in still applies to a sensitive result.
+   */
+  inheritedSensitivity?: MemorySensitivity;
 }
 
 const CREATE_KEYS = [
@@ -246,8 +251,13 @@ export function validateCreateInput(
   const confidence = validateConfidence(input['confidence']);
   const sensitivity =
     input['sensitivity'] === undefined
-      ? (options.defaultSensitivity ?? 'normal')
+      ? (options.inheritedSensitivity ?? 'normal')
       : oneOf(MEMORY_SENSITIVITIES, input['sensitivity'], 'sensitivity');
+
+  // A sensitive item's correction may not be relabelled 'normal', explicitly or by omission.
+  if (options.inheritedSensitivity === 'sensitive' && sensitivity !== 'sensitive') {
+    return invalid('sensitivity');
+  }
   const optIn =
     input['sensitiveOptIn'] === undefined
       ? false

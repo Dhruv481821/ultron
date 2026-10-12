@@ -414,7 +414,7 @@ export function createMemoryRepository(
 
           const validated = validateCreateInput(input, {
             now,
-            defaultSensitivity: target.sensitivity
+            inheritedSensitivity: target.sensitivity
           });
 
           return insertValidated(scope, validated, target.id, now);
