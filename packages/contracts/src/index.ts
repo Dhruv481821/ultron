@@ -526,25 +526,82 @@ export interface AuditVerificationReport {
 }
 
 /**
- * The exact, application-owned approval a human owner grants or revokes for
- * a single pending tool invocation.
+ * Lifecycle of a pending tool invocation (ADR-018).
  *
- * SECURITY BOUNDARY:
- * This is submitted only by a trusted client acting as the application
- * owner (e.g. a local UI approving a pending invocation) - never derived
- * from or influenced by LLM output. It must match the invocationId, toolId,
- * and arguments of the exact ToolInvocation the owner reviewed; any
- * mismatch is treated as a different, unapproved invocation.
+ *   pending -> executing -> executed | failed | interrupted
+ *   pending -> rejected | expired
+ *
+ * 'interrupted' means the process stopped while the invocation was executing:
+ * the outcome is unknown and it is never retried automatically.
  */
-export interface ApprovalRequest {
+export type PendingInvocationStatus =
+  'pending' | 'executing' | 'executed' | 'failed' | 'interrupted' | 'rejected' | 'expired';
+
+/**
+ * A tool invocation that is waiting for an owner decision. Stored by the
+ * application when ToolRunner requires approval; the owner reviews exactly
+ * these values and approving executes exactly these values.
+ */
+export interface PendingInvocation {
   invocationId: string;
   toolId: string;
   arguments: Record<string, unknown>;
+  /** SHA-256 fingerprint of the canonical arguments. */
+  argumentsFingerprint: string;
+  status: PendingInvocationStatus;
+  createdAt: string;
+  expiresAt: string;
+  decidedAt?: string;
+  completedAt?: string;
 }
 
-/** Result of an approval grant or revoke operation. */
+/** Response envelope for GET /v1/approvals. */
+export interface PendingInvocationList {
+  invocations: PendingInvocation[];
+}
+
+/** Error codes specific to the approval lifecycle. */
+export type ApprovalErrorCode =
+  | 'unknown_invocation'
+  | 'invocation_mismatch'
+  | 'invocation_expired'
+  | 'invocation_not_pending'
+  | 'tool_blocked'
+  | 'unknown_tool'
+  | 'integrity_error'
+  | 'execution_unavailable';
+
+/**
+ * An owner decision about one pending tool invocation.
+ *
+ * SECURITY BOUNDARY:
+ * This is submitted only by the authenticated local owner (ADR-017) - never
+ * derived from or influenced by LLM output. The application, not the
+ * request, owns the invocation: it must already exist as a pending record.
+ * `toolId` and `arguments` are optional and serve only as an echo of what
+ * the owner reviewed; when present they must match the stored invocation
+ * or the decision is refused. They can never replace the stored values, and
+ * no policy, risk, capability or implementation field is accepted at all.
+ */
+export interface ApprovalRequest {
+  invocationId: string;
+  toolId?: string;
+  arguments?: Record<string, unknown>;
+}
+
+/**
+ * Result of an approval decision.
+ *
+ * 'granted' means the pending invocation was claimed and run through the
+ * trusted ToolRunner exactly once; `toolResult` is its bounded outcome
+ * (which may itself be a failure). 'revoked' means a pending invocation was
+ * rejected and will never run.
+ */
 export interface ApprovalResponse {
   invocationId: string;
   toolId: string;
   status: 'granted' | 'revoked';
+  /** Final lifecycle status of the invocation after this decision. */
+  invocationStatus: PendingInvocationStatus;
+  toolResult?: ToolResult;
 }

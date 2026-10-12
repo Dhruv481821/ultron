@@ -25,6 +25,35 @@ const foundationMigration: Migration = {
   `
 };
 
+/*
+ * Pending tool invocations awaiting an owner decision (ADR-018).
+ *
+ * Exported so the in-memory fallback used by createToolSystem() when no
+ * database is supplied applies exactly the same schema as migration 004.
+ *
+ * status is constrained to the lifecycle in ADR-018. The single-statement
+ * compare-and-swap (UPDATE ... WHERE status = 'pending') on this column is
+ * what makes execution at-most-once. Times are epoch milliseconds so expiry
+ * comparisons are exact integer comparisons.
+ */
+export const PENDING_INVOCATIONS_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS pending_invocations (
+    invocation_id TEXT PRIMARY KEY NOT NULL,
+    tool_id TEXT NOT NULL,
+    arguments_json TEXT NOT NULL,
+    arguments_fingerprint TEXT NOT NULL,
+    status TEXT NOT NULL
+      CHECK (status IN ('pending', 'executing', 'executed', 'failed', 'interrupted', 'rejected', 'expired')),
+    created_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
+    decided_at_ms INTEGER,
+    completed_at_ms INTEGER
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_pending_invocations_status
+    ON pending_invocations (status, expires_at_ms);
+`;
+
 // Migrations applied after the foundation, in order.
 const subsequentMigrations: ReadonlyArray<Migration> = [
   {
@@ -85,6 +114,10 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
         event_hash TEXT NOT NULL
       );
     `
+  },
+  {
+    id: '004-pending-invocations',
+    sql: PENDING_INVOCATIONS_SCHEMA_SQL
   }
 ];
 

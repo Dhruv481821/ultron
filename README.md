@@ -21,6 +21,8 @@ npm run build
 
 Copy `.env.example` to `.env` to override non-secret local settings. `.env` is ignored by Git. The API listens only on `127.0.0.1` by default; the web application proxies `/api` to it during development.
 
+Every API route except `GET /v1/status` requires `Authorization: Bearer <token>`. The per-install token is created on first start at `ULTRON_API_TOKEN_PATH` (default `./data/api-token`, owner-only permissions) and is never logged. Requests are also checked against Host and Origin allowlists (ADR-017). Tool invocations that need approval are listed at `GET /v1/approvals` and decided with `POST` (approve and run once) or `DELETE` (reject) on `/v1/approvals` (ADR-018). `.env` / `data/` must stay out of version control.
+
 ## Structure
 
 - `apps/api`: local Fastify application boundary and SQLite foundation

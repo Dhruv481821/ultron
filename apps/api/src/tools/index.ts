@@ -1,24 +1,54 @@
-import type { DatabaseSync } from 'node:sqlite';
+import { resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { PENDING_INVOCATIONS_SCHEMA_SQL } from '../database.js';
+import { createApprovalService, type ApprovalService } from './approval-service.js';
 import { createAuditService, type AuditService } from './audit.js';
 import { createSqliteAuditService } from './audit-sqlite.js';
 import { createPermissionGateway, type PermissionGateway } from './approval.js';
 import { createCapabilityView, type ToolCapabilityView } from './capability.js';
 import { createCapabilityService, type CapabilityService } from './capability-token.js';
 import {
+  CALCULATOR_TOOL_ID,
+  calculatorToolImplementation,
+  createCalculatorToolDefinition
+} from './calculator.js';
+import {
+  DATE_TIME_TOOL_ID,
+  createDateTimeToolDefinition,
+  dateTimeToolImplementation
+} from './datetime.js';
+import {
   echoToolDefinition,
   echoToolImplementation,
   financeTransferToolDefinition
 } from './echo.js';
+import {
+  FILE_LIST_DIRECTORY_TOOL_ID,
+  FILE_READ_TOOL_ID,
+  createFileReadImplementation,
+  createFileReadToolDefinition,
+  createListDirectoryImplementation,
+  createListDirectoryToolDefinition
+} from './filesystem.js';
+import { createPendingInvocationStore, type PendingInvocationStore } from './pending-store.js';
 import { createPolicyGateway, type PolicyGateway } from './policy.js';
 import { createProposalValidator, type ProposalValidator } from './proposal.js';
 import { createToolRegistry, type ToolRegistry } from './registry.js';
 import { createToolRunner, type ToolRunner } from './runner.js';
+import {
+  SYSTEM_INFO_TOOL_ID,
+  createSystemInfoToolDefinition,
+  systemInfoToolImplementation
+} from './sysinfo.js';
 
 export { type AuditService } from './audit.js';
 export { type PermissionGateway } from './approval.js';
 export { type ToolCapabilityView } from './capability.js';
 export { type CapabilityService, type ExecutionCapabilityToken } from './capability-token.js';
 export { type PolicyGateway } from './policy.js';
+export { resolveWorkspacePath } from './filesystem.js';
+export { ApprovalError, type ApprovalService } from './approval-service.js';
+export { type PendingInvocationRecord, type PendingInvocationStore } from './pending-store.js';
 
 export { ProposalValidationError, type ProposalValidator } from './proposal.js';
 
@@ -39,7 +69,21 @@ export interface ToolSystem {
   runner: ToolRunner;
   capability: ToolCapabilityView;
   proposalValidator: ProposalValidator;
+  /** Owner decisions on pending invocations (ADR-018). */
+  approvals: ApprovalService;
+  /** Backing store for pending invocations; exposed for tests and diagnostics. */
+  pendingInvocations: PendingInvocationStore;
 }
+
+export interface ToolSystemOptions {
+  /** How long an invocation may wait for an owner decision. */
+  approvalTtlMs?: number;
+  /** Clock override (epoch ms) for deterministic expiry tests. */
+  now?: () => number;
+}
+
+/** Used only when no workspaceDir is supplied (tests, or callers that never touch file tools). */
+const DEFAULT_WORKSPACE_DIR = resolve(process.cwd(), 'workspace');
 
 /**
  * Creates the application-owned tool security system.
@@ -74,42 +118,102 @@ export interface ToolSystem {
  * in-memory only and is lost when the process exits - this is the default
  * so that tests and other callers that don't need persistence don't have
  * to open a database.
+ *
+ * If a `workspaceDir` is supplied, file.read and file.listDirectory
+ * (ADR-016) are sandboxed to it - see filesystem.ts's resolveWorkspacePath().
+ * Without one, a default under process.cwd() is used; this only matters to
+ * callers that actually invoke those two tools, since registering a
+ * ToolDefinition does not require the directory to exist.
  */
-export function createToolSystem(database?: DatabaseSync): ToolSystem {
+export function createToolSystem(
+  database?: DatabaseSync,
+  workspaceDir?: string,
+  options: ToolSystemOptions = {}
+): ToolSystem {
   const registry = createToolRegistry();
+  const resolvedWorkspaceDir = workspaceDir ?? DEFAULT_WORKSPACE_DIR;
 
   /*
    * Register trusted application-owned tool definitions.
    *
-   * system.echo:
-   *   GREEN + executable implementation.
-   *
-   * finance.transfer:
-   *   BLOCKED + deliberately no implementation.
+   * system.echo: GREEN + executable implementation.
+   * finance.transfer: BLOCKED + deliberately no implementation.
+   * file.read: YELLOW, sandboxed to resolvedWorkspaceDir.
+   * file.listDirectory: GREEN, sandboxed to resolvedWorkspaceDir.
+   * math.calculate: GREEN, no eval - see calculator.ts.
+   * system.dateTime: GREEN, trivial.
+   * system.info: GREEN, redacted - see sysinfo.ts.
    *
    * Registering the blocked definition allows the proposal to reach the
    * policy layer, where the BLOCKED classification prevents execution.
    */
   registry.register(echoToolDefinition);
   registry.register(financeTransferToolDefinition);
+  registry.register(createFileReadToolDefinition());
+  registry.register(createListDirectoryToolDefinition());
+  registry.register(createCalculatorToolDefinition());
+  registry.register(createDateTimeToolDefinition());
+  registry.register(createSystemInfoToolDefinition());
 
   const policy = createPolicyGateway();
   const permissions = createPermissionGateway();
   const capabilityTokens = createCapabilityService();
   const audit = database ? createSqliteAuditService(database) : createAuditService();
 
-  const runner = createToolRunner(registry, policy, permissions, capabilityTokens, audit);
+  /*
+   * Pending invocations persist alongside the audit trail when a database is
+   * supplied. Without one they live in a private in-memory database that has
+   * the same schema, so the approval lifecycle behaves identically.
+   */
+  let pendingDatabase = database;
+
+  if (pendingDatabase === undefined) {
+    pendingDatabase = new DatabaseSync(':memory:');
+    pendingDatabase.exec(PENDING_INVOCATIONS_SCHEMA_SQL);
+  }
+
+  const pendingInvocations = createPendingInvocationStore(pendingDatabase, {
+    ...(options.approvalTtlMs === undefined ? {} : { ttlMs: options.approvalTtlMs }),
+    ...(options.now === undefined ? {} : { now: options.now })
+  });
+
+  const runner = createToolRunner(
+    registry,
+    policy,
+    permissions,
+    capabilityTokens,
+    audit,
+    pendingInvocations
+  );
 
   /*
    * Only trusted application startup code can register executable
-   * implementations.
-   *
-   * finance.transfer intentionally has no implementation.
+   * implementations. finance.transfer intentionally has no implementation.
    */
   runner.registerImplementation(echoToolDefinition.id, echoToolImplementation);
+  runner.registerImplementation(
+    FILE_READ_TOOL_ID,
+    createFileReadImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    FILE_LIST_DIRECTORY_TOOL_ID,
+    createListDirectoryImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(CALCULATOR_TOOL_ID, calculatorToolImplementation);
+  runner.registerImplementation(DATE_TIME_TOOL_ID, dateTimeToolImplementation);
+  runner.registerImplementation(SYSTEM_INFO_TOOL_ID, systemInfoToolImplementation);
 
   const capability = createCapabilityView(registry);
   const proposalValidator = createProposalValidator(registry);
+
+  const approvals = createApprovalService({
+    store: pendingInvocations,
+    registry,
+    policy,
+    permissions,
+    audit,
+    runner
+  });
 
   return {
     registry,
@@ -119,6 +223,8 @@ export function createToolSystem(database?: DatabaseSync): ToolSystem {
     audit,
     runner,
     capability,
-    proposalValidator
+    proposalValidator,
+    approvals,
+    pendingInvocations
   };
 }

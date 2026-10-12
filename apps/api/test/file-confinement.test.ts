@@ -1,0 +1,171 @@
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  assertSafeWindowsPath,
+  createFileReadImplementation,
+  createListDirectoryImplementation,
+  resolveRealWorkspacePath
+} from '../src/tools/filesystem.js';
+
+/*
+ * Regression tests for workspace confinement (ADR-019): symlink escapes,
+ * Windows path forms, and the documented hard-link limitation.
+ *
+ * Symlink tests are skipped on Windows runners without symlink privilege and
+ * were NOT run against real Windows/NTFS junctions in this milestone.
+ */
+
+const ctx = { signal: new AbortController().signal };
+
+describe('workspace confinement', () => {
+  let base: string;
+  let workspace: string;
+  let outside: string;
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'ultron-confine-'));
+    workspace = join(base, 'workspace');
+    outside = join(base, 'outside');
+    mkdirSync(workspace);
+    mkdirSync(outside);
+    writeFileSync(join(workspace, 'ok.txt'), 'inside');
+    writeFileSync(join(outside, 'secret.txt'), 'TOP SECRET');
+    mkdirSync(join(workspace, 'sub'));
+    writeFileSync(join(workspace, 'sub', 'nested.txt'), 'nested');
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  const read = (path: string) => createFileReadImplementation(workspace)({ path }, ctx);
+  const list = (path: string) => createListDirectoryImplementation(workspace)({ path }, ctx);
+
+  it('still reads ordinary files inside the workspace', async () => {
+    await expect(read('ok.txt')).resolves.toEqual({ content: 'inside' });
+    await expect(read('sub/nested.txt')).resolves.toEqual({ content: 'nested' });
+  });
+
+  it('refuses lexical escapes', async () => {
+    await expect(read('../outside/secret.txt')).rejects.toThrow(/escapes/);
+  });
+
+  it('refuses a file symlink that points outside the workspace', async () => {
+    symlinkSync(join(outside, 'secret.txt'), join(workspace, 'link.txt'));
+
+    await expect(read('link.txt')).rejects.toThrow(/escapes/);
+  });
+
+  it('refuses a directory symlink that points outside, for read and list', async () => {
+    symlinkSync(outside, join(workspace, 'dirlink'), 'dir');
+
+    await expect(read('dirlink/secret.txt')).rejects.toThrow(/escapes/);
+    await expect(list('dirlink')).rejects.toThrow(/escapes/);
+  });
+
+  it('refuses a chain of symlinks that eventually leaves the workspace', async () => {
+    symlinkSync(join(outside, 'secret.txt'), join(outside, 'hop.txt'));
+    symlinkSync(join(outside, 'hop.txt'), join(workspace, 'chain.txt'));
+
+    await expect(read('chain.txt')).rejects.toThrow(/escapes/);
+  });
+
+  it('allows a symlink whose real target stays inside the workspace', async () => {
+    symlinkSync(join(workspace, 'ok.txt'), join(workspace, 'alias.txt'));
+
+    await expect(read('alias.txt')).resolves.toEqual({ content: 'inside' });
+  });
+
+  it('refuses a sibling directory that merely shares the workspace name prefix', async () => {
+    const sibling = join(base, 'workspace-evil');
+
+    mkdirSync(sibling);
+    writeFileSync(join(sibling, 'x.txt'), 'x');
+    symlinkSync(sibling, join(workspace, 'sib'), 'dir');
+
+    await expect(read('sib/x.txt')).rejects.toThrow(/escapes/);
+  });
+
+  it('does not confuse a file whose name starts with two dots with an escape', async () => {
+    writeFileSync(join(workspace, '..dots.txt'), 'dots');
+
+    await expect(read('..dots.txt')).resolves.toEqual({ content: 'dots' });
+  });
+
+  it('fails closed for a missing path or a dangling symlink', async () => {
+    symlinkSync(join(outside, 'nope.txt'), join(workspace, 'dangling.txt'));
+
+    await expect(read('missing.txt')).rejects.toThrow();
+    await expect(read('dangling.txt')).rejects.toThrow();
+  });
+
+  it('works when the workspace root itself is reached through a symlink', async () => {
+    const aliasRoot = join(base, 'ws-alias');
+
+    symlinkSync(workspace, aliasRoot, 'dir');
+
+    await expect(createFileReadImplementation(aliasRoot)({ path: 'ok.txt' }, ctx)).resolves.toEqual(
+      { content: 'inside' }
+    );
+  });
+
+  /*
+   * DOCUMENTED LIMITATION (ADR-019): a hard link is indistinguishable from a
+   * regular file by path. This test pins the current behaviour so a future
+   * fix is a deliberate change, not a silent one.
+   */
+  it('KNOWN LIMITATION: a hard link created inside the workspace is readable', async () => {
+    linkSync(join(outside, 'secret.txt'), join(workspace, 'hard.txt'));
+
+    await expect(read('hard.txt')).resolves.toEqual({ content: 'TOP SECRET' });
+  });
+
+  it('exposes the real path used for I/O', async () => {
+    const real = await resolveRealWorkspacePath(workspace, 'ok.txt');
+
+    expect(real.endsWith('ok.txt')).toBe(true);
+  });
+});
+
+describe('Windows path guards (pure; not run against a real NTFS volume)', () => {
+  it.each([
+    'file.txt:hidden',
+    'file.txt::$DATA',
+    'dir\\file.txt:stream',
+    '\\\\server\\share\\x',
+    '//server/share/x',
+    '\\\\?\\C:\\x',
+    '\\\\.\\PhysicalDrive0',
+    'CON',
+    'nul.txt',
+    'sub\\COM1',
+    'lpt9.log',
+    'trailingdot.',
+    'trailingspace ',
+    'sub/bad. /x'
+  ])('rejects %j', (path) => {
+    expect(() => assertSafeWindowsPath(path)).toThrow();
+  });
+
+  it.each(['ok.txt', 'sub/dir/file.txt', 'C:\\workspace\\ok.txt', 'console.log', 'a.b.c', '..\\x'])(
+    'accepts %j (containment for ".." is checked separately)',
+    (path) => {
+      expect(() => assertSafeWindowsPath(path)).not.toThrow();
+    }
+  );
+
+  it('applies the guards only when the platform is win32', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'ultron-win-'));
+
+    try {
+      writeFileSync(join(base, 'a:b'), 'x'); // legal on POSIX
+
+      await expect(resolveRealWorkspacePath(base, 'a:b', 'linux')).resolves.toContain('a:b');
+      await expect(resolveRealWorkspacePath(base, 'a:b', 'win32')).rejects.toThrow(/Alternate data streams/);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});

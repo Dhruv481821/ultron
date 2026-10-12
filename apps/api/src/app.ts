@@ -1,5 +1,6 @@
 import type {
   ApprovalAuditEventList,
+  ApprovalErrorCode,
   ApprovalRequest,
   ApprovalResponse,
   AuditEventList,
@@ -7,6 +8,8 @@ import type {
   CreateTaskRequest,
   OrchestrateRequest,
   OrchestrateResponse,
+  PendingInvocation,
+  PendingInvocationList,
   ServiceStatus,
   Task,
   TaskList
@@ -16,13 +19,48 @@ import { z } from 'zod';
 import type { AppConfig } from './config.js';
 import { openDatabase, type DatabaseConnection } from './database.js';
 import { createLLMProvider } from './llm/index.js';
+import type { LLMProvider } from './llm/provider.js';
 import { createOrchestrator, MAX_INPUT_LENGTH, OrchestrationError } from './orchestrator/index.js';
+import { API_TOKEN_PATTERN, loadOrCreateApiToken } from './security/api-token.js';
+import { buildHostAllowlist } from './security/network.js';
+import { registerRequestGuard } from './security/request-guard.js';
 import { createTaskRepository } from './tasks.js';
-import { createToolSystem } from './tools/index.js';
+import { ApprovalError, createToolSystem, type PendingInvocationRecord } from './tools/index.js';
 
 export interface UltronApp {
   app: FastifyInstance;
   close(): Promise<void>;
+}
+
+/**
+ * Optional collaborators, so tests and embedders can supply their own without
+ * touching global state. Production startup passes none of them.
+ */
+export interface AppDependencies {
+  /**
+   * A pre-made API token. When omitted, the per-install token is loaded from
+   * (or created at) config.apiTokenPath. Must match the 43-character format.
+   */
+  apiToken?: string;
+  /** Replaces the provider selected by config - used by tests to script model output. */
+  llmProvider?: LLMProvider;
+}
+
+function resolveApiToken(
+  config: AppConfig,
+  dependencies: AppDependencies
+): { token: string; permissionsRestricted: boolean } {
+  if (dependencies.apiToken !== undefined) {
+    if (!API_TOKEN_PATTERN.test(dependencies.apiToken)) {
+      throw new Error('The supplied API token does not have the required format.');
+    }
+
+    return { token: dependencies.apiToken, permissionsRestricted: true };
+  }
+
+  const loaded = loadOrCreateApiToken(config.apiTokenPath);
+
+  return { token: loaded.token, permissionsRestricted: loaded.permissionsRestricted };
 }
 
 const createTaskSchema = z.object({
@@ -42,22 +80,57 @@ const orchestrateSchema = z.object({
 });
 
 /*
- * An approval must identify the exact invocation being approved: which
- * invocationId, which toolId, and which arguments. This is intentionally
- * the same shape as ToolInvocation — approval is bound to an exact
- * invocation, not just an id, so a client cannot approve a different tool
- * or different arguments by reusing an invocationId.
+ * A decision names the pending invocation by id (ADR-018). toolId and
+ * arguments are optional consistency checks: if present they must match the
+ * stored invocation exactly, otherwise the request is refused. They are never
+ * used to choose what runs. The schema is strict, so a client cannot smuggle
+ * in policy, risk, capability or replacement-argument fields.
  */
-const approvalSchema = z.object({
-  invocationId: z.string().min(1, 'invocationId must not be empty'),
-  toolId: z.string().min(1, 'toolId must not be empty'),
-  arguments: z.record(z.string(), z.unknown())
-});
+const decisionSchema = z
+  .object({
+    invocationId: z.string().min(1, 'invocationId must not be empty').max(128),
+    toolId: z.string().min(1).max(128).optional(),
+    arguments: z.record(z.string(), z.unknown()).optional()
+  })
+  .strict();
 
-export function buildApp(config: AppConfig): UltronApp {
+const APPROVAL_ERROR_STATUS: Record<ApprovalErrorCode, number> = {
+  unknown_invocation: 404,
+  invocation_mismatch: 409,
+  invocation_expired: 410,
+  invocation_not_pending: 409,
+  tool_blocked: 403,
+  unknown_tool: 409,
+  integrity_error: 500,
+  execution_unavailable: 500
+};
+
+function toPendingInvocation(record: PendingInvocationRecord): PendingInvocation {
+  return {
+    invocationId: record.invocationId,
+    toolId: record.toolId,
+    arguments: record.arguments,
+    argumentsFingerprint: record.argumentsFingerprint,
+    status: record.status,
+    createdAt: new Date(record.createdAtMs).toISOString(),
+    expiresAt: new Date(record.expiresAtMs).toISOString(),
+    ...(record.decidedAtMs === null
+      ? {}
+      : { decidedAt: new Date(record.decidedAtMs).toISOString() }),
+    ...(record.completedAtMs === null
+      ? {}
+      : { completedAt: new Date(record.completedAtMs).toISOString() })
+  };
+}
+
+export function buildApp(config: AppConfig, dependencies: AppDependencies = {}): UltronApp {
+  // Resolve the credential first: a bad token file must fail startup before
+  // any other resource (such as the database handle) is opened.
+  const apiToken = resolveApiToken(config, dependencies);
+
   const database: DatabaseConnection = openDatabase(config.databasePath);
   const tasks = createTaskRepository(database.db);
-  const llmProvider = createLLMProvider(config);
+  const llmProvider = dependencies.llmProvider ?? createLLMProvider(config);
 
   /*
    * The tool system is application-owned.
@@ -66,25 +139,35 @@ export function buildApp(config: AppConfig): UltronApp {
    * Tool proposals must pass through:
    *
    *   proposal validation
-   *        ↓
+   *        |
    *   trusted registry
-   *        ↓
+   *        |
    *   policy
-   *        ↓
+   *        |
    *   permission
-   *        ↓
+   *        |
    *   audit
-   *        ↓
+   *        |
    *   tool runner
    *
    * This keeps the model outside the security boundary.
    */
-  const toolSystem = createToolSystem(database.db);
+  const toolSystem = createToolSystem(database.db, config.workspaceDir, {
+    approvalTtlMs: config.approvalTtlMs
+  });
+
+  /*
+   * Any invocation still 'executing' belongs to a previous process that died
+   * mid-run. Its outcome is unknown, so it is marked interrupted and never
+   * retried (ADR-018).
+   */
+  toolSystem.approvals.recoverInterruptedOnStartup();
 
   const orchestrator = createOrchestrator(
     llmProvider,
     toolSystem.proposalValidator,
-    toolSystem.runner
+    toolSystem.runner,
+    toolSystem.capability
   );
 
   const app = Fastify({
@@ -100,7 +183,37 @@ export function buildApp(config: AppConfig): UltronApp {
     }
   });
 
-  app.get('/v1/status', async (): Promise<ServiceStatus> => ({
+  /*
+   * Local API trust boundary (ADR-017). Registered before any route so the
+   * Host/Origin/token checks run first for every request, including requests
+   * for unknown routes.
+   */
+  registerRequestGuard(app, {
+    apiToken: apiToken.token,
+    allowedHosts: buildHostAllowlist(config.allowedHosts),
+    allowedOrigins: new Set(config.allowedOrigins)
+  });
+
+  if (!apiToken.permissionsRestricted) {
+    app.log.warn(
+      'Could not confirm that the API token file is readable only by the current user. ' +
+        'Check the file permissions manually.'
+    );
+  }
+
+  if (config.allowNonLoopbackBind) {
+    app.log.warn(
+      'ULTRON_ALLOW_NON_LOOPBACK_BIND is enabled: the API speaks plain HTTP, so the API token ' +
+        'and approval traffic are readable by anyone on the network path. This is not a supported ' +
+        'remote-access configuration (ADR-017).'
+    );
+  }
+
+  /*
+   * The only route reachable without the API token. It reveals liveness and a
+   * timestamp, nothing else, and is still subject to the Host/Origin checks.
+   */
+  app.get('/v1/status', { config: { public: true } }, async (): Promise<ServiceStatus> => ({
     status: 'ok',
     service: 'ultron-api',
     timestamp: new Date().toISOString()
@@ -190,92 +303,130 @@ export function buildApp(config: AppConfig): UltronApp {
     }
   );
 
-  app.post<{ Body: ApprovalRequest }>(
-    '/v1/approvals',
-    async (request, reply): Promise<ApprovalResponse> => {
-      const parsed = approvalSchema.safeParse(request.body);
+  function sendApprovalError(
+    request: { id: string },
+    reply: { status(code: number): { send(payload: unknown): unknown } },
+    error: ApprovalError
+  ): unknown {
+    return reply.status(APPROVAL_ERROR_STATUS[error.code]).send({
+      error: { code: error.code, message: error.message, requestId: request.id }
+    });
+  }
 
-      if (!parsed.success) {
-        const details = parsed.error.issues.map((issue) => ({
-          field: issue.path.join('.'),
+  function sendValidationFailure(
+    request: { id: string },
+    reply: { status(code: number): { send(payload: unknown): unknown } },
+    issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>
+  ): unknown {
+    return reply.status(400).send({
+      error: {
+        code: 'validation_failed',
+        message: 'Request body is invalid.',
+        requestId: request.id,
+        details: issues.map((issue) => ({
+          field: issue.path.map(String).join('.'),
           message: issue.message
-        }));
-
-        return reply.status(400).send({
-          error: {
-            code: 'validation_failed',
-            message: 'Request body is invalid.',
-            requestId: request.id,
-            details
-          }
-        });
+        }))
       }
+    });
+  }
 
-      const { invocationId, toolId, arguments: toolArguments } = parsed.data;
+  /* Invocations waiting for an owner decision: what the owner reviews. */
+  app.get('/v1/approvals', async (): Promise<PendingInvocationList> => ({
+    invocations: toolSystem.approvals.list().map(toPendingInvocation)
+  }));
 
-      if (!toolSystem.registry.get(toolId)) {
-        return reply.status(404).send({
+  app.get<{ Params: { invocationId: string } }>(
+    '/v1/approvals/:invocationId',
+    async (request, reply): Promise<PendingInvocation> => {
+      try {
+        const record = toolSystem.approvals.get(request.params.invocationId);
+
+        if (record === undefined) {
+          return reply.status(404).send({
+            error: {
+              code: 'unknown_invocation',
+              message: 'No pending invocation matches that id.',
+              requestId: request.id
+            }
+          });
+        }
+
+        return toPendingInvocation(record);
+      } catch {
+        return reply.status(500).send({
           error: {
-            code: 'unknown_tool',
-            message: `No registered tool matches toolId "${toolId}".`,
+            code: 'integrity_error',
+            message: 'The pending invocation could not be verified.',
             requestId: request.id
           }
         });
       }
-
-      toolSystem.permissions.grant({
-        invocationId,
-        toolId,
-        arguments: toolArguments
-      });
-      toolSystem.audit.recordApproval({ invocationId, toolId, decision: 'granted' });
-
-      return reply.status(200).send({
-        invocationId,
-        toolId,
-        status: 'granted'
-      });
     }
   );
 
+  /*
+   * Approve: claims the stored invocation and runs it through the trusted
+   * ToolRunner exactly once. The response carries the bounded tool result.
+   */
+  app.post<{ Body: ApprovalRequest }>(
+    '/v1/approvals',
+    async (request, reply): Promise<ApprovalResponse> => {
+      const parsed = decisionSchema.safeParse(request.body);
+
+      if (!parsed.success) {
+        return sendValidationFailure(request, reply, parsed.error.issues) as ApprovalResponse;
+      }
+
+      try {
+        const response = await toolSystem.approvals.approve(parsed.data.invocationId, {
+          toolId: parsed.data.toolId,
+          arguments: parsed.data.arguments
+        });
+
+        return reply.status(200).send(response);
+      } catch (error) {
+        if (error instanceof ApprovalError) {
+          return sendApprovalError(request, reply, error) as ApprovalResponse;
+        }
+
+        throw error;
+      }
+    }
+  );
+
+  /* Reject: the pending invocation can never run. */
   app.delete<{ Body: ApprovalRequest }>(
     '/v1/approvals',
     async (request, reply): Promise<ApprovalResponse> => {
-      const parsed = approvalSchema.safeParse(request.body);
+      const parsed = decisionSchema.safeParse(request.body);
 
       if (!parsed.success) {
-        const details = parsed.error.issues.map((issue) => ({
-          field: issue.path.join('.'),
-          message: issue.message
-        }));
-
-        return reply.status(400).send({
-          error: {
-            code: 'validation_failed',
-            message: 'Request body is invalid.',
-            requestId: request.id,
-            details
-          }
-        });
+        return sendValidationFailure(request, reply, parsed.error.issues) as ApprovalResponse;
       }
 
-      const { invocationId, toolId, arguments: toolArguments } = parsed.data;
+      try {
+        const response = toolSystem.approvals.reject(parsed.data.invocationId, {
+          toolId: parsed.data.toolId,
+          arguments: parsed.data.arguments
+        });
 
-      toolSystem.permissions.revoke({
-        invocationId,
-        toolId,
-        arguments: toolArguments
-      });
-      toolSystem.audit.recordApproval({ invocationId, toolId, decision: 'revoked' });
+        return reply.status(200).send(response);
+      } catch (error) {
+        if (error instanceof ApprovalError) {
+          return sendApprovalError(request, reply, error) as ApprovalResponse;
+        }
 
-      return reply.status(200).send({
-        invocationId,
-        toolId,
-        status: 'revoked'
-      });
+        throw error;
+      }
     }
   );
 
+  /*
+   * Read-only audit surface. Both chains are independent (see AuditService),
+   * so events and approvals are separate routes rather than one merged feed
+   * that would misrepresent two different kinds of facts as one.
+   */
   app.get('/v1/audit/events', async (): Promise<AuditEventList> => ({
     events: [...toolSystem.audit.events()]
   }));

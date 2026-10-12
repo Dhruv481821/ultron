@@ -5,6 +5,7 @@ import type { ToolDefinition, ToolInvocation, ToolResult } from '@ultron/contrac
 import type { PermissionGateway } from './approval.js';
 import type { AuditService } from './audit.js';
 import type { CapabilityService } from './capability-token.js';
+import type { PendingInvocationRegistrar } from './pending-store.js';
 import type { PolicyGateway } from './policy.js';
 import type { ToolRegistry } from './registry.js';
 
@@ -102,6 +103,13 @@ export interface ToolRunnerDependencies {
   permissions: PermissionGateway;
   capabilityTokens: CapabilityService;
   audit: AuditService;
+  /**
+   * Where invocations that need an owner decision are recorded (ADR-018).
+   * Optional so that a runner built without persistence still refuses
+   * unapproved invocations exactly as before; it just cannot offer them for
+   * approval.
+   */
+  pendingInvocations?: PendingInvocationRegistrar;
 }
 
 export class ToolRunner {
@@ -112,6 +120,7 @@ export class ToolRunner {
   private readonly permissions: PermissionGateway;
   private readonly capabilityTokens: CapabilityService;
   private readonly audit: AuditService;
+  private readonly pendingInvocations: PendingInvocationRegistrar | undefined;
 
   public constructor(dependencies: ToolRunnerDependencies) {
     this.registry = dependencies.registry;
@@ -119,6 +128,7 @@ export class ToolRunner {
     this.permissions = dependencies.permissions;
     this.capabilityTokens = dependencies.capabilityTokens;
     this.audit = dependencies.audit;
+    this.pendingInvocations = dependencies.pendingInvocations;
   }
 
   public registerImplementation(toolId: string, implementation: ToolImplementation): void {
@@ -182,6 +192,39 @@ export class ToolRunner {
 
     if (policyOutcome.approvalRequired) {
       if (!this.permissions.isApproved(invocation)) {
+        /*
+         * Record the exact invocation so an owner decision can only ever refer
+         * to something the application itself saw (ADR-018). Registration
+         * happens before the approval_required refusal is reported, so the
+         * invocationId surfaced to the caller always identifies a real row.
+         */
+        const registration = this.pendingInvocations?.register(invocation);
+
+        if (registration === 'arguments_rejected' || registration === 'queue_full') {
+          this.audit.record({
+            invocationId: invocation.invocationId,
+            toolId: definition.id,
+            riskClassification: definition.riskClassification,
+            policyDecision: 'REQUIRE_APPROVAL',
+            approvalState: 'pending',
+            executionState: 'blocked',
+            resultClassification: 'failure',
+            correlationId
+          });
+
+          if (registration === 'arguments_rejected') {
+            throw new ToolRunnerError(
+              'invalid_arguments',
+              'The tool arguments cannot be held for approval.'
+            );
+          }
+
+          throw new ToolRunnerError(
+            'approval_required',
+            'Too many invocations are already awaiting approval.'
+          );
+        }
+
         this.audit.record({
           invocationId: invocation.invocationId,
           toolId: definition.id,
@@ -403,13 +446,16 @@ export function createToolRunner(
   policy: PolicyGateway,
   permissions: PermissionGateway,
   capabilityTokens: CapabilityService,
-  audit: AuditService
+  audit: AuditService,
+  pendingInvocations?: PendingInvocationRegistrar
 ): ToolRunner {
   return new ToolRunner({
     registry,
     policy,
     permissions,
     capabilityTokens,
-    audit
+    audit,
+    // exactOptionalPropertyTypes: only include the key when it is defined.
+    ...(pendingInvocations === undefined ? {} : { pendingInvocations })
   });
 }

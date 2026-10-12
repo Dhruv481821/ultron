@@ -10,6 +10,7 @@ import { OrchestrationError } from './errors.js';
 import { buildPrompt } from './prompt.js';
 import { ProposalValidationError, type ProposalValidator } from '../tools/proposal.js';
 import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
+import type { ToolCapabilityView } from '../tools/capability.js';
 
 // ---------------------------------------------------------------------------
 // Input validation
@@ -138,7 +139,8 @@ export interface Orchestrator {
 export function createOrchestrator(
   provider: LLMProvider,
   proposalValidator?: ProposalValidator,
-  toolRunner?: ToolRunner
+  toolRunner?: ToolRunner,
+  capability?: ToolCapabilityView
 ): Orchestrator {
   return {
     async handle(request: OrchestrateRequest): Promise<OrchestrateResponse> {
@@ -164,7 +166,7 @@ export function createOrchestrator(
       // content, credentials, or unrestricted application state are included.
       // ---------------------------------------------------------------------
 
-      const prompt = buildPrompt(parsed.data.input);
+      const prompt = buildPrompt(parsed.data.input, capability?.list() ?? []);
 
       // ---------------------------------------------------------------------
       // 3. Generate model output.

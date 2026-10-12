@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { GenerateRequest, GenerateResponse, OrchestrateResponse } from '@ultron/contracts';
 import type { LLMProvider } from '../src/llm/provider.js';
 import { LLMProviderError } from '../src/llm/provider.js';
-import { buildApp, type UltronApp } from '../src/app.js';
+import type { UltronApp } from '../src/app.js';
+import { buildAuthedApp } from './helpers/auth.js';
 import { loadConfig } from '../src/config.js';
 import {
   OrchestrationError,
@@ -491,7 +492,7 @@ describe('OrchestrationError', () => {
 
 describe('POST /v1/orchestrate', () => {
   it('returns 200 with reply and model on a valid request', async () => {
-    const app = buildApp(makeTestConfig());
+    const app = buildAuthedApp(makeTestConfig());
 
     // provider=none means the orchestrator will reject; override via a known
     // working config is done at unit level — here we test the HTTP wiring with
@@ -504,7 +505,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -526,7 +527,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -548,7 +549,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -566,7 +567,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -586,7 +587,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -604,7 +605,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',
@@ -632,7 +633,7 @@ describe('POST /v1/orchestrate', () => {
     let ultron: UltronApp | undefined;
 
     try {
-      ultron = buildApp(makeTestConfig());
+      ultron = buildAuthedApp(makeTestConfig());
 
       const response = await ultron.app.inject({
         method: 'POST',

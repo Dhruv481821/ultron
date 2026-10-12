@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildApp, type UltronApp } from '../src/app.js';
+import type { UltronApp } from '../src/app.js';
+import { buildAuthedApp } from './helpers/auth.js';
 import { loadConfig } from '../src/config.js';
 
 function makeApp(): UltronApp {
-  return buildApp(loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' }));
+  return buildAuthedApp(
+    loadConfig({ ULTRON_DATABASE_PATH: ':memory:', ULTRON_LOG_LEVEL: 'fatal' })
+  );
 }
 
 describe('POST /v1/tasks', () => {
