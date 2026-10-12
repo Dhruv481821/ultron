@@ -43,6 +43,7 @@ const SAFE_MESSAGES: Record<ApprovalErrorCode, string> = {
   invocation_not_pending: 'The invocation is no longer awaiting a decision.',
   tool_blocked: 'This tool is blocked by policy and can never be approved.',
   unknown_tool: 'The pending invocation refers to a tool that is not available.',
+  approval_not_required: 'This tool does not require approval and cannot be approved here.',
   integrity_error: 'The pending invocation could not be verified.',
   execution_unavailable: 'The approved invocation could not be started.'
 };
@@ -163,9 +164,21 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
         throw new ApprovalError('unknown_tool');
       }
 
-      if (policy.evaluate(definition).decision === 'BLOCK') {
+      const policyOutcome = policy.evaluate(definition);
+
+      if (policyOutcome.decision === 'BLOCK') {
         store.abandon(record.invocationId);
         throw new ApprovalError('tool_blocked');
+      }
+
+      /*
+       * Only a tool whose policy asks for approval can be approved. A stored
+       * row for any other tool did not come from ToolRunner's approval path,
+       * so it is taken out of circulation rather than executed.
+       */
+      if (!policyOutcome.approvalRequired) {
+        store.abandon(record.invocationId);
+        throw new ApprovalError('approval_not_required');
       }
 
       /*

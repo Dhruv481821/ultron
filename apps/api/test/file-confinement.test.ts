@@ -6,12 +6,13 @@ import {
   assertSafeWindowsPath,
   createFileReadImplementation,
   createListDirectoryImplementation,
+  openConfinedFile,
   resolveRealWorkspacePath
 } from '../src/tools/filesystem.js';
 
 /*
  * Regression tests for workspace confinement (ADR-019): symlink escapes,
- * Windows path forms, and the documented hard-link limitation.
+ * Windows path forms, and hard-link refusal.
  *
  * Symlink tests are skipped on Windows runners without symlink privilege and
  * were NOT run against real Windows/NTFS junctions in this milestone.
@@ -126,14 +127,51 @@ describe('workspace confinement', () => {
   });
 
   /*
-   * DOCUMENTED LIMITATION (ADR-019): a hard link is indistinguishable from a
-   * regular file by path. This test pins the current behaviour so a future
-   * fix is a deliberate change, not a silent one.
+   * A hard link is the one escape realpath cannot see. openConfinedFile refuses
+   * any file with a link count above one (ADR-019, amended by ADR-021).
    */
-  it('KNOWN LIMITATION: a hard link created inside the workspace is readable', async () => {
+  it('refuses a hard link to an outside file created inside the workspace', async () => {
     linkSync(join(outside, 'secret.txt'), join(workspace, 'hard.txt'));
 
-    await expect(read('hard.txt')).resolves.toEqual({ content: 'TOP SECRET' });
+    await expect(read('hard.txt')).rejects.toThrow(/hard links/);
+  });
+
+  it('refuses a path longer than the limit', async () => {
+    await expect(read('a'.repeat(1025))).rejects.toThrow(/too long/);
+  });
+
+  it('refuses a file that was swapped for an outside symlink after it was opened', async () => {
+    writeFileSync(join(workspace, 'swap.txt'), 'inside');
+
+    await expect(
+      openConfinedFile(workspace, 'swap.txt', {
+        afterOpen: async () => {
+          rmSync(join(workspace, 'swap.txt'));
+          symlinkSync(join(outside, 'secret.txt'), join(workspace, 'swap.txt'));
+          await Promise.resolve();
+        }
+      })
+    ).rejects.toThrow(/escapes|changed/);
+  });
+
+  it('refuses a file that was replaced by a different file after it was opened', async () => {
+    writeFileSync(join(workspace, 'swap2.txt'), 'one');
+
+    await expect(
+      openConfinedFile(workspace, 'swap2.txt', {
+        afterOpen: async () => {
+          rmSync(join(workspace, 'swap2.txt'));
+          writeFileSync(join(workspace, 'swap2.txt'), 'two');
+          await Promise.resolve();
+        }
+      })
+    ).rejects.toThrow(/changed/);
+  });
+
+  it('refuses a file larger than the read limit', async () => {
+    writeFileSync(join(workspace, 'big.txt'), Buffer.alloc(1_000_001, 97));
+
+    await expect(read('big.txt')).rejects.toThrow(/maximum readable size/);
   });
 
   it('exposes the real path used for I/O', async () => {

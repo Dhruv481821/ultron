@@ -79,6 +79,14 @@ export interface AuditService {
   }): ToolAuditEvent;
 
   /**
+   * Close an unresolved intent after a crash or restart (ADR-021): append an
+   * `interrupted` outcome carrying the intent's correlation id, invocation,
+   * tool and fingerprint. The outcome of the execution is unknown - it may
+   * or may not have run - and the event says exactly that.
+   */
+  recordInterruption(intent: ToolAuditEvent): ToolAuditEvent;
+
+  /**
    * Return all recorded audit events in insertion order.
    *
    * The returned array is a snapshot; mutations to it do not affect the
@@ -211,7 +219,9 @@ export function versionFields(
  * use this, so an intent is always a plain tool-chain event with fixed states
  * and cannot diverge between the in-memory and SQLite implementations.
  */
-export function withIntentRecording(base: Omit<AuditService, 'recordIntent'>): AuditService {
+export function withIntentRecording(
+  base: Omit<AuditService, 'recordIntent' | 'recordInterruption'>
+): AuditService {
   return {
     ...base,
     recordIntent: (entry) =>
@@ -219,6 +229,18 @@ export function withIntentRecording(base: Omit<AuditService, 'recordIntent'>): A
         ...entry,
         executionState: 'intended',
         resultClassification: 'pending_execution'
+      }),
+    recordInterruption: (intent) =>
+      base.record({
+        invocationId: intent.invocationId,
+        toolId: intent.toolId,
+        riskClassification: intent.riskClassification,
+        policyDecision: intent.policyDecision,
+        approvalState: intent.approvalState,
+        executionState: 'interrupted',
+        resultClassification: 'interrupted',
+        correlationId: intent.correlationId,
+        argumentsFingerprint: intent.argumentsFingerprint
       })
   };
 }
@@ -236,7 +258,12 @@ export interface IntentPairingReport {
   legacyOutcomesExempted: number;
 }
 
-const EXECUTION_OUTCOME_STATES: ReadonlySet<string> = new Set(['succeeded', 'failed', 'timed_out']);
+const EXECUTION_OUTCOME_STATES: ReadonlySet<string> = new Set([
+  'succeeded',
+  'failed',
+  'timed_out',
+  'interrupted'
+]);
 
 /**
  * Check the invariant "no execution outcome without a preceding intent"
@@ -266,6 +293,17 @@ export function checkIntentPairing(events: ReadonlyArray<ToolAuditEvent>): Inten
         report.duplicateIntents.push(event);
       } else {
         intents.set(event.correlationId, event);
+      }
+
+      return;
+    }
+
+    // A cancellation closes an intent if there is one. Without one it is
+    // legitimate (cancelled before the tool started), so it is not an outcome
+    // that requires an intent.
+    if (event.executionState === 'cancelled') {
+      if (intents.has(event.correlationId)) {
+        resolved.add(event.correlationId);
       }
 
       return;
@@ -307,6 +345,26 @@ export function checkIntentPairing(events: ReadonlyArray<ToolAuditEvent>): Inten
   }
 
   return report;
+}
+
+/**
+ * Startup reconciliation (ADR-021). Any intent still unresolved when the
+ * process starts belongs to a run that never recorded an outcome, so it is
+ * closed with an `interrupted` event. Idempotent: a second call finds nothing
+ * unresolved. Assumes a single running API process, like the pending
+ * invocation recovery it accompanies.
+ *
+ * Does not retry anything and does not decide whether the tool ran.
+ * Returns the number of intents closed.
+ */
+export function reconcileUnresolvedIntents(audit: AuditService): number {
+  const { unresolvedIntents } = checkIntentPairing(audit.events());
+
+  for (const intent of unresolvedIntents) {
+    audit.recordInterruption(intent);
+  }
+
+  return unresolvedIntents.length;
 }
 
 export function computeEventHash(previousEventHash: string, payloadHash: string): string {

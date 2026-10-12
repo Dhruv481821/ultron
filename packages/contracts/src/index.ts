@@ -69,7 +69,9 @@ export type LLMErrorCode =
   | 'provider_error'
   | 'invalid_response'
   | 'empty_response'
-  | 'provider_not_configured';
+  | 'provider_not_configured'
+  | 'response_too_large'
+  | 'invalid_request';
 
 // ---------------------------------------------------------------------------
 // Orchestration contracts
@@ -287,7 +289,7 @@ export type ApprovalState = 'not_required' | 'pending' | 'approved' | 'denied';
  * Execution state of a tool invocation.
  */
 export type ExecutionState =
-  'not_executed' | 'intended' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
+  'not_executed' | 'intended' | 'interrupted' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
 
 /** Layout of the content covered by an audit event's payloadHash (ADR-019). */
 export type AuditPayloadVersion = 1 | 2;
@@ -331,6 +333,7 @@ export interface ToolAuditEvent {
     | 'blocked'
     | 'pending_approval'
     | 'pending_execution'
+    | 'interrupted'
     | 'timeout'
     | 'cancelled';
 
@@ -604,6 +607,7 @@ export type ApprovalErrorCode =
   | 'invocation_not_pending'
   | 'tool_blocked'
   | 'unknown_tool'
+  | 'approval_not_required'
   | 'integrity_error'
   | 'execution_unavailable';
 

@@ -5,6 +5,7 @@ import type { ToolDefinition, ToolInvocation, ToolResult } from '@ultron/contrac
 import { fingerprintArguments, type PermissionGateway } from './approval.js';
 import type { AuditService } from './audit.js';
 import type { CapabilityService } from './capability-token.js';
+import { findArgumentViolation } from './argument-schema.js';
 import type { PendingInvocationRegistrar } from './pending-store.js';
 import type { PolicyGateway } from './policy.js';
 import type { ToolRegistry } from './registry.js';
@@ -77,38 +78,56 @@ function tryFingerprint(argumentsValue: Record<string, unknown>): string | undef
   }
 }
 
-function hasRequiredFields(
-  definition: ToolDefinition,
-  argumentsValue: Record<string, unknown>
-): boolean {
-  const requiredFields = Array.isArray(definition.inputSchema.required)
-    ? definition.inputSchema.required.filter(
-        (field: unknown): field is string => typeof field === 'string'
-      )
-    : [];
-
-  return requiredFields.every((field: string) =>
-    Object.prototype.hasOwnProperty.call(argumentsValue, field)
-  );
-}
-
+/**
+ * Authoritative argument check, run on every invocation immediately before
+ * policy and execution, whatever path produced it (model proposal, stored
+ * approval, direct caller). It repeats - and does not trust - any earlier
+ * validation. Uses the same function as ProposalValidator so the two cannot
+ * drift. Undeclared extra fields are data: they cannot change tool identity,
+ * risk classification, permissions or implementations, which come only from
+ * the application-owned registry, policy, permission service and
+ * implementation map.
+ */
 function validateArguments(
   definition: ToolDefinition,
   argumentsValue: Record<string, unknown>
 ): boolean {
-  /*
-   * The runner only enforces required fields here.
-   *
-   * Additional argument fields are treated as data. They cannot:
-   * - change the trusted tool identity
-   * - change the trusted risk classification
-   * - grant permissions
-   * - provide executable implementations
-   *
-   * Those security properties are enforced by the application-owned
-   * registry, policy gateway, permission service, and implementation map.
-   */
-  return hasRequiredFields(definition, argumentsValue);
+  return findArgumentViolation(definition, argumentsValue) === undefined;
+}
+
+/** Upper bound on any tool's own timeoutMs; larger or invalid values are not honoured. */
+export const MAX_TOOL_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** Largest serialized result a tool may return to the runner. */
+export const MAX_TOOL_RESULT_BYTES = 4 * 1024 * 1024;
+
+/**
+ * A tool's declared timeout, bounded. A missing, non-finite, zero or negative
+ * value falls back to the default; a huge one is clamped, so no definition
+ * can disable the time budget.
+ */
+export function resolveTimeoutMs(declared: number | undefined): number {
+  if (declared === undefined || !Number.isFinite(declared) || declared <= 0) {
+    return DEFAULT_TOOL_TIMEOUT_MS;
+  }
+
+  return Math.min(Math.floor(declared), MAX_TOOL_TIMEOUT_MS);
+}
+
+/** An implementation must return a plain, JSON-serializable, bounded object. */
+function assertBoundedResult(value: unknown): asserts value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('Tool result is not an object.');
+  }
+
+  const serialized = JSON.stringify(value);
+
+  if (
+    typeof serialized !== 'string' ||
+    Buffer.byteLength(serialized, 'utf8') > MAX_TOOL_RESULT_BYTES
+  ) {
+    throw new Error('Tool result is not serializable or exceeds the size limit.');
+  }
 }
 
 export interface ToolRunnerDependencies {
@@ -401,7 +420,33 @@ export class ToolRunner {
       );
     }
 
-    const timeoutMs = definition.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+    /*
+     * Cancelled between the intent and the call: the tool has not started, so
+     * close the intent with a cancelled outcome instead of leaving it
+     * unresolved.
+     */
+    if (options?.signal?.aborted) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+        executionState: 'cancelled',
+        resultClassification: 'cancelled',
+        correlationId,
+        argumentsFingerprint
+      });
+
+      return {
+        invocationId: invocation.invocationId,
+        success: false,
+        errorCode: 'cancelled',
+        errorMessage: 'The tool invocation was cancelled.'
+      };
+    }
+
+    const timeoutMs = resolveTimeoutMs(definition.timeoutMs);
     const timeoutController = new AbortController();
     const timer = setTimeout(() => {
       timeoutController.abort();
@@ -411,10 +456,14 @@ export class ToolRunner {
       ? AbortSignal.any([timeoutController.signal, options.signal])
       : timeoutController.signal;
 
+    let onAbort: (() => void) | undefined;
+
     try {
-      const implementationPromise = implementation(invocation.arguments, {
-        signal: combinedSignal
-      });
+      const implementationPromise = Promise.resolve(
+        implementation(invocation.arguments, {
+          signal: combinedSignal
+        })
+      );
 
       /*
        * If the timeout/cancellation branch wins the race below, this
@@ -428,22 +477,32 @@ export class ToolRunner {
        */
       implementationPromise.catch(() => undefined);
 
-      const data = await Promise.race([
+      const abortError = (): ToolRunnerError =>
+        timeoutController.signal.aborted
+          ? new ToolRunnerError('timeout', 'The tool execution exceeded its time budget.')
+          : new ToolRunnerError('cancelled', 'The tool invocation was cancelled.');
+
+      const rawData = await Promise.race([
         implementationPromise,
         new Promise<never>((_resolve, reject) => {
-          combinedSignal.addEventListener(
-            'abort',
-            () => {
-              reject(
-                timeoutController.signal.aborted
-                  ? new ToolRunnerError('timeout', 'The tool execution exceeded its time budget.')
-                  : new ToolRunnerError('cancelled', 'The tool invocation was cancelled.')
-              );
-            },
-            { once: true }
-          );
+          // The signal may already be aborted (e.g. by a synchronous
+          // implementation); an 'abort' listener added now would never fire.
+          if (combinedSignal.aborted) {
+            reject(abortError());
+
+            return;
+          }
+
+          onAbort = () => {
+            reject(abortError());
+          };
+          combinedSignal.addEventListener('abort', onAbort, { once: true });
         })
       ]);
+
+      assertBoundedResult(rawData);
+
+      const data = rawData;
 
       const result: ToolResult = {
         invocationId: invocation.invocationId,
@@ -529,6 +588,11 @@ export class ToolRunner {
       return result;
     } finally {
       clearTimeout(timer);
+
+      // Do not accumulate listeners on a long-lived caller signal.
+      if (onAbort !== undefined) {
+        combinedSignal.removeEventListener('abort', onAbort);
+      }
     }
   }
 }

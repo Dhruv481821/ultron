@@ -25,6 +25,7 @@ import { API_TOKEN_PATTERN, loadOrCreateApiToken } from './security/api-token.js
 import { buildHostAllowlist } from './security/network.js';
 import { registerRequestGuard } from './security/request-guard.js';
 import { createTaskRepository } from './tasks.js';
+import { reconcileUnresolvedIntents } from './tools/audit.js';
 import { ApprovalError, createToolSystem, type PendingInvocationRecord } from './tools/index.js';
 
 export interface UltronApp {
@@ -86,9 +87,18 @@ const orchestrateSchema = z.object({
  * used to choose what runs. The schema is strict, so a client cannot smuggle
  * in policy, risk, capability or replacement-argument fields.
  */
+/** Characters an invocation id may contain (the application generates UUIDs). */
+const INVOCATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Approval bodies carry an id and, optionally, the arguments being confirmed. */
+const APPROVAL_BODY_LIMIT_BYTES = 32 * 1024;
+
 const decisionSchema = z
   .object({
-    invocationId: z.string().min(1, 'invocationId must not be empty').max(128),
+    invocationId: z
+      .string()
+      .min(1, 'invocationId must not be empty')
+      .regex(INVOCATION_ID_PATTERN, 'invocationId has an invalid format'),
     toolId: z.string().min(1).max(128).optional(),
     arguments: z.record(z.string(), z.unknown()).optional()
   })
@@ -101,6 +111,7 @@ const APPROVAL_ERROR_STATUS: Record<ApprovalErrorCode, number> = {
   invocation_not_pending: 409,
   tool_blocked: 403,
   unknown_tool: 409,
+  approval_not_required: 409,
   integrity_error: 500,
   execution_unavailable: 500
 };
@@ -182,6 +193,24 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       ]
     }
   });
+
+  /*
+   * Close execution intents left unresolved by a crash or restart (ADR-021).
+   * A failure here must not stop the service: the runner already refuses to
+   * execute when it cannot write audit events, and the next start retries.
+   */
+  try {
+    const closed = reconcileUnresolvedIntents(toolSystem.audit);
+
+    if (closed > 0) {
+      app.log.warn(
+        { interruptedIntents: closed },
+        'Closed unresolved execution intents from a previous run as interrupted.'
+      );
+    }
+  } catch (error) {
+    app.log.error({ err: error }, 'Could not reconcile unresolved execution intents.');
+  }
 
   /*
    * Local API trust boundary (ADR-017). Registered before any route so the
@@ -339,6 +368,16 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   app.get<{ Params: { invocationId: string } }>(
     '/v1/approvals/:invocationId',
     async (request, reply): Promise<PendingInvocation> => {
+      if (!INVOCATION_ID_PATTERN.test(request.params.invocationId)) {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: 'invocationId has an invalid format.',
+            requestId: request.id
+          }
+        });
+      }
+
       try {
         const record = toolSystem.approvals.get(request.params.invocationId);
 
@@ -371,6 +410,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
    */
   app.post<{ Body: ApprovalRequest }>(
     '/v1/approvals',
+    { bodyLimit: APPROVAL_BODY_LIMIT_BYTES },
     async (request, reply): Promise<ApprovalResponse> => {
       const parsed = decisionSchema.safeParse(request.body);
 
@@ -398,6 +438,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   /* Reject: the pending invocation can never run. */
   app.delete<{ Body: ApprovalRequest }>(
     '/v1/approvals',
+    { bodyLimit: APPROVAL_BODY_LIMIT_BYTES },
     async (request, reply): Promise<ApprovalResponse> => {
       const parsed = decisionSchema.safeParse(request.body);
 

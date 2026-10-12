@@ -1,4 +1,4 @@
-import { open, readdir, realpath, stat } from 'node:fs/promises';
+import { open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
 import { posix, relative, win32 } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
 import type { ToolImplementation } from './runner.js';
@@ -21,11 +21,13 @@ import type { ToolImplementation } from './runner.js';
  * KNOWN LIMITATIONS, documented not hidden:
  * - Time-of-check/time-of-use: between realpath() and open() an attacker who
  *   can write inside the workspace could swap a path component for a link.
- *   Closing this needs handle-based, no-follow opens, which Node does not
- *   expose portably; true isolation is Phase 2H. Treat the workspace as
+ *   openConfinedFile() re-verifies after opening and catches a swap that is
+ *   still in place; fully closing it needs no-follow opens, which Node does
+ *   not expose portably (true isolation is Phase 2H). Treat the workspace as
  *   trusted-write-only.
- * - Hard links to files outside the workspace are not detectable by path
- *   and are not blocked.
+ * - A swap that is undone before the post-open re-check cannot be detected.
+ * - Hard links are refused by link count, which also refuses legitimately
+ *   multiply-linked files.
  * - The Windows-specific guards (alternate data streams, reserved device
  *   names, UNC/device prefixes) are unit-tested as pure functions but have
  *   NOT been exercised against a real NTFS volume.
@@ -35,6 +37,9 @@ export const FILE_READ_TOOL_ID = 'file.read';
 export const FILE_LIST_DIRECTORY_TOOL_ID = 'file.listDirectory';
 
 const MAX_FILE_READ_BYTES = 1_000_000;
+
+/** Longest relative path accepted from a caller. */
+const MAX_REQUESTED_PATH_LENGTH = 1024;
 
 /**
  * Resolve a caller-supplied relative path against the trusted workspace
@@ -54,6 +59,10 @@ export function resolveWorkspacePath(
 ): string {
   if (typeof requestedPath !== 'string' || requestedPath.length === 0) {
     throw new Error('path must be a non-empty string.');
+  }
+
+  if (requestedPath.length > MAX_REQUESTED_PATH_LENGTH) {
+    throw new Error('path is too long.');
   }
 
   if (requestedPath.includes('\0')) {
@@ -197,6 +206,102 @@ export async function resolveRealWorkspacePath(
   return realTarget;
 }
 
+export interface ConfinedFileOptions {
+  platform?: NodeJS.Platform;
+  /** Test seam: runs after the file is opened and before it is re-verified. */
+  afterOpen?: () => Promise<void>;
+}
+
+function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * Open a workspace file for reading, confined to the workspace.
+ *
+ * 1. Resolve the real path and check containment (symlinks/junctions).
+ * 2. Open it.
+ * 3. Re-resolve the path and require that it is unchanged and that the open
+ *    handle and the path now refer to the same file (device + inode / file
+ *    id). This catches a component being swapped for a link between steps 1
+ *    and 2 whenever the swap is still in place afterwards.
+ * 4. Refuse files with more than one hard link. A hard link is the one escape
+ *    realpath cannot see; an outside file linked into the workspace has a
+ *    link count above one, so it is refused (at the cost of also refusing
+ *    legitimately multiply-linked files).
+ *
+ * Residual: a swap that is undone before step 3 is not detectable without
+ * no-follow opens, which Node does not expose portably (ADR-019).
+ */
+export async function openConfinedFile(
+  workspaceRoot: string,
+  requestedPath: string,
+  options: ConfinedFileOptions = {}
+): Promise<FileHandle> {
+  const platform = options.platform ?? process.platform;
+  const realPath = await resolveRealWorkspacePath(workspaceRoot, requestedPath, platform);
+  const handle = await open(realPath, 'r');
+
+  try {
+    await options.afterOpen?.();
+
+    const recheckedPath = await resolveRealWorkspacePath(workspaceRoot, requestedPath, platform);
+    const opened = await handle.stat({ bigint: true });
+    const current = await stat(recheckedPath, { bigint: true });
+
+    if (
+      !samePath(realPath, recheckedPath, platform) ||
+      opened.dev !== current.dev ||
+      (opened.ino !== 0n && opened.ino !== current.ino)
+    ) {
+      throw new Error('The path changed while it was being opened.');
+    }
+
+    if (!opened.isFile()) {
+      throw new Error('The requested path is not a file.');
+    }
+
+    if (opened.nlink > 1n) {
+      throw new Error('Files with multiple hard links are not readable.');
+    }
+
+    if (opened.size > BigInt(MAX_FILE_READ_BYTES)) {
+      throw new Error(
+        `File exceeds the maximum readable size of ${MAX_FILE_READ_BYTES.toString()} bytes.`
+      );
+    }
+
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+/** Read at most MAX_FILE_READ_BYTES; a file that grew since the size check is refused. */
+async function readBounded(handle: FileHandle): Promise<string> {
+  const buffer = Buffer.alloc(MAX_FILE_READ_BYTES + 1);
+  let total = 0;
+
+  while (total < buffer.length) {
+    const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null);
+
+    if (bytesRead === 0) {
+      break;
+    }
+
+    total += bytesRead;
+  }
+
+  if (total > MAX_FILE_READ_BYTES) {
+    throw new Error(
+      `File exceeds the maximum readable size of ${MAX_FILE_READ_BYTES.toString()} bytes.`
+    );
+  }
+
+  return buffer.subarray(0, total).toString('utf8');
+}
+
 export function createFileReadImplementation(workspaceRoot: string): ToolImplementation {
   return async (args): Promise<Record<string, unknown>> => {
     const requestedPath = args['path'];
@@ -205,28 +310,10 @@ export function createFileReadImplementation(workspaceRoot: string): ToolImpleme
       throw new Error("file.read requires a 'path' argument of type string.");
     }
 
-    const absolutePath = await resolveRealWorkspacePath(workspaceRoot, requestedPath);
-
-    // Stat and read through one handle so the size check applies to the
-    // file actually read, not to a path that could change in between.
-    const handle = await open(absolutePath, 'r');
+    const handle = await openConfinedFile(workspaceRoot, requestedPath);
 
     try {
-      const fileStat = await handle.stat();
-
-      if (!fileStat.isFile()) {
-        throw new Error('The requested path is not a file.');
-      }
-
-      if (fileStat.size > MAX_FILE_READ_BYTES) {
-        throw new Error(
-          `File exceeds the maximum readable size of ${MAX_FILE_READ_BYTES.toString()} bytes.`
-        );
-      }
-
-      const content = await handle.readFile({ encoding: 'utf-8' });
-
-      return { content };
+      return { content: await readBounded(handle) };
     } finally {
       await handle.close();
     }

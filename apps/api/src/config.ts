@@ -13,6 +13,59 @@ const booleanFlag = z
   .default('false')
   .transform((value) => value === 'true');
 
+/** Model names Ollama accepts: letters, digits and . _ - : / only. */
+export const OLLAMA_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+
+/**
+ * Why an Ollama base URL is unacceptable, or undefined if it is fine.
+ *
+ * The URL receives every prompt, so it must be a plain origin: http(s) only,
+ * no credentials, path, query or fragment. Anything that is not loopback
+ * needs the explicit ULTRON_ALLOW_REMOTE_LLM override AND https, because the
+ * alternative is sending prompts in clear text across a network.
+ */
+export function checkOllamaBaseUrl(value: string, allowRemote: boolean): string | undefined {
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    return 'ULTRON_OLLAMA_BASE_URL must be a valid URL';
+  }
+
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return 'ULTRON_OLLAMA_BASE_URL must use http or https';
+  }
+
+  if (url.username !== '' || url.password !== '') {
+    return 'ULTRON_OLLAMA_BASE_URL must not contain credentials';
+  }
+
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    return 'ULTRON_OLLAMA_BASE_URL must be an origin only (no path, query or fragment)';
+  }
+
+  const hostname = url.hostname;
+  const isLoopback =
+    hostname === 'localhost' ||
+    isLoopbackAddress(hostname.startsWith('[') ? hostname.slice(1, -1) : hostname);
+
+  if (isLoopback) {
+    return undefined;
+  }
+
+  if (!allowRemote) {
+    return (
+      'ULTRON_OLLAMA_BASE_URL must point to this machine (localhost or a loopback address); ' +
+      'sending prompts to another host requires ULTRON_ALLOW_REMOTE_LLM=true'
+    );
+  }
+
+  return url.protocol === 'https:'
+    ? undefined
+    : 'a remote ULTRON_OLLAMA_BASE_URL must use https so prompts are not sent in clear text';
+}
+
 const environmentSchema = z
   .object({
     ULTRON_HOST: z.string().ip().default('127.0.0.1'),
@@ -23,7 +76,12 @@ const environmentSchema = z
     // LLM provider configuration
     ULTRON_LLM_PROVIDER: z.enum(['ollama', 'none']).default('ollama'),
     ULTRON_OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
-    ULTRON_OLLAMA_MODEL: z.string().min(1).default('llama3.2'),
+    ULTRON_OLLAMA_MODEL: z
+      .string()
+      .regex(OLLAMA_MODEL_PATTERN, 'must be a model name such as "llama3.2" or "library/model:tag"')
+      .default('llama3.2'),
+    // Prompts contain the owner's requests; sending them off this machine must be deliberate.
+    ULTRON_ALLOW_REMOTE_LLM: booleanFlag,
     ULTRON_LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
     // Local API trust boundary (ADR-017)
     ULTRON_API_TOKEN_PATH: z.string().min(1).default('./data/api-token'),
@@ -54,6 +112,19 @@ const environmentSchema = z
         message:
           'ULTRON_ALLOWED_ORIGINS must be comma-separated http(s) origins in canonical form ' +
           '(scheme://host[:port], no path, no wildcard)'
+      });
+    }
+
+    const ollamaProblem = checkOllamaBaseUrl(
+      environment.ULTRON_OLLAMA_BASE_URL,
+      environment.ULTRON_ALLOW_REMOTE_LLM
+    );
+
+    if (ollamaProblem !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ULTRON_OLLAMA_BASE_URL'],
+        message: ollamaProblem
       });
     }
 
@@ -92,6 +163,7 @@ export interface AppConfig {
   llmProvider: 'ollama' | 'none';
   ollamaBaseUrl: string;
   ollamaModel: string;
+  allowRemoteLlm: boolean;
   llmTimeoutMs: number;
   /** Absolute path of the per-install API token file (ADR-017). Never the token itself. */
   apiTokenPath: string;
@@ -124,7 +196,9 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     logLevel: parsed.data.ULTRON_LOG_LEVEL,
     workspaceDir: resolve(process.cwd(), parsed.data.ULTRON_WORKSPACE_DIR),
     llmProvider: parsed.data.ULTRON_LLM_PROVIDER,
-    ollamaBaseUrl: parsed.data.ULTRON_OLLAMA_BASE_URL,
+    // Normalised to scheme://host[:port]; validated in superRefine above.
+    ollamaBaseUrl: new URL(parsed.data.ULTRON_OLLAMA_BASE_URL).origin,
+    allowRemoteLlm: parsed.data.ULTRON_ALLOW_REMOTE_LLM,
     ollamaModel: parsed.data.ULTRON_OLLAMA_MODEL,
     llmTimeoutMs: parsed.data.ULTRON_LLM_TIMEOUT_MS,
     apiTokenPath: resolve(process.cwd(), parsed.data.ULTRON_API_TOKEN_PATH),

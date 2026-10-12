@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ProposalValidationErrorCode, ToolInvocation, ToolProposal } from '@ultron/contracts';
+import { findArgumentViolation } from './argument-schema.js';
 import type { ToolRegistry } from './registry.js';
 
 /**
@@ -92,55 +93,29 @@ export function createProposalValidator(registry: ToolRegistry): ProposalValidat
       }
 
       // ------------------------------------------------------------------
-      // 4. Validate required arguments against the registered input schema.
-      // Required fields must all be present. We use the trusted schema from
-      // the registry, never any schema supplied by the proposal.
+      // 4-5. Validate required arguments and their types against the trusted
+      // registry schema (never a schema supplied by the proposal). The same
+      // function is used again by ToolRunner, which is the authoritative check.
       // ------------------------------------------------------------------
-      const requiredFields = Array.isArray(tool.inputSchema['required'])
-        ? (tool.inputSchema['required'] as string[])
-        : [];
+      const violation = findArgumentViolation(tool, proposal.arguments);
 
-      for (const field of requiredFields) {
-        if (!(field in proposal.arguments)) {
-          throw new ProposalValidationError(
-            'missing_required_argument',
-            `Required argument '${field}' is missing for tool '${tool.id}'.`
-          );
-        }
-      }
-
-      // ------------------------------------------------------------------
-      // 5. Validate argument types against the registered schema properties.
-      // We check only the type tag in the schema; full JSON Schema validation
-      // is a future hardening step. Arguments that cannot match the expected
-      // type are rejected.
-      // ------------------------------------------------------------------
-      const properties = tool.inputSchema['properties'];
-      if (properties !== null && typeof properties === 'object' && !Array.isArray(properties)) {
-        const propMap = properties as Record<string, unknown>;
-        for (const [key, value] of Object.entries(proposal.arguments)) {
-          const schemaProp = propMap[key];
-          if (schemaProp !== null && typeof schemaProp === 'object' && !Array.isArray(schemaProp)) {
-            const expectedType = (schemaProp as Record<string, unknown>)['type'];
-            if (typeof expectedType === 'string') {
-              const actualType = typeof value;
-              // Map JSON Schema primitive types to JS typeof results.
-              const typeMap: Record<string, string> = {
-                string: 'string',
-                number: 'number',
-                boolean: 'boolean',
-                integer: 'number',
-                object: 'object'
-              };
-              const expectedJs = typeMap[expectedType];
-              if (expectedJs !== undefined && actualType !== expectedJs) {
-                throw new ProposalValidationError(
-                  'invalid_argument_type',
-                  `Argument '${key}' for tool '${tool.id}' must be of type '${expectedType}', got '${actualType}'.`
-                );
-              }
-            }
-          }
+      if (violation !== undefined) {
+        switch (violation.code) {
+          case 'missing_required_argument':
+            throw new ProposalValidationError(
+              'missing_required_argument',
+              `Required argument '${violation.field}' is missing for tool '${tool.id}'.`
+            );
+          case 'invalid_argument_type':
+            throw new ProposalValidationError(
+              'invalid_argument_type',
+              `Argument '${violation.field}' for tool '${tool.id}' must be of type '${violation.expected}', got '${violation.actual}'.`
+            );
+          default:
+            throw new ProposalValidationError(
+              'invalid_argument_type',
+              `Arguments for tool '${tool.id}' are not acceptable.`
+            );
         }
       }
 
