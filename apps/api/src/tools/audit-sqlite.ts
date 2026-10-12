@@ -18,7 +18,8 @@ import {
   hashToolEventPayload,
   verifyApprovalAuditChain,
   verifyToolAuditChain,
-  versionFields
+  versionFields,
+  withIntentRecording
 } from './audit.js';
 
 /**
@@ -166,7 +167,7 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
   const lastApprovalRow = selectLastApprovalEventHash.get() as { event_hash: string } | undefined;
   let previousApprovalEventHash = lastApprovalRow?.event_hash ?? AUDIT_CHAIN_GENESIS_HASH;
 
-  return {
+  return withIntentRecording({
     record(entry): ToolAuditEvent {
       const version = versionFields(entry.argumentsFingerprint);
       const eventId = randomUUID();
@@ -291,5 +292,5 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
       const rows = selectAllApprovalEvents.all() as unknown as ApprovalAuditEventRow[];
       return verifyApprovalAuditChain(rows.map(rowToApprovalAuditEvent));
     }
-  };
+  });
 }

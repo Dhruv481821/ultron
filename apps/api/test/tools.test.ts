@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import type { ToolDefinition, ToolInvocation } from '@ultron/contracts';
+import type { ToolAuditEvent, ToolDefinition, ToolInvocation } from '@ultron/contracts';
 import {
   createAuditService,
   verifyApprovalAuditChain,
@@ -789,9 +789,12 @@ describe('ToolRunner — GREEN fake tool executes through the pipeline', () => {
 
     const events = ts.audit.events();
 
-    expect(events).toHaveLength(1);
+    // ADR-020: the intent is recorded first, then the outcome.
+    expect(events).toHaveLength(2);
+    expect(events.map((e) => e.executionState)).toEqual(['intended', 'succeeded']);
     expect(events[0]?.toolId).toBe(ECHO_TOOL_ID);
-    expect(events[0]?.executionState).toBe('succeeded');
+    expect(events[1]?.toolId).toBe(ECHO_TOOL_ID);
+    expect(events[0]?.correlationId).toBe(events[1]?.correlationId);
   });
 });
 
@@ -954,12 +957,12 @@ describe('ToolRunner — policy is always evaluated before execution', () => {
 });
 
 describe('ToolRunner — runner records audit information', () => {
-  it('successful GREEN execution produces exactly one audit event', async () => {
+  it('successful GREEN execution produces an intent event followed by exactly one outcome event', async () => {
     const ts = makeEchoSystem();
 
     await ts.runner.run(makeInvocation(ECHO_TOOL_ID, { message: 'audit' }));
 
-    expect(ts.audit.events()).toHaveLength(1);
+    expect(ts.audit.events().map((e) => e.executionState)).toEqual(['intended', 'succeeded']);
   });
 
   it('audit event for GREEN success has correct fields', async () => {
@@ -970,8 +973,13 @@ describe('ToolRunner — runner records audit information', () => {
 
     await ts.runner.run(inv);
 
-    const event = ts.audit.events()[0]!;
+    const [intent, event] = ts.audit.events() as [ToolAuditEvent, ToolAuditEvent];
 
+    expect(intent.executionState).toBe('intended');
+    expect(intent.resultClassification).toBe('pending_execution');
+    expect(intent.invocationId).toBe(inv.invocationId);
+    expect(intent.correlationId).toBe(event.correlationId);
+    expect(intent.argumentsFingerprint).toBe(event.argumentsFingerprint);
     expect(event.invocationId).toBe(inv.invocationId);
     expect(event.toolId).toBe(ECHO_TOOL_ID);
     expect(event.policyDecision).toBe('ALLOW');
@@ -995,8 +1003,10 @@ describe('ToolRunner — runner records audit information', () => {
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('execution_failed');
 
-    const event = ts.audit.events()[0]!;
+    const [intent, event] = ts.audit.events() as [ToolAuditEvent, ToolAuditEvent];
 
+    // A failing implementation still leaves its intent, followed by the failure.
+    expect(intent.executionState).toBe('intended');
     expect(event.executionState).toBe('failed');
     expect(event.resultClassification).toBe('failure');
   });
@@ -1141,10 +1151,11 @@ describe('Integration — echo tool full pipeline', () => {
 
     const events = ts.audit.events();
 
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
+    expect(events.map((e) => e.executionState)).toEqual(['intended', 'succeeded']);
     expect(events[0]?.invocationId).toBe(inv.invocationId);
-    expect(events[0]?.policyDecision).toBe('ALLOW');
-    expect(events[0]?.executionState).toBe('succeeded');
+    expect(events[1]?.invocationId).toBe(inv.invocationId);
+    expect(events[1]?.policyDecision).toBe('ALLOW');
   });
 
   it('finance.transfer BLOCKED end-to-end through createToolSystem()', async () => {
@@ -1172,7 +1183,13 @@ describe('Integration — echo tool full pipeline', () => {
 
     await ts.runner.run(makeInvocation(ECHO_TOOL_ID, { message: 'second' }));
 
-    expect(ts.audit.events()).toHaveLength(2);
+    // Each execution is its own intent followed by its own outcome, in order.
+    expect(ts.audit.events().map((e) => e.executionState)).toEqual([
+      'intended',
+      'succeeded',
+      'intended',
+      'succeeded'
+    ]);
   });
 });
 

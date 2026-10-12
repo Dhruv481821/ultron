@@ -59,6 +59,26 @@ export interface AuditService {
   }): ToolAuditEvent;
 
   /**
+   * Append the pre-execution intent event for an invocation that has passed
+   * every authorization check and is about to be executed (ADR-020).
+   *
+   * Always a version 2 event: the fingerprint is mandatory, because an intent
+   * that cannot say WHAT was about to run proves nothing. It is an ordinary
+   * event in the tool chain (executionState 'intended'); the outcome event
+   * that follows carries the same correlationId and fingerprint. Throws if
+   * the event cannot be persisted, and callers must then not execute.
+   */
+  recordIntent(entry: {
+    invocationId: string;
+    toolId: string;
+    riskClassification: RiskClassification;
+    policyDecision: PolicyDecision;
+    approvalState: ApprovalState;
+    correlationId: string;
+    argumentsFingerprint: string;
+  }): ToolAuditEvent;
+
+  /**
    * Return all recorded audit events in insertion order.
    *
    * The returned array is a snapshot; mutations to it do not affect the
@@ -184,6 +204,109 @@ export function versionFields(
   return argumentsFingerprint === undefined
     ? { payloadVersion: 1 }
     : { payloadVersion: 2, argumentsFingerprint };
+}
+
+/**
+ * Add recordIntent() to a store that implements record(). Both audit stores
+ * use this, so an intent is always a plain tool-chain event with fixed states
+ * and cannot diverge between the in-memory and SQLite implementations.
+ */
+export function withIntentRecording(base: Omit<AuditService, 'recordIntent'>): AuditService {
+  return {
+    ...base,
+    recordIntent: (entry) =>
+      base.record({
+        ...entry,
+        executionState: 'intended',
+        resultClassification: 'pending_execution'
+      })
+  };
+}
+
+export interface IntentPairingReport {
+  /** Intents with no outcome after them: executed, crashed or still in flight. Outcome unknown. */
+  unresolvedIntents: ToolAuditEvent[];
+  /** Execution outcomes (succeeded/failed/timed_out) with no preceding matching intent. */
+  outcomesWithoutIntent: ToolAuditEvent[];
+  /** Outcomes whose invocation, tool or arguments fingerprint differ from their intent. */
+  mismatchedOutcomes: ToolAuditEvent[];
+  /** More than one intent for the same correlationId. */
+  duplicateIntents: ToolAuditEvent[];
+  /** Outcomes recorded before the first intent ever written (history from before ADR-020). */
+  legacyOutcomesExempted: number;
+}
+
+const EXECUTION_OUTCOME_STATES: ReadonlySet<string> = new Set(['succeeded', 'failed', 'timed_out']);
+
+/**
+ * Check the invariant "no execution outcome without a preceding intent"
+ * over a sequence of tool events (ADR-020). Independent of hash verification:
+ * verifyEvents() proves the log was not edited, this proves it is coherent.
+ *
+ * A 'cancelled' event is not treated as an execution outcome here, because a
+ * request cancelled before the tool started is recorded without an intent.
+ * Outcomes that precede the first intent in the chain predate intent
+ * recording and are counted but not flagged.
+ */
+export function checkIntentPairing(events: ReadonlyArray<ToolAuditEvent>): IntentPairingReport {
+  const report: IntentPairingReport = {
+    unresolvedIntents: [],
+    outcomesWithoutIntent: [],
+    mismatchedOutcomes: [],
+    duplicateIntents: [],
+    legacyOutcomesExempted: 0
+  };
+  const firstIntentIndex = events.findIndex((event) => event.executionState === 'intended');
+  const intents = new Map<string, ToolAuditEvent>();
+  const resolved = new Set<string>();
+
+  events.forEach((event, index) => {
+    if (event.executionState === 'intended') {
+      if (intents.has(event.correlationId)) {
+        report.duplicateIntents.push(event);
+      } else {
+        intents.set(event.correlationId, event);
+      }
+
+      return;
+    }
+
+    if (!EXECUTION_OUTCOME_STATES.has(event.executionState)) {
+      return;
+    }
+
+    if (firstIntentIndex === -1 || index < firstIntentIndex) {
+      report.legacyOutcomesExempted += 1;
+
+      return;
+    }
+
+    const intent = intents.get(event.correlationId);
+
+    if (intent === undefined) {
+      report.outcomesWithoutIntent.push(event);
+
+      return;
+    }
+
+    resolved.add(event.correlationId);
+
+    if (
+      intent.invocationId !== event.invocationId ||
+      intent.toolId !== event.toolId ||
+      intent.argumentsFingerprint !== event.argumentsFingerprint
+    ) {
+      report.mismatchedOutcomes.push(event);
+    }
+  });
+
+  for (const [correlationId, intent] of intents) {
+    if (!resolved.has(correlationId)) {
+      report.unresolvedIntents.push(intent);
+    }
+  }
+
+  return report;
 }
 
 export function computeEventHash(previousEventHash: string, payloadHash: string): string {
@@ -313,7 +436,7 @@ export function createAuditService(): AuditService {
   let previousToolEventHash = AUDIT_CHAIN_GENESIS_HASH;
   let previousApprovalEventHash = AUDIT_CHAIN_GENESIS_HASH;
 
-  return {
+  return withIntentRecording({
     record(entry): ToolAuditEvent {
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
@@ -405,5 +528,5 @@ export function createAuditService(): AuditService {
     verifyApprovalEvents(): AuditChainVerificationResult {
       return verifyApprovalAuditChain(approvalStore);
     }
-  };
+  });
 }

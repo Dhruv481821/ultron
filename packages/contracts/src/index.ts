@@ -252,6 +252,7 @@ export type ToolRunnerErrorCode =
   | 'capability_revoked'
   | 'capability_consumed'
   | 'capability_scope_mismatch'
+  | 'audit_unavailable'
   | 'timeout'
   | 'cancelled';
 
@@ -286,7 +287,7 @@ export type ApprovalState = 'not_required' | 'pending' | 'approved' | 'denied';
  * Execution state of a tool invocation.
  */
 export type ExecutionState =
-  'not_executed' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
+  'not_executed' | 'intended' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
 
 /** Layout of the content covered by an audit event's payloadHash (ADR-019). */
 export type AuditPayloadVersion = 1 | 2;
@@ -325,7 +326,13 @@ export interface ToolAuditEvent {
 
   /** Application-level result classification. */
   resultClassification:
-    'success' | 'failure' | 'blocked' | 'pending_approval' | 'timeout' | 'cancelled';
+    | 'success'
+    | 'failure'
+    | 'blocked'
+    | 'pending_approval'
+    | 'pending_execution'
+    | 'timeout'
+    | 'cancelled';
 
   /** Correlation identifier linking related events. */
   correlationId: string;

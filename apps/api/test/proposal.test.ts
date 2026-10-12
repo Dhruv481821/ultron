@@ -587,10 +587,11 @@ describe('ProposalValidator → ToolInvocation boundary', () => {
 
     const events = ts.audit.events();
 
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
+    expect(events.map((e) => e.executionState)).toEqual(['intended', 'succeeded']);
     expect(events[0]?.toolId).toBe(ECHO_TOOL_ID);
-    expect(events[0]?.executionState).toBe('succeeded');
-    expect(events[0]?.policyDecision).toBe('ALLOW');
+    expect(events[1]?.toolId).toBe(ECHO_TOOL_ID);
+    expect(events[1]?.policyDecision).toBe('ALLOW');
   });
 });
 
@@ -677,10 +678,11 @@ describe('Integration — proposal → validation → runner → audit', () => {
 
     const events = ts.audit.events();
 
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
+    expect(events.map((e) => e.executionState)).toEqual(['intended', 'succeeded']);
     expect(events[0]?.toolId).toBe(ECHO_TOOL_ID);
-    expect(events[0]?.executionState).toBe('succeeded');
-    expect(events[0]?.resultClassification).toBe('success');
+    expect(events[1]?.toolId).toBe(ECHO_TOOL_ID);
+    expect(events[1]?.resultClassification).toBe('success');
   });
 
   it('capability view reflects the same tool available via proposal validator', () => {

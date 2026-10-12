@@ -50,6 +50,7 @@ export type ToolRunnerErrorCode =
   | 'capability_revoked'
   | 'capability_consumed'
   | 'capability_scope_mismatch'
+  | 'audit_unavailable'
   | 'timeout'
   | 'cancelled';
 
@@ -334,6 +335,70 @@ export class ToolRunner {
         errorCode: 'cancelled',
         errorMessage: 'The tool invocation was cancelled.'
       };
+    }
+
+    /*
+     * Pre-execution intent (ADR-020). Everything that can stop this
+     * invocation (policy, approval, capability, implementation lookup,
+     * cancellation) has now passed: from here the implementation WILL be
+     * called. The intent is persisted first, so no side effect can occur
+     * without a durable record of exactly what was about to run.
+     *
+     * Fail closed: if the intent cannot be recorded the implementation is
+     * never called. The invariant "no execution outcome without a preceding
+     * intent" depends on this ordering; do not move this block below the
+     * implementation call.
+     */
+    if (argumentsFingerprint === undefined) {
+      // Arguments that cannot be fingerprinted cannot be described in the
+      // audit log, so they must not run.
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'failure',
+        correlationId
+      });
+
+      throw new ToolRunnerError('invalid_arguments', 'The tool arguments cannot be audited.');
+    }
+
+    try {
+      this.audit.recordIntent({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+        correlationId,
+        argumentsFingerprint
+      });
+    } catch {
+      // Best effort only: if the audit trail is unavailable this will usually
+      // fail too. Either way the tool is not executed.
+      try {
+        this.audit.record({
+          invocationId: invocation.invocationId,
+          toolId: definition.id,
+          riskClassification: definition.riskClassification,
+          policyDecision: policyOutcome.decision,
+          approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+          executionState: 'blocked',
+          resultClassification: 'failure',
+          correlationId,
+          argumentsFingerprint
+        });
+      } catch {
+        // Nothing further can be recorded.
+      }
+
+      throw new ToolRunnerError(
+        'audit_unavailable',
+        'The tool was not executed because the audit trail is unavailable.'
+      );
     }
 
     const timeoutMs = definition.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
