@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   ApprovalAuditEvent,
+  AuditActor,
   ApprovalState,
   AuditChainVerificationResult,
   AuditPayloadVersion,
@@ -9,7 +10,7 @@ import type {
   RiskClassification,
   ToolAuditEvent
 } from '@ultron/contracts';
-import { AUDIT_CHAIN_GENESIS_HASH } from '@ultron/contracts';
+import { AUDIT_ACTORS, AUDIT_CHAIN_GENESIS_HASH } from '@ultron/contracts';
 
 /**
  * The audit service records security-relevant events at the tool boundary.
@@ -33,6 +34,42 @@ import { AUDIT_CHAIN_GENESIS_HASH } from '@ultron/contracts';
  * tamper-evident, because they describe different kinds of facts and forcing
  * them into one shape would misrepresent one or the other.
  */
+/**
+ * Trusted metadata for a version 3 event (ADR-022). Always produced by
+ * withTrustedMetadata() from application constants - never from a model
+ * proposal, tool arguments or an API request.
+ */
+export interface AuditMetadata {
+  actor: AuditActor;
+  target: string;
+  policyVersion: string;
+}
+
+const MAX_TARGET_LENGTH = 200;
+const MAX_POLICY_VERSION_LENGTH = 64;
+
+/**
+ * The target recorded for an event about a tool: `tool:<toolId>`. A tool id
+ * that is not a plain identifier (it may have come from a model proposal for
+ * a tool that does not exist) is replaced by a fixed placeholder, so
+ * attacker-chosen text can never become part of the metadata.
+ */
+export function toolTarget(toolId: string): string {
+  return /^[A-Za-z0-9._:-]{1,128}$/.test(toolId) ? `tool:${toolId}` : 'tool:<invalid>';
+}
+
+function assertAuditMetadata(metadata: AuditMetadata): void {
+  if (
+    !AUDIT_ACTORS.includes(metadata.actor) ||
+    metadata.target.length === 0 ||
+    metadata.target.length > MAX_TARGET_LENGTH ||
+    metadata.policyVersion.length === 0 ||
+    metadata.policyVersion.length > MAX_POLICY_VERSION_LENGTH
+  ) {
+    throw new Error('Audit metadata is not acceptable.');
+  }
+}
+
 export interface AuditService {
   /**
    * Append a new audit event for a tool invocation.
@@ -56,13 +93,15 @@ export interface AuditService {
      * by the hash (ADR-019); when absent it is a version 1 event.
      */
     argumentsFingerprint?: string | undefined;
+    /** When present the event is written as payload version 3 (ADR-022). */
+    metadata?: AuditMetadata | undefined;
   }): ToolAuditEvent;
 
   /**
    * Append the pre-execution intent event for an invocation that has passed
    * every authorization check and is about to be executed (ADR-020).
    *
-   * Always a version 2 event: the fingerprint is mandatory, because an intent
+   * Always at least a version 2 event (version 3 with trusted metadata, ADR-022): the fingerprint is mandatory, because an intent
    * that cannot say WHAT was about to run proves nothing. It is an ordinary
    * event in the tool chain (executionState 'intended'); the outcome event
    * that follows carries the same correlationId and fingerprint. Throws if
@@ -76,6 +115,7 @@ export interface AuditService {
     approvalState: ApprovalState;
     correlationId: string;
     argumentsFingerprint: string;
+    metadata?: AuditMetadata | undefined;
   }): ToolAuditEvent;
 
   /**
@@ -116,6 +156,7 @@ export interface AuditService {
     decision: 'granted' | 'revoked' | 'rejected';
     /** As for record(): present means payload version 2. */
     argumentsFingerprint?: string | undefined;
+    metadata?: AuditMetadata | undefined;
   }): ApprovalAuditEvent;
 
   /**
@@ -149,6 +190,9 @@ export function hashToolEventPayload(fields: {
   correlationId: string;
   payloadVersion?: AuditPayloadVersion | undefined;
   argumentsFingerprint?: string | undefined;
+  actor?: AuditActor | undefined;
+  target?: string | undefined;
+  policyVersion?: string | undefined;
 }): string {
   /*
    * Version 1 is the original layout and MUST NOT change: events already
@@ -170,11 +214,40 @@ export function hashToolEventPayload(fields: {
     fields.correlationId
   ];
 
+  if (fields.payloadVersion === 3) {
+    return hashVersion3(base, fields);
+  }
+
   if (fields.payloadVersion === 2) {
     return sha256(['v2', ...base, fields.argumentsFingerprint ?? ''].join('|'));
   }
 
   return sha256(base.join('|'));
+}
+
+/**
+ * Version 3 (ADR-022): the v1 fields, the fingerprint, then actor, target and
+ * policy version, JSON-encoded so no field value can shift into another.
+ * The `v3|` prefix keeps it disjoint from the v1 and v2 layouts.
+ */
+function hashVersion3(
+  base: ReadonlyArray<string>,
+  fields: {
+    argumentsFingerprint?: string | undefined;
+    actor?: AuditActor | undefined;
+    target?: string | undefined;
+    policyVersion?: string | undefined;
+  }
+): string {
+  return sha256(
+    `v3|${JSON.stringify([
+      ...base,
+      fields.argumentsFingerprint ?? '',
+      fields.actor ?? '',
+      fields.target ?? '',
+      fields.policyVersion ?? ''
+    ])}`
+  );
 }
 
 export function hashApprovalEventPayload(fields: {
@@ -185,6 +258,9 @@ export function hashApprovalEventPayload(fields: {
   decision: 'granted' | 'revoked' | 'rejected';
   payloadVersion?: AuditPayloadVersion | undefined;
   argumentsFingerprint?: string | undefined;
+  actor?: AuditActor | undefined;
+  target?: string | undefined;
+  policyVersion?: string | undefined;
 }): string {
   const base = [
     fields.eventId,
@@ -194,6 +270,10 @@ export function hashApprovalEventPayload(fields: {
     fields.decision
   ];
 
+  if (fields.payloadVersion === 3) {
+    return hashVersion3(base, fields);
+  }
+
   if (fields.payloadVersion === 2) {
     return sha256(['v2', ...base, fields.argumentsFingerprint ?? ''].join('|'));
   }
@@ -201,17 +281,77 @@ export function hashApprovalEventPayload(fields: {
   return sha256(base.join('|'));
 }
 
+/** The version-dependent fields of a new event. */
+export type VersionFields =
+  | { payloadVersion: 1 }
+  | { payloadVersion: 2; argumentsFingerprint: string }
+  | {
+      payloadVersion: 3;
+      argumentsFingerprint?: string;
+      actor: AuditActor;
+      target: string;
+      policyVersion: string;
+    };
+
 /**
- * The version fields for a new event: version 2 with the fingerprint when one
- * is supplied, otherwise a plain version 1 event. Shared by both stores so
- * they cannot disagree about which layout an event uses.
+ * The version fields for a new event: version 3 when trusted metadata is
+ * supplied (ADR-022), version 2 with the fingerprint when only a fingerprint
+ * is, otherwise a plain version 1 event. Shared by both stores so they cannot
+ * disagree about which layout an event uses.
  */
 export function versionFields(
-  argumentsFingerprint: string | undefined
-): { payloadVersion: 1 } | { payloadVersion: 2; argumentsFingerprint: string } {
+  argumentsFingerprint: string | undefined,
+  metadata?: AuditMetadata | undefined
+): VersionFields {
+  if (metadata !== undefined) {
+    assertAuditMetadata(metadata);
+
+    return {
+      payloadVersion: 3,
+      ...(argumentsFingerprint === undefined ? {} : { argumentsFingerprint }),
+      actor: metadata.actor,
+      target: metadata.target,
+      policyVersion: metadata.policyVersion
+    };
+  }
+
   return argumentsFingerprint === undefined
     ? { payloadVersion: 1 }
     : { payloadVersion: 2, argumentsFingerprint };
+}
+
+/** The fingerprint to persist for an event, or null when it has none. */
+export function fingerprintOf(version: VersionFields): string | null {
+  return version.payloadVersion === 1 ? null : (version.argumentsFingerprint ?? null);
+}
+
+/**
+ * Wrap a store so every event it records carries trusted version 3 metadata.
+ *
+ * The actor and policy version are fixed by the code that creates the
+ * wrapper, and the target is derived from the tool id, so none of them can be
+ * influenced by a model proposal, tool arguments or a request. Any metadata a
+ * caller passes in is overwritten. recordInterruption() is passed through:
+ * it copies the metadata of the intent it closes.
+ */
+export function withTrustedMetadata(
+  base: AuditService,
+  source: { actor: AuditActor; policyVersion: string }
+): AuditService {
+  const stamp = (toolId: string): { metadata: AuditMetadata } => ({
+    metadata: {
+      actor: source.actor,
+      target: toolTarget(toolId),
+      policyVersion: source.policyVersion
+    }
+  });
+
+  return {
+    ...base,
+    record: (entry) => base.record({ ...entry, ...stamp(entry.toolId) }),
+    recordIntent: (entry) => base.recordIntent({ ...entry, ...stamp(entry.toolId) }),
+    recordApproval: (entry) => base.recordApproval({ ...entry, ...stamp(entry.toolId) })
+  };
 }
 
 /**
@@ -240,7 +380,20 @@ export function withIntentRecording(
         executionState: 'interrupted',
         resultClassification: 'interrupted',
         correlationId: intent.correlationId,
-        argumentsFingerprint: intent.argumentsFingerprint
+        argumentsFingerprint: intent.argumentsFingerprint,
+        // An interruption closes the intent it copies. Metadata is carried
+        // over (with the reconciler as actor) only when the intent had it.
+        ...(intent.payloadVersion === 3 &&
+        intent.target !== undefined &&
+        intent.policyVersion !== undefined
+          ? {
+              metadata: {
+                actor: 'startup_reconciliation' as const,
+                target: intent.target,
+                policyVersion: intent.policyVersion
+              }
+            }
+          : {})
       })
   };
 }
@@ -455,7 +608,10 @@ export function verifyToolAuditChain(
       resultClassification: event.resultClassification,
       correlationId: event.correlationId,
       payloadVersion: event.payloadVersion,
-      argumentsFingerprint: event.argumentsFingerprint
+      argumentsFingerprint: event.argumentsFingerprint,
+      actor: event.actor,
+      target: event.target,
+      policyVersion: event.policyVersion
     })
   );
 }
@@ -475,7 +631,10 @@ export function verifyApprovalAuditChain(
       toolId: event.toolId,
       decision: event.decision,
       payloadVersion: event.payloadVersion,
-      argumentsFingerprint: event.argumentsFingerprint
+      argumentsFingerprint: event.argumentsFingerprint,
+      actor: event.actor,
+      target: event.target,
+      policyVersion: event.policyVersion
     })
   );
 }
@@ -510,7 +669,7 @@ export function createAuditService(): AuditService {
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
         correlationId: entry.correlationId,
-        ...versionFields(entry.argumentsFingerprint)
+        ...versionFields(entry.argumentsFingerprint, entry.metadata)
       });
 
       const previousEventHash = previousToolEventHash;
@@ -527,7 +686,7 @@ export function createAuditService(): AuditService {
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
         correlationId: entry.correlationId,
-        ...versionFields(entry.argumentsFingerprint),
+        ...versionFields(entry.argumentsFingerprint, entry.metadata),
         payloadHash,
         previousEventHash,
         eventHash
@@ -556,7 +715,7 @@ export function createAuditService(): AuditService {
         invocationId: entry.invocationId,
         toolId: entry.toolId,
         decision: entry.decision,
-        ...versionFields(entry.argumentsFingerprint)
+        ...versionFields(entry.argumentsFingerprint, entry.metadata)
       });
 
       const previousEventHash = previousApprovalEventHash;
@@ -568,7 +727,7 @@ export function createAuditService(): AuditService {
         invocationId: entry.invocationId,
         toolId: entry.toolId,
         decision: entry.decision,
-        ...versionFields(entry.argumentsFingerprint),
+        ...versionFields(entry.argumentsFingerprint, entry.metadata),
         payloadHash,
         previousEventHash,
         eventHash

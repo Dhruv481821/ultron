@@ -22,6 +22,11 @@ import { createLLMProvider } from './llm/index.js';
 import type { LLMProvider } from './llm/provider.js';
 import { createOrchestrator, MAX_INPUT_LENGTH, OrchestrationError } from './orchestrator/index.js';
 import { API_TOKEN_PATTERN, loadOrCreateApiToken } from './security/api-token.js';
+import {
+  createEphemeralAuditKey,
+  loadOrCreateAuditKey,
+  type AuditKeyMaterial
+} from './security/audit-key.js';
 import { buildHostAllowlist } from './security/network.js';
 import { registerRequestGuard } from './security/request-guard.js';
 import { createTaskRepository } from './tasks.js';
@@ -45,6 +50,21 @@ export interface AppDependencies {
   apiToken?: string;
   /** Replaces the provider selected by config - used by tests to script model output. */
   llmProvider?: LLMProvider;
+  /**
+   * A pre-made audit key (ADR-022). When omitted, the key is loaded from (or
+   * created at) config.auditKeyPath, or generated in memory for an in-memory database.
+   */
+  auditKey?: AuditKeyMaterial;
+}
+
+function resolveAuditKey(config: AppConfig, dependencies: AppDependencies): AuditKeyMaterial {
+  if (dependencies.auditKey !== undefined) {
+    return dependencies.auditKey;
+  }
+
+  return config.auditKeyPath === undefined
+    ? createEphemeralAuditKey()
+    : loadOrCreateAuditKey(config.auditKeyPath);
 }
 
 function resolveApiToken(
@@ -164,7 +184,8 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
    * This keeps the model outside the security boundary.
    */
   const toolSystem = createToolSystem(database.db, config.workspaceDir, {
-    approvalTtlMs: config.approvalTtlMs
+    approvalTtlMs: config.approvalTtlMs,
+    auditKey: resolveAuditKey(config, dependencies)
   });
 
   /*

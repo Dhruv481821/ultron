@@ -131,6 +131,172 @@ function migrateAuditToV2(database: DatabaseSync): void {
   }
 }
 
+/*
+ * Append-only protection for audit data (ADR-022). The triggers reject every
+ * UPDATE and DELETE on the two event tables, and every DELETE on the chain
+ * head table, so no ordinary SQL issued by the application (or by a mistaken
+ * script) can alter or remove audit history. They are a guard against
+ * accidents and application bugs; someone with write access to the database
+ * file can still drop them, which is why the chain heads are also keyed.
+ *
+ * Exported so tests that must simulate tampering can remove them explicitly.
+ */
+export const AUDIT_APPEND_ONLY_TRIGGERS: ReadonlyArray<string> = [
+  'tool_audit_events_no_update',
+  'tool_audit_events_no_delete',
+  'approval_audit_events_no_update',
+  'approval_audit_events_no_delete',
+  'audit_chain_heads_no_delete'
+];
+
+const AUDIT_APPEND_ONLY_TRIGGERS_SQL = `
+  CREATE TRIGGER IF NOT EXISTS tool_audit_events_no_update
+    BEFORE UPDATE ON tool_audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS tool_audit_events_no_delete
+    BEFORE DELETE ON tool_audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS approval_audit_events_no_update
+    BEFORE UPDATE ON approval_audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS approval_audit_events_no_delete
+    BEFORE DELETE ON approval_audit_events
+    BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END;
+  CREATE TRIGGER IF NOT EXISTS audit_chain_heads_no_delete
+    BEFORE DELETE ON audit_chain_heads
+    BEGIN SELECT RAISE(ABORT, 'audit chain heads cannot be deleted'); END;
+`;
+
+const AUDIT_TOOL_COLUMNS_V2 = `${AUDIT_TOOL_COLUMNS}, payload_version, arguments_fingerprint`;
+const AUDIT_APPROVAL_COLUMNS_V2 = `${AUDIT_APPROVAL_COLUMNS}, payload_version, arguments_fingerprint`;
+
+const AUDIT_ACTOR_CHECK = `actor IS NULL OR actor IN ('tool_runner', 'approval_service', 'startup_reconciliation')`;
+const AUDIT_V3_CHECK = `payload_version < 3 OR (actor IS NOT NULL AND target IS NOT NULL AND policy_version IS NOT NULL)`;
+
+/*
+ * Audit metadata and chain heads (ADR-022). A table rebuild, as in 005,
+ * because payload_version's CHECK must admit 3 and SQLite cannot alter it.
+ * Existing rows are copied column-for-column (payload version, fingerprint and
+ * hashes unchanged; actor, target and policy_version NULL), the same
+ * before/after snapshot guard as 005 rolls everything back on any difference,
+ * and no hash is recomputed.
+ *
+ * audit_chain_heads is seeded from the existing rows with an UNSEALED head
+ * (mac NULL): the migration has no key. The audit service seals it on the
+ * first start that generates the audit key, after verifying the chain.
+ */
+function migrateAuditToV3(database: DatabaseSync): void {
+  const toolBefore = snapshot(database, 'tool_audit_events', AUDIT_TOOL_COLUMNS_V2);
+  const approvalBefore = snapshot(database, 'approval_audit_events', AUDIT_APPROVAL_COLUMNS_V2);
+
+  database.exec(`
+    CREATE TABLE tool_audit_events_v3 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      timestamp_utc TEXT NOT NULL,
+      invocation_id TEXT NOT NULL,
+      tool_id TEXT NOT NULL,
+      risk_classification TEXT NOT NULL,
+      policy_decision TEXT NOT NULL,
+      approval_state TEXT NOT NULL,
+      execution_state TEXT NOT NULL,
+      result_classification TEXT NOT NULL,
+      correlation_id TEXT NOT NULL,
+      payload_version INTEGER NOT NULL DEFAULT 1 CHECK (payload_version IN (1, 2, 3)),
+      arguments_fingerprint TEXT,
+      actor TEXT CHECK (${AUDIT_ACTOR_CHECK}),
+      target TEXT,
+      policy_version TEXT,
+      payload_hash TEXT NOT NULL,
+      previous_event_hash TEXT NOT NULL,
+      event_hash TEXT NOT NULL,
+      CHECK (${AUDIT_V3_CHECK})
+    );
+
+    INSERT INTO tool_audit_events_v3 (
+      id, event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
+      policy_decision, approval_state, execution_state, result_classification,
+      correlation_id, payload_version, arguments_fingerprint,
+      payload_hash, previous_event_hash, event_hash
+    )
+    SELECT id, event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
+           policy_decision, approval_state, execution_state, result_classification,
+           correlation_id, payload_version, arguments_fingerprint,
+           payload_hash, previous_event_hash, event_hash
+    FROM tool_audit_events ORDER BY id;
+
+    DROP TABLE tool_audit_events;
+    ALTER TABLE tool_audit_events_v3 RENAME TO tool_audit_events;
+
+    CREATE TABLE approval_audit_events_v3 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      timestamp_utc TEXT NOT NULL,
+      invocation_id TEXT NOT NULL,
+      tool_id TEXT NOT NULL,
+      decision TEXT NOT NULL CHECK (decision IN ('granted', 'revoked', 'rejected')),
+      payload_version INTEGER NOT NULL DEFAULT 1 CHECK (payload_version IN (1, 2, 3)),
+      arguments_fingerprint TEXT,
+      actor TEXT CHECK (${AUDIT_ACTOR_CHECK}),
+      target TEXT,
+      policy_version TEXT,
+      payload_hash TEXT NOT NULL,
+      previous_event_hash TEXT NOT NULL,
+      event_hash TEXT NOT NULL,
+      CHECK (${AUDIT_V3_CHECK})
+    );
+
+    INSERT INTO approval_audit_events_v3 (
+      id, event_id, timestamp_utc, invocation_id, tool_id, decision,
+      payload_version, arguments_fingerprint, payload_hash, previous_event_hash, event_hash
+    )
+    SELECT id, event_id, timestamp_utc, invocation_id, tool_id, decision,
+           payload_version, arguments_fingerprint, payload_hash, previous_event_hash, event_hash
+    FROM approval_audit_events ORDER BY id;
+
+    DROP TABLE approval_audit_events;
+    ALTER TABLE approval_audit_events_v3 RENAME TO approval_audit_events;
+
+    CREATE TABLE audit_chain_heads (
+      chain TEXT PRIMARY KEY NOT NULL CHECK (chain IN ('tool', 'approval')),
+      event_count INTEGER NOT NULL CHECK (event_count >= 0),
+      head_hash TEXT NOT NULL,
+      mac TEXT,
+      updated_at TEXT NOT NULL
+    );
+  `);
+
+  const seed = database.prepare(
+    `INSERT INTO audit_chain_heads (chain, event_count, head_hash, mac, updated_at)
+     VALUES (?, ?, ?, NULL, ?)`
+  );
+  const now = new Date().toISOString();
+  const genesis = '0'.repeat(64);
+
+  for (const [chain, table] of [
+    ['tool', 'tool_audit_events'],
+    ['approval', 'approval_audit_events']
+  ] as const) {
+    const count = database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number };
+    const last = database
+      .prepare(`SELECT event_hash FROM ${table} ORDER BY id DESC LIMIT 1`)
+      .get() as { event_hash: string } | undefined;
+
+    seed.run(chain, Number(count.n), last?.event_hash ?? genesis, now);
+  }
+
+  database.exec(AUDIT_APPEND_ONLY_TRIGGERS_SQL);
+
+  if (
+    snapshot(database, 'tool_audit_events', AUDIT_TOOL_COLUMNS_V2) !== toolBefore ||
+    snapshot(database, 'approval_audit_events', AUDIT_APPROVAL_COLUMNS_V2) !== approvalBefore
+  ) {
+    throw new Error(
+      'Audit migration 006-audit-metadata changed existing audit rows; it has been rolled back.'
+    );
+  }
+}
+
 // Migrations applied after the foundation, in order.
 const subsequentMigrations: ReadonlyArray<Migration> = [
   {
@@ -199,6 +365,11 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
   {
     id: '005-audit-fingerprint',
     run: migrateAuditToV2,
+    backupTables: ['tool_audit_events', 'approval_audit_events']
+  },
+  {
+    id: '006-audit-metadata',
+    run: migrateAuditToV3,
     backupTables: ['tool_audit_events', 'approval_audit_events']
   }
 ];

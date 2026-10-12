@@ -289,10 +289,30 @@ export type ApprovalState = 'not_required' | 'pending' | 'approved' | 'denied';
  * Execution state of a tool invocation.
  */
 export type ExecutionState =
-  'not_executed' | 'intended' | 'interrupted' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
+  | 'not_executed'
+  | 'intended'
+  | 'interrupted'
+  | 'succeeded'
+  | 'failed'
+  | 'blocked'
+  | 'timed_out'
+  | 'cancelled';
 
-/** Layout of the content covered by an audit event's payloadHash (ADR-019). */
-export type AuditPayloadVersion = 1 | 2;
+/** Layout of the content covered by an audit event's payloadHash (ADR-019, ADR-022). */
+export type AuditPayloadVersion = 1 | 2 | 3;
+
+/**
+ * The trusted component that produced an audit event (ADR-022). A closed set
+ * assigned by application code; it is never taken from model output, tool
+ * arguments or an API request.
+ */
+export type AuditActor = 'tool_runner' | 'approval_service' | 'startup_reconciliation';
+
+export const AUDIT_ACTORS: ReadonlyArray<AuditActor> = [
+  'tool_runner',
+  'approval_service',
+  'startup_reconciliation'
+];
 
 /**
  * A single audit record produced at the policy/execution boundary.
@@ -342,7 +362,8 @@ export interface ToolAuditEvent {
 
   /**
    * Which payload layout payloadHash covers (ADR-019). Absent or 1 is the
-   * original layout; 2 additionally covers argumentsFingerprint. Events
+   * original layout; 2 additionally covers argumentsFingerprint; 3 also
+   * covers actor, target and policyVersion (ADR-022). Events
    * written before payload versioning have no value here and are version 1.
    */
   payloadVersion?: AuditPayloadVersion;
@@ -353,6 +374,25 @@ export interface ToolAuditEvent {
    * without storing the arguments themselves in the audit log.
    */
   argumentsFingerprint?: string;
+
+  /**
+   * Version 3 events only (ADR-022). The trusted source that recorded the
+   * event; covered by the payload hash.
+   */
+  actor?: AuditActor;
+
+  /**
+   * Version 3 events only. What the event is about, as `tool:<toolId>`.
+   * Derived by the application from the trusted tool identifier; never
+   * contains arguments or resource contents.
+   */
+  target?: string;
+
+  /**
+   * Version 3 events only. Version of the trusted policy rules in force when
+   * the event was recorded (see POLICY_VERSION in the API's policy module).
+   */
+  policyVersion?: string;
 
   /**
    * SHA-256 hash of this event's own content fields, excluding the three
@@ -533,6 +573,15 @@ export interface ApprovalAuditEvent {
 
   /** See ToolAuditEvent.argumentsFingerprint. */
   argumentsFingerprint?: string;
+
+  /** See ToolAuditEvent.actor (version 3 events only). */
+  actor?: AuditActor;
+
+  /** See ToolAuditEvent.target (version 3 events only). */
+  target?: string;
+
+  /** See ToolAuditEvent.policyVersion (version 3 events only). */
+  policyVersion?: string;
 
   /**
    * SHA-256 hash of this event's own content fields, excluding the three

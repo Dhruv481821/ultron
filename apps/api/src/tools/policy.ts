@@ -11,6 +11,12 @@ import type { PolicyOutcome, RiskClassification, ToolDefinition } from '@ultron/
  */
 export interface PolicyGateway {
   /**
+   * Version of the trusted policy rules (POLICY_VERSION). Recorded in audit
+   * events so an event can be tied to the rules that produced its decision.
+   */
+  readonly version: string;
+
+  /**
    * Evaluate the policy for the given tool definition.
    *
    * Returns a PolicyOutcome with a deterministic decision:
@@ -24,6 +30,13 @@ export interface PolicyGateway {
 }
 
 /**
+ * Version of the policy rules below. Application-owned: it must be changed
+ * whenever the mapping from risk classification to decision changes, and it
+ * is never read from configuration, model output or a request.
+ */
+export const POLICY_VERSION = 'policy-1';
+
+/**
  * Create the deterministic policy gateway.
  *
  * Policy logic is a pure function of the tool's registered risk classification.
@@ -31,6 +44,8 @@ export interface PolicyGateway {
  */
 export function createPolicyGateway(): PolicyGateway {
   return {
+    version: POLICY_VERSION,
+
     evaluate(tool: ToolDefinition): PolicyOutcome {
       const risk: RiskClassification = tool.riskClassification;
 

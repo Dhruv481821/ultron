@@ -85,6 +85,8 @@ const environmentSchema = z
     ULTRON_LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
     // Local API trust boundary (ADR-017)
     ULTRON_API_TOKEN_PATH: z.string().min(1).default('./data/api-token'),
+    // Audit chain head key file (ADR-022). Defaults to "<database path>.audit-key".
+    ULTRON_AUDIT_KEY_PATH: z.string().min(1).optional(),
     ULTRON_ALLOWED_HOSTS: z.string().default(''),
     ULTRON_ALLOWED_ORIGINS: z.string().default(DEFAULT_ALLOWED_ORIGINS),
     ULTRON_ALLOW_NON_LOOPBACK_BIND: booleanFlag,
@@ -167,6 +169,11 @@ export interface AppConfig {
   llmTimeoutMs: number;
   /** Absolute path of the per-install API token file (ADR-017). Never the token itself. */
   apiTokenPath: string;
+  /**
+   * Absolute path of the audit key file (ADR-022). Never the key itself.
+   * Undefined for an in-memory database, which gets an ephemeral key.
+   */
+  auditKeyPath?: string | undefined;
   /** Extra Host header names accepted in addition to the loopback names (ADR-017). */
   allowedHosts: string[];
   /** Exact browser origins accepted by the request guard (ADR-017). */
@@ -186,13 +193,15 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     );
   }
 
+  const databasePath =
+    parsed.data.ULTRON_DATABASE_PATH === ':memory:'
+      ? ':memory:'
+      : resolve(process.cwd(), parsed.data.ULTRON_DATABASE_PATH);
+
   return {
     host: parsed.data.ULTRON_HOST,
     port: parsed.data.ULTRON_API_PORT,
-    databasePath:
-      parsed.data.ULTRON_DATABASE_PATH === ':memory:'
-        ? ':memory:'
-        : resolve(process.cwd(), parsed.data.ULTRON_DATABASE_PATH),
+    databasePath,
     logLevel: parsed.data.ULTRON_LOG_LEVEL,
     workspaceDir: resolve(process.cwd(), parsed.data.ULTRON_WORKSPACE_DIR),
     llmProvider: parsed.data.ULTRON_LLM_PROVIDER,
@@ -202,6 +211,12 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     ollamaModel: parsed.data.ULTRON_OLLAMA_MODEL,
     llmTimeoutMs: parsed.data.ULTRON_LLM_TIMEOUT_MS,
     apiTokenPath: resolve(process.cwd(), parsed.data.ULTRON_API_TOKEN_PATH),
+    auditKeyPath:
+      parsed.data.ULTRON_AUDIT_KEY_PATH !== undefined
+        ? resolve(process.cwd(), parsed.data.ULTRON_AUDIT_KEY_PATH)
+        : databasePath === ':memory:'
+          ? undefined
+          : `${databasePath}.audit-key`,
     allowedHosts: parseHostnameList(parsed.data.ULTRON_ALLOWED_HOSTS).values,
     allowedOrigins: parseOriginList(parsed.data.ULTRON_ALLOWED_ORIGINS).values,
     allowNonLoopbackBind: parsed.data.ULTRON_ALLOW_NON_LOOPBACK_BIND,

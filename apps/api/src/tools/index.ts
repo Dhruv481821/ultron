@@ -2,7 +2,8 @@ import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PENDING_INVOCATIONS_SCHEMA_SQL } from '../database.js';
 import { createApprovalService, type ApprovalService } from './approval-service.js';
-import { createAuditService, type AuditService } from './audit.js';
+import { createAuditService, withTrustedMetadata, type AuditService } from './audit.js';
+import type { AuditKeyMaterial } from '../security/audit-key.js';
 import { createSqliteAuditService } from './audit-sqlite.js';
 import { createPermissionGateway, type PermissionGateway } from './approval.js';
 import { createCapabilityView, type ToolCapabilityView } from './capability.js';
@@ -80,6 +81,12 @@ export interface ToolSystemOptions {
   approvalTtlMs?: number;
   /** Clock override (epoch ms) for deterministic expiry tests. */
   now?: () => number;
+  /**
+   * Key authenticating the audit chain heads (ADR-022). Required for a
+   * persistent database in production; omitted, the chain heads are not
+   * authenticated (the hash chain and append-only triggers still apply).
+   */
+  auditKey?: AuditKeyMaterial | undefined;
 }
 
 /** Used only when no workspaceDir is supplied (tests, or callers that never touch file tools). */
@@ -158,7 +165,9 @@ export function createToolSystem(
   const policy = createPolicyGateway();
   const permissions = createPermissionGateway();
   const capabilityTokens = createCapabilityService();
-  const audit = database ? createSqliteAuditService(database) : createAuditService();
+  const audit = database
+    ? createSqliteAuditService(database, { auditKey: options.auditKey })
+    : createAuditService();
 
   /*
    * Pending invocations persist alongside the audit trail when a database is
@@ -206,12 +215,17 @@ export function createToolSystem(
   const capability = createCapabilityView(registry);
   const proposalValidator = createProposalValidator(registry);
 
+  // Approval decisions are recorded with a fixed, trusted actor and the
+  // policy version in force (ADR-022); the runner stamps its own events.
   const approvals = createApprovalService({
     store: pendingInvocations,
     registry,
     policy,
     permissions,
-    audit,
+    audit: withTrustedMetadata(audit, {
+      actor: 'approval_service',
+      policyVersion: policy.version
+    }),
     runner
   });
 

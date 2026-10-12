@@ -10,6 +10,7 @@ import { checkIntentPairing, createAuditService, type AuditService } from '../sr
 import { createSqliteAuditService } from '../src/tools/audit-sqlite.js';
 import { createToolSystem, ToolRunnerError } from '../src/tools/index.js';
 import { createToolRunner } from '../src/tools/runner.js';
+import { removeAppendOnlyTriggers } from './helpers/audit.js';
 
 /*
  * Pre-execution intent (ADR-020): the intent is persisted before the tool
@@ -77,7 +78,7 @@ describe('intent is written before the implementation runs', () => {
     expect(intent).toMatchObject({
       executionState: 'intended',
       resultClassification: 'pending_execution',
-      payloadVersion: 2,
+      payloadVersion: 3,
       argumentsFingerprint: fingerprintArguments(args),
       policyDecision: 'ALLOW',
       approvalState: 'not_required'
@@ -417,6 +418,7 @@ describe('chain integrity and persistence', () => {
   ])('detects tampering with the intent event by %s', async (_label, statement) => {
     const ts = await runOnce();
 
+    removeAppendOnlyTriggers(connection.db);
     connection.db.exec(statement);
 
     expect(ts.audit.verifyEvents()).toMatchObject({ valid: false, brokenAtIndex: 0 });
@@ -425,6 +427,7 @@ describe('chain integrity and persistence', () => {
   it('detects the intent being deleted from the chain', async () => {
     const ts = await runOnce();
 
+    removeAppendOnlyTriggers(connection.db);
     connection.db.exec('DELETE FROM tool_audit_events WHERE id = 1');
 
     expect(ts.audit.verifyEvents().valid).toBe(false);

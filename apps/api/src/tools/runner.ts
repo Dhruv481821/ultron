@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ToolDefinition, ToolInvocation, ToolResult } from '@ultron/contracts';
 
 import { fingerprintArguments, type PermissionGateway } from './approval.js';
-import type { AuditService } from './audit.js';
+import { withTrustedMetadata, type AuditService } from './audit.js';
 import type { CapabilityService } from './capability-token.js';
 import { findArgumentViolation } from './argument-schema.js';
 import type { PendingInvocationRegistrar } from './pending-store.js';
@@ -160,7 +160,12 @@ export class ToolRunner {
     this.policy = dependencies.policy;
     this.permissions = dependencies.permissions;
     this.capabilityTokens = dependencies.capabilityTokens;
-    this.audit = dependencies.audit;
+    // Every event the runner records carries the runner as actor and the
+    // policy version in force (ADR-022), fixed here and not by any caller.
+    this.audit = withTrustedMetadata(dependencies.audit, {
+      actor: 'tool_runner',
+      policyVersion: dependencies.policy.version
+    });
     this.pendingInvocations = dependencies.pendingInvocations;
   }
 

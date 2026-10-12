@@ -16,6 +16,7 @@ import {
 } from '../src/tools/audit.js';
 import { createSqliteAuditService } from '../src/tools/audit-sqlite.js';
 import { createToolSystem } from '../src/tools/index.js';
+import { removeAppendOnlyTriggers } from './helpers/audit.js';
 
 /*
  * Audit evolution (ADR-019): payload versioning, the arguments fingerprint,
@@ -215,7 +216,7 @@ describe('payload versioning', () => {
     expect(events.length).toBeGreaterThan(0);
 
     for (const event of events) {
-      expect(event.payloadVersion).toBe(2);
+      expect(event.payloadVersion).toBe(3);
       expect(event.argumentsFingerprint).toBe(fingerprintArguments(args));
     }
   });
@@ -250,6 +251,8 @@ describe('tamper detection across payload versions', () => {
   it('detects an altered fingerprint and reports the version of the broken event', () => {
     const audit = twoEvents();
 
+    removeAppendOnlyTriggers(db);
+
     db.prepare("UPDATE tool_audit_events SET arguments_fingerprint = 'forged' WHERE id = 1").run();
 
     expect(audit.verifyEvents()).toMatchObject({
@@ -261,6 +264,8 @@ describe('tamper detection across payload versions', () => {
 
   it('detects a downgrade: relabelling a v2 event as v1 and dropping its fingerprint', () => {
     const audit = twoEvents();
+
+    removeAppendOnlyTriggers(db);
 
     db.prepare(
       'UPDATE tool_audit_events SET payload_version = 1, arguments_fingerprint = NULL WHERE id = 1'
@@ -283,6 +288,8 @@ describe('tamper detection across payload versions', () => {
       correlationId: 'c'
     });
 
+    removeAppendOnlyTriggers(db);
+
     db.prepare(
       "UPDATE tool_audit_events SET payload_version = 2, arguments_fingerprint = 'invented' WHERE id = 1"
     ).run();
@@ -292,6 +299,8 @@ describe('tamper detection across payload versions', () => {
 
   it('detects a version 2 row whose fingerprint was removed', () => {
     const audit = twoEvents();
+
+    removeAppendOnlyTriggers(db);
 
     db.prepare('UPDATE tool_audit_events SET arguments_fingerprint = NULL WHERE id = 2').run();
 
@@ -401,6 +410,7 @@ describe('migration 005-audit-fingerprint over a legacy chain', () => {
     seedLegacyDatabase(path, 3, 0);
     const connection = openDatabase(path);
 
+    removeAppendOnlyTriggers(connection.db);
     connection.db.prepare("UPDATE tool_audit_events SET tool_id = 'evil' WHERE id = 2").run();
 
     expect(createSqliteAuditService(connection.db).verifyEvents()).toMatchObject({
