@@ -135,7 +135,7 @@ describe('buildPrompt with retrieved memory', () => {
       [],
       [
         { id: 'x" onload="evil', type: 'fact', content: 'bad id' },
-        { id: ID(2), type: 'fact"><x', content: 'bad type' } as PromptMemoryItem,
+        { id: ID(2), type: 'fact"><x', content: 'bad type' } as unknown as PromptMemoryItem,
         item(3, 'good')
       ]
     );
