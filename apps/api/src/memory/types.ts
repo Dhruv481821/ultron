@@ -2,6 +2,9 @@ import type {
   CorrectMemoryRequest,
   CreateMemoryRequest,
   MemoryItem,
+  MemoryMatchStrength,
+  MemoryRetrievalRequest,
+  MemoryRetrievalResult,
   MemoryScope,
   MemoryType,
   UpdateMemoryRequest
@@ -42,6 +45,29 @@ export interface MemoryListOptions {
   offset?: number;
 }
 
+/**
+ * Validated search input for MemoryRepository.search(). Produced by the
+ * retrieval service from a MemoryRetrievalRequest; every string is already
+ * normalised and ASCII-lower-cased, and is only ever bound as a parameter.
+ */
+export interface MemorySearchCriteria {
+  /** The whole normalised query. */
+  phrase: string;
+  /** 1..MAX_RETRIEVAL_TERMS distinct terms; an item must contain every one. */
+  terms: ReadonlyArray<string>;
+  /** null means every type. */
+  types: ReadonlyArray<MemoryType> | null;
+  includeSensitive: boolean;
+  pinnedOnly: boolean;
+  /** 1..MAX_RETRIEVAL_LIMIT + 1 (one extra row detects truncation). */
+  limit: number;
+}
+
+export interface MemorySearchMatch {
+  item: MemoryItem;
+  matchStrength: MemoryMatchStrength;
+}
+
 export interface MemoryRepositoryOptions {
   /** Clock override (epoch ms) for deterministic tests. */
   now?: () => number;
@@ -73,6 +99,15 @@ export interface MemoryRepository {
   list(scope: MemoryScope, options?: MemoryListOptions | unknown): MemoryItem[];
 
   /**
+   * Deterministic ranked search over ACTIVE items in this scope (not expired,
+   * not superseded), at most `criteria.limit` rows, in the documented order
+   * (ADR-026). Sensitive items are excluded in SQL unless
+   * `includeSensitive`. Used by the retrieval service; callers should prefer
+   * that service, which owns query validation and result shaping.
+   */
+  search(scope: MemoryScope, criteria: MemorySearchCriteria | unknown): MemorySearchMatch[];
+
+  /**
    * Change confidence, access scope, expiry or pinned. Identity, ownership,
    * type, content, sensitivity, provenance and creation time are immutable;
    * attempting to set them is rejected. Superseded items are read-only.
@@ -97,4 +132,14 @@ export interface MemoryRepository {
    * propagates beyond the canonical table.
    */
   forget(scope: MemoryScope, id: string): number;
+}
+
+/**
+ * Retrieval policy over the repository (ADR-026): query validation, the
+ * sensitivity gate, limits and result shaping. Deterministic and local; it has
+ * no model, network or index. Results are data and must not be treated as
+ * instructions by any consumer.
+ */
+export interface MemoryRetrievalService {
+  retrieve(scope: MemoryScope, request: MemoryRetrievalRequest | unknown): MemoryRetrievalResult;
 }

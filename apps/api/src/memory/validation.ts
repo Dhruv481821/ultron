@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
   MemoryAccessScope,
+  MemoryRetrievalSensitivity,
   MemorySensitivity,
   MemorySource,
   MemorySourceKind,
@@ -38,6 +39,10 @@ export const MAX_MEMORY_CONTENT_LENGTH = 2_000;
 export const MAX_SCOPE_ID_LENGTH = 64;
 export const MAX_SOURCE_REFERENCE_LENGTH = 128;
 export const MAX_SEARCH_TEXT_LENGTH = 200;
+export const MAX_RETRIEVAL_QUERY_LENGTH = 256;
+export const MAX_RETRIEVAL_TERMS = 8;
+export const DEFAULT_RETRIEVAL_LIMIT = 10;
+export const MAX_RETRIEVAL_LIMIT = 50;
 export const DEFAULT_LIST_LIMIT = 50;
 export const MAX_LIST_LIMIT = 200;
 export const MAX_LIST_OFFSET = 10_000;
@@ -418,4 +423,162 @@ export function contentFingerprint(type: MemoryType, content: string): string {
   const canonical = content.normalize('NFC').trim().replace(/\s+/g, ' ');
 
   return createHash('sha256').update(`ultron-memory|v1|${type}|${canonical}`).digest('hex');
+}
+
+const RETRIEVAL_SENSITIVITIES: ReadonlyArray<MemoryRetrievalSensitivity> = [
+  'normal_only',
+  'include_sensitive'
+];
+
+/** Normalised, validated retrieval input (ADR-026). */
+export interface ValidatedRetrievalRequest {
+  /** Query terms, ASCII-lower-cased, distinct, in order of first appearance. */
+  terms: string[];
+  /** The whole normalised query, ASCII-lower-cased. */
+  phrase: string;
+  types: MemoryType[] | null;
+  includeSensitive: boolean;
+  pinnedOnly: boolean;
+  limit: number;
+}
+
+/**
+ * Validate a retrieval request. Fails closed: unknown keys, wrong types and
+ * out-of-range values are rejected, never clamped or repaired. The query is
+ * Unicode-NFC normalised, trimmed and whitespace-collapsed; an empty or
+ * whitespace-only query is rejected (there is no "return everything" mode).
+ * Errors name the field, never the value.
+ */
+export function validateRetrievalRequest(request: unknown): ValidatedRetrievalRequest {
+  if (!isRecord(request)) {
+    return invalid('request');
+  }
+
+  assertKnownKeys(request, ['query', 'types', 'sensitivity', 'pinnedOnly', 'limit']);
+
+  const query = request['query'];
+
+  // Length is checked on the raw value first so an oversized input is never processed.
+  if (
+    typeof query !== 'string' ||
+    query.length > MAX_RETRIEVAL_QUERY_LENGTH ||
+    FORBIDDEN_CONTENT_CHARACTERS.test(query)
+  ) {
+    return invalid('query');
+  }
+
+  const phrase = asciiLower(query.normalize('NFC').replace(/\s+/gu, ' ').trim());
+
+  if (phrase.length === 0) {
+    return invalid('query');
+  }
+
+  const terms = [...new Set(phrase.split(' '))];
+
+  if (terms.length > MAX_RETRIEVAL_TERMS) {
+    return invalid('query');
+  }
+
+  let types: MemoryType[] | null = null;
+
+  if (request['types'] !== undefined) {
+    const raw = request['types'];
+
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > MEMORY_TYPES.length) {
+      return invalid('types');
+    }
+
+    types = [...new Set(raw.map((entry) => oneOf(MEMORY_TYPES, entry, 'types')))];
+  }
+
+  const sensitivity =
+    request['sensitivity'] === undefined
+      ? 'normal_only'
+      : oneOf(RETRIEVAL_SENSITIVITIES, request['sensitivity'], 'sensitivity');
+  const limit = request['limit'] === undefined ? DEFAULT_RETRIEVAL_LIMIT : request['limit'];
+
+  if (
+    typeof limit !== 'number' ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_RETRIEVAL_LIMIT
+  ) {
+    return invalid('limit');
+  }
+
+  return {
+    terms,
+    phrase,
+    types,
+    includeSensitive: sensitivity === 'include_sensitive',
+    pinnedOnly:
+      request['pinnedOnly'] === undefined
+        ? false
+        : validateBoolean(request['pinnedOnly'], 'pinnedOnly'),
+    limit
+  };
+}
+
+/**
+ * Structural check of repository search criteria, so MemoryRepository.search()
+ * is safe even if called without the retrieval service.
+ */
+export function validateSearchCriteria(criteria: unknown): ValidatedRetrievalRequest {
+  if (!isRecord(criteria)) {
+    return invalid('criteria');
+  }
+
+  assertKnownKeys(criteria, [
+    'phrase',
+    'terms',
+    'types',
+    'includeSensitive',
+    'pinnedOnly',
+    'limit'
+  ]);
+
+  const { phrase, terms, types, limit } = criteria;
+
+  if (
+    typeof phrase !== 'string' ||
+    phrase.length === 0 ||
+    phrase.length > MAX_RETRIEVAL_QUERY_LENGTH ||
+    !Array.isArray(terms) ||
+    terms.length === 0 ||
+    terms.length > MAX_RETRIEVAL_TERMS ||
+    !terms.every(
+      (term) =>
+        typeof term === 'string' && term.length > 0 && term.length <= MAX_RETRIEVAL_QUERY_LENGTH
+    )
+  ) {
+    return invalid('criteria');
+  }
+
+  if (
+    types !== null &&
+    (!Array.isArray(types) || types.length === 0 || types.length > MEMORY_TYPES.length)
+  ) {
+    return invalid('types');
+  }
+
+  if (
+    typeof limit !== 'number' ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_RETRIEVAL_LIMIT + 1
+  ) {
+    return invalid('limit');
+  }
+
+  return {
+    phrase,
+    terms: [...(terms as string[])],
+    types:
+      types === null
+        ? null
+        : [...new Set((types as unknown[]).map((t) => oneOf(MEMORY_TYPES, t, 'types')))],
+    includeSensitive: validateBoolean(criteria['includeSensitive'], 'includeSensitive'),
+    pinnedOnly: validateBoolean(criteria['pinnedOnly'], 'pinnedOnly'),
+    limit
+  };
 }

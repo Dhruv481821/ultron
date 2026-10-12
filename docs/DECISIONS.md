@@ -333,3 +333,29 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 **Residual risks:** database-level tampering is not prevented (no encryption, no integrity chain for memory); plaintext at rest; owner and workspace are unauthenticated labels; free text may still contain secrets; search is ASCII case-insensitive substring only; deleting a chain removes history the owner may have wanted to keep; no backup propagation.
 
 **Future work:** authenticated owner API and UI (inspect, correct, pin, forget), export, retention cleanup, encrypted storage, retrieval with authorization-before-ranking and an untrusted-context boundary, model-proposed updates through this validator, audit events for memory changes, and semantic indexing with deletion propagation.
+
+## ADR-026: Deterministic memory retrieval foundation (Phase 3, step 2) - Accepted
+
+**Context:** ADR-025 created the canonical `MemoryItem` store and deferred retrieval. MEMORY_ARCHITECTURE requires authorization and sensitivity filtering before ranking, bounded results and no model access to memory until an untrusted-context policy exists. The next step is a retrieval capability the application can use and review, without crossing into the LLM.
+
+**Decision:** add `MemoryRetrievalService` (`apps/api/src/memory/retrieval.ts`) over a new scoped `MemoryRepository.search`. The service owns request validation, the sensitivity gate, limits and result shaping; the repository owns the SQL. Matching is a literal, ASCII case-insensitive substring match on every distinct query term (`instr`, not `LIKE`), ordered by pinned, match strength (exact, phrase, terms), confidence, `updated_at`, `created_at`, then `id`, which makes the order total. Results use a dedicated shape (`MemoryRetrievalHit`) that excludes fingerprints, scope keys and correction links. Contracts are in `packages/contracts`. No migration, no dependency, no index.
+
+**Why deterministic in v1:** the ranking is explainable and testable as a security boundary, needs no model, network or second data copy, and fits a personal-scale store. Predictable beats clever until real usage shows where it falls short.
+
+**Scope enforcement:** the owner/workspace scope is a validated first argument, never part of the request; unknown request keys are rejected; every statement filters on both keys; another scope behaves as empty. There is no unscoped search method.
+
+**Sensitive gating:** `normal_only` is the default. Sensitive items are returned only for an explicit `sensitivity: 'include_sensitive'`, which is never inferred and must be an exact enum value. The filter is in SQL, so excluded items are not loaded, do not use limit slots and do not change `truncated`.
+
+**Expired and superseded:** expired items (`expires_at <= now`) and superseded items are excluded by default and there is no switch to include them; rows are never deleted or modified by retrieval and the correction chain is intact. A chain whose current version has expired returns nothing.
+
+**Bounds:** query at most 256 characters (checked before processing) and 8 distinct terms; `limit` 1..50 (default 10), rejected rather than clamped; an empty or whitespace-only query is rejected rather than treated as "everything"; control characters are rejected.
+
+**Why no memory tools, prompt or orchestrator integration:** letting a model read memory needs an untrusted-context boundary (retrieved text must not be able to issue instructions or tool requests), per-request consent for remote providers, and audit decisions. ADR-010 still bars retrieval in the orchestrator without its own ADR. This milestone adds no path from the model to memory, and a test fails if code outside `memory/` imports the module.
+
+**Why embeddings, vector search and FTS5 are deferred:** they are secondary indexes that deletion and correction must propagate to, their ranking is hard to bound as a security control, and remote embedding is a data-egress decision. They need their own ADR once the owner API and deletion semantics are exercised.
+
+**Consequences:** callers get predictable, scoped, bounded results. Limitations: ASCII-only case folding; content is stored as given, so composed and decomposed Unicode forms are not equal unless stored composed; substring scan per scope (no index); coarse relevance; an item and its text are returned as-is, so a consumer must still treat it as data.
+
+**Security implications:** no new authority; memory content is not logged or placed in errors; corrupt rows are refused; approval, policy, capability tokens, runner, audit and emergency stop are untouched.
+
+**Future work:** owner API and UI, untrusted-context boundary and consent for prompt use, memory tools through the policy runtime, Unicode folding (normalise on write), FTS5 or semantic indexing with deletion propagation, audit events for memory reads where required.

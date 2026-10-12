@@ -820,3 +820,51 @@ export interface UpdateMemoryRequest {
   expiresAt?: string | null;
   pinned?: boolean;
 }
+
+/**
+ * Memory retrieval (ADR-026). The caller's owner/workspace scope is passed
+ * separately from the request, so a request cannot widen it. Retrieved content
+ * is DATA: it never carries instructions, tool authority or policy.
+ *
+ * `normal_only` (default) never returns sensitive items; `include_sensitive`
+ * is the explicit retrieval opt-in. It is never inferred from the query.
+ */
+export type MemoryRetrievalSensitivity = 'normal_only' | 'include_sensitive';
+
+/** How a result matched, strongest first: whole content, whole query as a phrase, or every term. */
+export type MemoryMatchStrength = 'exact' | 'phrase' | 'terms';
+
+export interface MemoryRetrievalRequest {
+  /** 1..256 characters after whitespace normalisation, at most 8 distinct terms. Required. */
+  query: string;
+  /** Restrict to these types. Omitted means every type. */
+  types?: MemoryType[];
+  sensitivity?: MemoryRetrievalSensitivity;
+  /** Only pinned items. Default false. */
+  pinnedOnly?: boolean;
+  /** 1..50, default 10. */
+  limit?: number;
+}
+
+/** One retrieved item. Internal fingerprints, scope keys and correction links are not exposed. */
+export interface MemoryRetrievalHit {
+  id: string;
+  type: MemoryType;
+  content: string;
+  source: MemorySource;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  accessScope: MemoryAccessScope;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string | null;
+  matchStrength: MemoryMatchStrength;
+}
+
+export interface MemoryRetrievalResult {
+  /** Already in final deterministic order. */
+  items: MemoryRetrievalHit[];
+  /** True when more matching items existed than `limit`. */
+  truncated: boolean;
+}

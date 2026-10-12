@@ -9,7 +9,12 @@ import type {
   MemoryType
 } from '@ultron/contracts';
 import { MemoryError } from './errors.js';
-import type { MemoryItemRow, MemoryRepository, MemoryRepositoryOptions } from './types.js';
+import type {
+  MemoryItemRow,
+  MemoryRepository,
+  MemoryRepositoryOptions,
+  MemorySearchMatch
+} from './types.js';
 import {
   MEMORY_ACCESS_SCOPES,
   MEMORY_SENSITIVITIES,
@@ -21,6 +26,7 @@ import {
   validateListOptions,
   validateMemoryId,
   validateScope,
+  validateSearchCriteria,
   validateTimestamp,
   validateUpdateInput,
   type ValidatedMemoryInput
@@ -298,6 +304,62 @@ export function createMemoryRepository(
         ) as unknown as MemoryItemRow[];
 
         return rows.map(rowToItem);
+      });
+    },
+
+    search(scopeInput, criteriaInput): MemorySearchMatch[] {
+      const scope = validateScope(scopeInput);
+      const criteria = validateSearchCriteria(criteriaInput);
+      const now = nowIso();
+
+      /*
+       * The statement text is assembled ONLY from fixed fragments and a count
+       * of `?` placeholders (types, terms). Every caller-derived value,
+       * including each term, is bound as a parameter. `instr` is a literal
+       * substring test, so %, _ and quotes in a query have no special meaning.
+       * Ordering is total: pinned, match strength, confidence, recency, id.
+       */
+      const typeFilter =
+        criteria.types === null
+          ? ''
+          : `AND m.type IN (${criteria.types.map(() => '?').join(', ')})`;
+      const termFilter = criteria.terms.map(() => 'AND instr(lower(m.content), ?) > 0').join(' ');
+      return guarded(() => {
+        const statement = database.prepare(
+          `SELECT ${COLUMNS},
+           CASE WHEN lower(m.content) = ? THEN 3
+                WHEN instr(lower(m.content), ?) > 0 THEN 2
+                ELSE 1 END AS match_rank
+         FROM memory_items m
+         WHERE m.owner_id = ? AND m.workspace_id = ?
+           AND (m.expires_at IS NULL OR m.expires_at > ?)
+           AND NOT EXISTS (SELECT 1 FROM memory_items s WHERE s.supersedes_id = m.id)
+           AND (? = 1 OR m.sensitivity = 'normal')
+           AND (? = 0 OR m.pinned = 1)
+           ${typeFilter}
+           ${termFilter}
+         ORDER BY m.pinned DESC, match_rank DESC, m.confidence DESC,
+                  m.updated_at DESC, m.created_at DESC, m.id ASC
+         LIMIT ?`
+        );
+
+        const rows = statement.all(
+          criteria.phrase,
+          criteria.phrase,
+          scope.ownerId,
+          scope.workspaceId,
+          now,
+          criteria.includeSensitive ? 1 : 0,
+          criteria.pinnedOnly ? 1 : 0,
+          ...(criteria.types ?? []),
+          ...criteria.terms,
+          criteria.limit
+        ) as unknown as Array<MemoryItemRow & { match_rank: number }>;
+
+        return rows.map((row) => ({
+          item: rowToItem(row),
+          matchStrength: row.match_rank === 3 ? 'exact' : row.match_rank === 2 ? 'phrase' : 'terms'
+        }));
       });
     },
 
