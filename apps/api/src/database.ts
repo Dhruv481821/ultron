@@ -62,6 +62,25 @@ export const PENDING_INVOCATIONS_SCHEMA_SQL = `
     ON pending_invocations (status, expires_at_ms);
 `;
 
+/**
+ * Emergency stop (ADR-024): a single authoritative application-wide row.
+ * `id` is pinned to 1 so there can only ever be one state; `state` admits only
+ * the two known values. The row is seeded RUNNING on a fresh database. A
+ * missing or malformed row is read as STOPPED by the service (fail closed).
+ * Separate from pending_invocations and from the audit chain tables.
+ */
+export const EMERGENCY_STOP_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS emergency_stop_state (
+    id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+    state TEXT NOT NULL CHECK (state IN ('running', 'stopped')),
+    changed_at_ms INTEGER NOT NULL CHECK (changed_at_ms >= 0),
+    version INTEGER NOT NULL CHECK (version >= 0)
+  );
+
+  INSERT OR IGNORE INTO emergency_stop_state (id, state, changed_at_ms, version)
+  VALUES (1, 'running', 0, 0);
+`;
+
 const AUDIT_TOOL_COLUMNS = `id, event_id, timestamp_utc, invocation_id, tool_id,
   risk_classification, policy_decision, approval_state, execution_state,
   result_classification, correlation_id, payload_hash, previous_event_hash, event_hash`;
@@ -371,6 +390,10 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
     id: '006-audit-metadata',
     run: migrateAuditToV3,
     backupTables: ['tool_audit_events', 'approval_audit_events']
+  },
+  {
+    id: '007-emergency-stop',
+    sql: EMERGENCY_STOP_SCHEMA_SQL
   }
 ];
 

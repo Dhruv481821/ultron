@@ -1,11 +1,12 @@
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { PENDING_INVOCATIONS_SCHEMA_SQL } from '../database.js';
+import { EMERGENCY_STOP_SCHEMA_SQL, PENDING_INVOCATIONS_SCHEMA_SQL } from '../database.js';
 import { createApprovalService, type ApprovalService } from './approval-service.js';
 import { createAuditService, withTrustedMetadata, type AuditService } from './audit.js';
 import type { AuditKeyMaterial } from '../security/audit-key.js';
 import { createSqliteAuditService } from './audit-sqlite.js';
 import { createPermissionGateway, type PermissionGateway } from './approval.js';
+import { createEmergencyStopService, type EmergencyStopService } from './emergency-stop.js';
 import { createCapabilityView, type ToolCapabilityView } from './capability.js';
 import { createCapabilityService, type CapabilityService } from './capability-token.js';
 import {
@@ -47,6 +48,7 @@ export { type PermissionGateway } from './approval.js';
 export { type ToolCapabilityView } from './capability.js';
 export { type CapabilityService, type ExecutionCapabilityToken } from './capability-token.js';
 export { type PolicyGateway } from './policy.js';
+export { type EmergencyStopService, type EmergencyStopTransition } from './emergency-stop.js';
 export { resolveWorkspacePath } from './filesystem.js';
 export { ApprovalError, type ApprovalService } from './approval-service.js';
 export { type PendingInvocationRecord, type PendingInvocationStore } from './pending-store.js';
@@ -74,6 +76,8 @@ export interface ToolSystem {
   approvals: ApprovalService;
   /** Backing store for pending invocations; exposed for tests and diagnostics. */
   pendingInvocations: PendingInvocationStore;
+  /** Application-wide emergency stop gating every execution (ADR-024). */
+  emergencyStop: EmergencyStopService;
 }
 
 export interface ToolSystemOptions {
@@ -179,7 +183,12 @@ export function createToolSystem(
   if (pendingDatabase === undefined) {
     pendingDatabase = new DatabaseSync(':memory:');
     pendingDatabase.exec(PENDING_INVOCATIONS_SCHEMA_SQL);
+    pendingDatabase.exec(EMERGENCY_STOP_SCHEMA_SQL);
   }
+
+  // Persistent with the database when there is one (STOPPED survives a
+  // restart); otherwise it lives in the same private in-memory database.
+  const emergencyStop = createEmergencyStopService(pendingDatabase);
 
   const pendingInvocations = createPendingInvocationStore(pendingDatabase, {
     ...(options.approvalTtlMs === undefined ? {} : { ttlMs: options.approvalTtlMs }),
@@ -192,7 +201,8 @@ export function createToolSystem(
     permissions,
     capabilityTokens,
     audit,
-    pendingInvocations
+    pendingInvocations,
+    emergencyStop
   );
 
   /*
@@ -226,7 +236,8 @@ export function createToolSystem(
       actor: 'approval_service',
       policyVersion: policy.version
     }),
-    runner
+    runner,
+    emergencyStop
   });
 
   return {
@@ -239,6 +250,7 @@ export function createToolSystem(
     capability,
     proposalValidator,
     approvals,
-    pendingInvocations
+    pendingInvocations,
+    emergencyStop
   };
 }

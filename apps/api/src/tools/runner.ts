@@ -5,6 +5,7 @@ import type { ToolDefinition, ToolInvocation, ToolResult } from '@ultron/contrac
 import { fingerprintArguments, type PermissionGateway } from './approval.js';
 import { withTrustedMetadata, type AuditService } from './audit.js';
 import type { CapabilityService } from './capability-token.js';
+import type { EmergencyStopService } from './emergency-stop.js';
 import { findArgumentViolation } from './argument-schema.js';
 import type { PendingInvocationRegistrar } from './pending-store.js';
 import type { PolicyGateway } from './policy.js';
@@ -37,6 +38,15 @@ export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
 export interface RunOptions {
   /** Caller-supplied cancellation, e.g. propagated from an aborted HTTP request. */
   signal?: AbortSignal;
+  /**
+   * The emergency-stop generation at which this execution was authorised
+   * (ADR-024). Passed only by trusted code that authorises before it calls
+   * run(), i.e. ApprovalService; when omitted the generation at entry is used.
+   * If the generation has changed by the time any check below runs, the
+   * authorisation crossed a stop and the run fails closed. Ignored when the
+   * runner has no emergency stop.
+   */
+  authorizationEpoch?: number;
 }
 
 export type ToolRunnerErrorCode =
@@ -52,6 +62,7 @@ export type ToolRunnerErrorCode =
   | 'capability_consumed'
   | 'capability_scope_mismatch'
   | 'audit_unavailable'
+  | 'emergency_stopped'
   | 'timeout'
   | 'cancelled';
 
@@ -143,6 +154,12 @@ export interface ToolRunnerDependencies {
    * approval.
    */
   pendingInvocations?: PendingInvocationRegistrar;
+  /**
+   * Application-wide emergency stop (ADR-024). ToolSystem always supplies it;
+   * it is optional only so that a runner assembled directly (tests) behaves
+   * as before.
+   */
+  emergencyStop?: EmergencyStopService;
 }
 
 export class ToolRunner {
@@ -154,6 +171,7 @@ export class ToolRunner {
   private readonly capabilityTokens: CapabilityService;
   private readonly audit: AuditService;
   private readonly pendingInvocations: PendingInvocationRegistrar | undefined;
+  private readonly emergencyStop: EmergencyStopService | undefined;
 
   public constructor(dependencies: ToolRunnerDependencies) {
     this.registry = dependencies.registry;
@@ -167,6 +185,22 @@ export class ToolRunner {
       policyVersion: dependencies.policy.version
     });
     this.pendingInvocations = dependencies.pendingInvocations;
+    this.emergencyStop = dependencies.emergencyStop;
+  }
+
+  /**
+   * True if the application is stopped, or if `epoch` shows that this
+   * execution was authorised before a stop. Fails closed: an unreadable stop
+   * state reads as stopped (see EmergencyStopService).
+   */
+  private stopBoundaryViolated(epoch: number | undefined): boolean {
+    const stop = this.emergencyStop;
+
+    if (stop === undefined) {
+      return false;
+    }
+
+    return (epoch !== undefined && stop.generation !== epoch) || stop.isStopped();
   }
 
   public registerImplementation(toolId: string, implementation: ToolImplementation): void {
@@ -213,6 +247,30 @@ export class ToolRunner {
       });
 
       throw new ToolRunnerError('invalid_arguments', 'The tool arguments are invalid.');
+    }
+
+    /*
+     * Emergency stop (ADR-024), checked before policy, approval or any
+     * registration: while stopped nothing new is evaluated, queued or run,
+     * GREEN tools included. `epoch` is the generation this run is authorised
+     * under; every later check compares against it.
+     */
+    const epoch = options?.authorizationEpoch ?? this.emergencyStop?.generation;
+
+    if (this.stopBoundaryViolated(epoch)) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: 'BLOCK',
+        approvalState: 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'blocked',
+        correlationId,
+        argumentsFingerprint
+      });
+
+      throw new ToolRunnerError('emergency_stopped', 'The emergency stop is active.');
     }
 
     const policyOutcome = this.policy.evaluate(definition);
@@ -373,6 +431,27 @@ export class ToolRunner {
      * intent" depends on this ordering; do not move this block below the
      * implementation call.
      */
+    /*
+     * Emergency-stop re-check at the intent boundary (ADR-024). Permission and
+     * capability have been spent by now; if a stop (or a stop and a clear)
+     * happened since this run started, nothing may reach the implementation.
+     */
+    if (this.stopBoundaryViolated(epoch)) {
+      this.audit.record({
+        invocationId: invocation.invocationId,
+        toolId: definition.id,
+        riskClassification: definition.riskClassification,
+        policyDecision: policyOutcome.decision,
+        approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
+        executionState: 'blocked',
+        resultClassification: 'blocked',
+        correlationId,
+        argumentsFingerprint
+      });
+
+      throw new ToolRunnerError('emergency_stopped', 'The emergency stop is active.');
+    }
+
     if (argumentsFingerprint === undefined) {
       // Arguments that cannot be fingerprinted cannot be described in the
       // audit log, so they must not run.
@@ -426,11 +505,15 @@ export class ToolRunner {
     }
 
     /*
-     * Cancelled between the intent and the call: the tool has not started, so
-     * close the intent with a cancelled outcome instead of leaving it
-     * unresolved.
+     * Cancelled or stopped between the intent and the call: the tool has not
+     * started, so close the intent with a cancelled outcome instead of leaving
+     * it unresolved. This is the last check before the implementation; it, the
+     * capture of the stop signal below and the call itself share one
+     * synchronous span, so a stop cannot slip in between them (ADR-024).
      */
-    if (options?.signal?.aborted) {
+    const stoppedBeforeCall = this.stopBoundaryViolated(epoch);
+
+    if (options?.signal?.aborted || stoppedBeforeCall) {
       this.audit.record({
         invocationId: invocation.invocationId,
         toolId: definition.id,
@@ -446,8 +529,10 @@ export class ToolRunner {
       return {
         invocationId: invocation.invocationId,
         success: false,
-        errorCode: 'cancelled',
-        errorMessage: 'The tool invocation was cancelled.'
+        errorCode: stoppedBeforeCall ? 'emergency_stopped' : 'cancelled',
+        errorMessage: stoppedBeforeCall
+          ? 'The tool invocation was stopped by the emergency stop.'
+          : 'The tool invocation was cancelled.'
       };
     }
 
@@ -457,9 +542,15 @@ export class ToolRunner {
       timeoutController.abort();
     }, timeoutMs);
 
-    const combinedSignal = options?.signal
-      ? AbortSignal.any([timeoutController.signal, options.signal])
-      : timeoutController.signal;
+    // Read in the same synchronous span as the check above (ADR-024).
+    const stopSignal = this.emergencyStop?.signal;
+    const signals = [
+      timeoutController.signal,
+      ...(options?.signal ? [options.signal] : []),
+      ...(stopSignal ? [stopSignal] : [])
+    ];
+    const combinedSignal =
+      signals.length === 1 ? timeoutController.signal : AbortSignal.any(signals);
 
     let onAbort: (() => void) | undefined;
 
@@ -485,7 +576,9 @@ export class ToolRunner {
       const abortError = (): ToolRunnerError =>
         timeoutController.signal.aborted
           ? new ToolRunnerError('timeout', 'The tool execution exceeded its time budget.')
-          : new ToolRunnerError('cancelled', 'The tool invocation was cancelled.');
+          : stopSignal?.aborted === true
+            ? new ToolRunnerError('emergency_stopped', 'The emergency stop is active.')
+            : new ToolRunnerError('cancelled', 'The tool invocation was cancelled.');
 
       const rawData = await Promise.race([
         implementationPromise,
@@ -550,7 +643,18 @@ export class ToolRunner {
         };
       }
 
-      if (error instanceof ToolRunnerError && error.code === 'cancelled') {
+      /*
+       * A cooperative implementation may reject on the stop signal before the
+       * race's own abort listener runs; that rejection is the stop, not a tool
+       * failure. Any other implementation error stays execution_failed.
+       */
+      const stopped = stopSignal?.aborted === true;
+
+      if (
+        (error instanceof ToolRunnerError &&
+          (error.code === 'cancelled' || error.code === 'emergency_stopped')) ||
+        (stopped && !timeoutController.signal.aborted)
+      ) {
         this.audit.record({
           invocationId: invocation.invocationId,
           toolId: definition.id,
@@ -566,8 +670,10 @@ export class ToolRunner {
         return {
           invocationId: invocation.invocationId,
           success: false,
-          errorCode: 'cancelled',
-          errorMessage: 'The tool invocation was cancelled.'
+          errorCode: stopped ? 'emergency_stopped' : 'cancelled',
+          errorMessage: stopped
+            ? 'The tool invocation was stopped by the emergency stop.'
+            : 'The tool invocation was cancelled.'
         };
       }
 
@@ -608,7 +714,8 @@ export function createToolRunner(
   permissions: PermissionGateway,
   capabilityTokens: CapabilityService,
   audit: AuditService,
-  pendingInvocations?: PendingInvocationRegistrar
+  pendingInvocations?: PendingInvocationRegistrar,
+  emergencyStop?: EmergencyStopService
 ): ToolRunner {
   return new ToolRunner({
     registry,
@@ -617,6 +724,7 @@ export function createToolRunner(
     capabilityTokens,
     audit,
     // exactOptionalPropertyTypes: only include the key when it is defined.
-    ...(pendingInvocations === undefined ? {} : { pendingInvocations })
+    ...(pendingInvocations === undefined ? {} : { pendingInvocations }),
+    ...(emergencyStop === undefined ? {} : { emergencyStop })
   });
 }

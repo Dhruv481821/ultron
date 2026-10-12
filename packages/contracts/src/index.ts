@@ -255,6 +255,7 @@ export type ToolRunnerErrorCode =
   | 'capability_consumed'
   | 'capability_scope_mismatch'
   | 'audit_unavailable'
+  | 'emergency_stopped'
   | 'timeout'
   | 'cancelled';
 
@@ -678,7 +679,8 @@ export type ApprovalErrorCode =
   | 'unknown_tool'
   | 'approval_not_required'
   | 'integrity_error'
-  | 'execution_unavailable';
+  | 'execution_unavailable'
+  | 'emergency_stopped';
 
 /**
  * An owner decision about one pending tool invocation.

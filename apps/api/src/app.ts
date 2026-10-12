@@ -179,7 +179,8 @@ const APPROVAL_ERROR_STATUS: Record<ApprovalErrorCode, number> = {
   unknown_tool: 409,
   approval_not_required: 409,
   integrity_error: 500,
-  execution_unavailable: 500
+  execution_unavailable: 500,
+  emergency_stopped: 423
 };
 
 function toPendingInvocation(record: PendingInvocationRecord): PendingInvocation {

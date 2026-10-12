@@ -8,6 +8,7 @@ import type {
 
 import { fingerprintArguments, type PermissionGateway } from './approval.js';
 import type { AuditService } from './audit.js';
+import type { EmergencyStopService } from './emergency-stop.js';
 import {
   PendingStoreIntegrityError,
   type PendingInvocationRecord,
@@ -15,7 +16,7 @@ import {
 } from './pending-store.js';
 import type { PolicyGateway } from './policy.js';
 import type { ToolRegistry } from './registry.js';
-import type { ToolRunner } from './runner.js';
+import { ToolRunnerError, type ToolRunner } from './runner.js';
 
 /**
  * Owner decisions about pending tool invocations (ADR-018).
@@ -32,6 +33,12 @@ import type { ToolRunner } from './runner.js';
  *   concurrent attempt is refused.
  * - Execution goes through the existing ToolRunner (policy, permission,
  *   capability token, audit). This service never calls an implementation.
+ * - Emergency stop (ADR-024): while STOPPED nothing is loaded, claimed,
+ *   granted or run. The state is checked before the row is loaded, again
+ *   immediately before the claim, and again before permission is granted; the
+ *   generation read at that last check is handed to the runner so a grant
+ *   cannot be spent across a later stop. Rejecting stays possible: it executes
+ *   nothing.
  * - Failures are reported with a code and a fixed safe message; no stored
  *   arguments, stack traces or internal detail leave through errors.
  */
@@ -45,7 +52,8 @@ const SAFE_MESSAGES: Record<ApprovalErrorCode, string> = {
   unknown_tool: 'The pending invocation refers to a tool that is not available.',
   approval_not_required: 'This tool does not require approval and cannot be approved here.',
   integrity_error: 'The pending invocation could not be verified.',
-  execution_unavailable: 'The approved invocation could not be started.'
+  execution_unavailable: 'The approved invocation could not be started.',
+  emergency_stopped: 'The emergency stop is active; no invocation can be approved or executed.'
 };
 
 export class ApprovalError extends Error {
@@ -98,10 +106,12 @@ export interface ApprovalServiceDependencies {
   permissions: PermissionGateway;
   audit: AuditService;
   runner: ToolRunner;
+  /** Optional only so a service assembled directly (tests) behaves as before. */
+  emergencyStop?: EmergencyStopService;
 }
 
 export function createApprovalService(dependencies: ApprovalServiceDependencies): ApprovalService {
-  const { store, registry, policy, permissions, audit, runner } = dependencies;
+  const { store, registry, policy, permissions, audit, runner, emergencyStop } = dependencies;
 
   /** Read the row and run every check that does not change state. */
   function loadAndVerify(invocationId: string, claims: ApprovalClaims): PendingInvocationRecord {
@@ -148,6 +158,11 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
 
   return {
     async approve(invocationId, claims = {}, options = {}): Promise<ApprovalResponse> {
+      // Before the row is even loaded: a stopped application decides nothing.
+      if (emergencyStop?.isStopped() === true) {
+        throw new ApprovalError('emergency_stopped');
+      }
+
       const record = loadAndVerify(invocationId, claims);
 
       // The stored arguments must still hash to the stored fingerprint.
@@ -185,6 +200,10 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
        * The single authorisation point. Of any number of concurrent or
        * repeated approvals for this id, exactly one claim succeeds.
        */
+      if (emergencyStop?.isStopped() === true) {
+        throw new ApprovalError('emergency_stopped');
+      }
+
       const claim = store.claim(record.invocationId);
 
       if (!claim.claimed) {
@@ -207,6 +226,22 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
 
       let toolResult: ToolResult;
 
+      /*
+       * Last check before authority is created. The row is already claimed, so
+       * if a stop landed in between (for instance written by another process)
+       * it is closed as failed rather than returned to 'pending': a claim is
+       * never undone. Nothing has been granted or audited as granted yet.
+       */
+      if (emergencyStop?.isStopped() === true) {
+        store.complete(invocation.invocationId, 'failed');
+
+        throw new ApprovalError('emergency_stopped', 'failed');
+      }
+
+      // The generation this grant is issued under; the runner rejects it if a
+      // stop has happened since.
+      const authorizationEpoch = emergencyStop?.generation;
+
       try {
         audit.recordApproval({
           invocationId: invocation.invocationId,
@@ -216,12 +251,20 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
         });
         permissions.grant(invocation);
 
-        toolResult = await runner.run(invocation, options.signal ? { signal: options.signal } : {});
-      } catch {
-        // The runner refused (policy, capability, missing implementation).
-        // The grant is single-use and may be unconsumed: remove it.
+        toolResult = await runner.run(invocation, {
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(authorizationEpoch === undefined ? {} : { authorizationEpoch })
+        });
+      } catch (error) {
+        // The runner refused (policy, capability, missing implementation,
+        // emergency stop). The grant is single-use and may be unconsumed:
+        // remove it.
         permissions.revoke(invocation);
         store.complete(invocation.invocationId, 'failed');
+
+        if (error instanceof ToolRunnerError && error.code === 'emergency_stopped') {
+          throw new ApprovalError('emergency_stopped', 'failed');
+        }
 
         throw new ApprovalError('execution_unavailable', 'failed');
       }
