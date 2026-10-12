@@ -6,6 +6,7 @@ import type {
   AuditActor,
   AuditChainVerificationResult,
   AuditPayloadVersion,
+  AuditVerificationCategory,
   ExecutionState,
   PolicyDecision,
   RiskClassification,
@@ -80,11 +81,11 @@ interface ApprovalAuditEventRow {
 }
 
 /**
- * Version fields of a stored row. A version 2 row without a fingerprint is
- * corrupt; it is surfaced as version 2 with no fingerprint so verification
- * fails on it instead of quietly treating it as version 1. Actor, target and
- * policy version are only meaningful for version 3 rows; on any other row the
- * columns are ignored (they are not covered by that layout's hash).
+ * Version fields of a stored row, exactly as stored. Nothing is normalised:
+ * an out-of-range payload_version, a version 2 row without a fingerprint, or
+ * metadata on a row whose layout does not cover it is surfaced as it is so
+ * that verification fails on it (ADR-023) instead of the row being quietly
+ * reinterpreted as something that verifies.
  */
 function storedVersionFields(row: {
   payload_version: number;
@@ -99,18 +100,14 @@ function storedVersionFields(row: {
   target?: string;
   policyVersion?: string;
 } {
-  const payloadVersion: AuditPayloadVersion =
-    row.payload_version === 3 ? 3 : row.payload_version === 2 ? 2 : 1;
-  const hasMetadata = payloadVersion === 3;
-
   return {
-    payloadVersion,
+    payloadVersion: row.payload_version as AuditPayloadVersion,
     ...(row.arguments_fingerprint === null
       ? {}
       : { argumentsFingerprint: row.arguments_fingerprint }),
-    ...(hasMetadata && row.actor !== null ? { actor: row.actor as AuditActor } : {}),
-    ...(hasMetadata && row.target !== null ? { target: row.target } : {}),
-    ...(hasMetadata && row.policy_version !== null ? { policyVersion: row.policy_version } : {})
+    ...(row.actor === null ? {} : { actor: row.actor as AuditActor }),
+    ...(row.target === null ? {} : { target: row.target }),
+    ...(row.policy_version === null ? {} : { policyVersion: row.policy_version })
   };
 }
 
@@ -146,24 +143,84 @@ function macsMatch(expected: string, presented: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const NESTED_TRANSACTION_ERROR = /within a transaction/i;
+
 /**
- * Run `work` atomically, as a savepoint so it also nests inside a caller's
- * transaction. An event insert and its chain head update either both happen
- * or neither does.
+ * Run `work` atomically with the database write lock held from the start
+ * (BEGIN IMMEDIATE), so the head and last-row reads inside `work` cannot be
+ * invalidated by another connection before the head update commits (ADR-023).
+ * If the caller already holds a transaction the work runs in a savepoint
+ * inside it instead. A lock that cannot be obtained within busy_timeout
+ * throws, so the event is not recorded - it is never written unchained.
  */
-function inSavepoint<T>(database: DatabaseSync, work: () => T): T {
-  database.exec('SAVEPOINT audit_append');
+function inWriteTransaction<T>(database: DatabaseSync, work: () => T): T {
+  let nested = false;
+
+  try {
+    database.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    if (!(error instanceof Error) || !NESTED_TRANSACTION_ERROR.test(error.message)) {
+      throw error;
+    }
+
+    nested = true;
+    database.exec('SAVEPOINT audit_append');
+  }
 
   try {
     const result = work();
 
-    database.exec('RELEASE SAVEPOINT audit_append');
+    database.exec(nested ? 'RELEASE SAVEPOINT audit_append' : 'COMMIT');
 
     return result;
   } catch (error) {
-    database.exec('ROLLBACK TO SAVEPOINT audit_append');
-    database.exec('RELEASE SAVEPOINT audit_append');
+    if (nested) {
+      database.exec('ROLLBACK TO SAVEPOINT audit_append');
+      database.exec('RELEASE SAVEPOINT audit_append');
+    } else {
+      database.exec('ROLLBACK');
+    }
+
     throw error;
+  }
+}
+
+/**
+ * Run `work` against one consistent snapshot so that events and chain head
+ * are read at the same moment even while another connection appends.
+ */
+function inReadTransaction<T>(database: DatabaseSync, work: () => T): T {
+  try {
+    database.exec('BEGIN');
+  } catch (error) {
+    if (error instanceof Error && NESTED_TRANSACTION_ERROR.test(error.message)) {
+      return work();
+    }
+
+    throw error;
+  }
+
+  try {
+    return work();
+  } finally {
+    database.exec('ROLLBACK');
+  }
+}
+
+/**
+ * True if any chain head has ever been sealed with an audit key. Used at
+ * startup: a key must never be regenerated for a history that was sealed with
+ * another one. False if the table does not exist yet.
+ */
+export function auditHistoryIsSealed(database: DatabaseSync): boolean {
+  try {
+    return (
+      database
+        .prepare('SELECT 1 AS sealed FROM audit_chain_heads WHERE mac IS NOT NULL LIMIT 1')
+        .get() !== undefined
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -216,6 +273,9 @@ export function createSqliteAuditService(
 ): AuditService {
   const auditKey = options.auditKey?.key;
 
+  // Wait for a competing writer instead of failing at once (ADR-023).
+  database.exec('PRAGMA busy_timeout = 5000');
+
   const insertToolEvent = database.prepare(
     `INSERT INTO tool_audit_events (
        event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
@@ -262,12 +322,6 @@ export function createSqliteAuditService(
     `SELECT event_hash FROM approval_audit_events ORDER BY id DESC LIMIT 1`
   );
 
-  const lastToolRow = selectLastToolEventHash.get() as { event_hash: string } | undefined;
-  const previousToolEventHash = lastToolRow?.event_hash ?? AUDIT_CHAIN_GENESIS_HASH;
-
-  const lastApprovalRow = selectLastApprovalEventHash.get() as { event_hash: string } | undefined;
-  const previousApprovalEventHash = lastApprovalRow?.event_hash ?? AUDIT_CHAIN_GENESIS_HASH;
-
   // ---- Keyed chain heads (ADR-022). Only prepared when a key is supplied. ----
   const selectAnchor = auditKey
     ? database.prepare('SELECT event_count, head_hash, mac FROM audit_chain_heads WHERE chain = ?')
@@ -299,15 +353,16 @@ export function createSqliteAuditService(
 
   /**
    * Why the stored head cannot be trusted, or undefined if it can: it is
-   * missing, was never authenticated, fails authentication (replaced or
-   * modified without the key, or the key changed), or no longer matches the
-   * events in the table (events removed, replaced or added outside the
-   * application). `count` is checked only when the caller has the full list.
+   * missing or malformed, was never authenticated, fails authentication
+   * (replaced or modified without the key, or the key changed), or no longer
+   * matches the events in the table (events removed, replaced or added
+   * outside the application). `count` is checked only when the caller has the
+   * full list. Reasons never include key material or stored values.
    */
   const anchorProblem = (
     chain: Chain,
     current: { head: string; count?: number }
-  ): string | undefined => {
+  ): { reason: string; category: AuditVerificationCategory } | undefined => {
     if (auditKey === undefined) {
       return undefined;
     }
@@ -315,24 +370,52 @@ export function createSqliteAuditService(
     const anchor = readAnchor(chain);
 
     if (anchor === undefined) {
-      return 'the chain head anchor is missing';
+      return { reason: 'the chain head anchor is missing', category: 'head_malformed' };
+    }
+
+    const count = anchor.event_count;
+
+    if (
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      typeof anchor.head_hash !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(anchor.head_hash) ||
+      (anchor.mac !== null &&
+        (typeof anchor.mac !== 'string' || !/^[0-9a-f]{64}$/.test(anchor.mac)))
+    ) {
+      return { reason: 'the chain head anchor is malformed', category: 'head_malformed' };
     }
 
     if (anchor.mac === null) {
-      return 'the chain head anchor is not authenticated';
+      return {
+        reason: 'the chain head anchor is not authenticated',
+        category: 'head_unauthenticated'
+      };
     }
-
-    const count = Number(anchor.event_count);
 
     if (!macsMatch(headMac(auditKey, chain, count, anchor.head_hash), anchor.mac)) {
-      return 'the chain head anchor failed authentication (it was replaced or modified, or the audit key changed)';
+      return {
+        reason:
+          'the chain head anchor failed authentication (it was replaced or modified, or the audit key changed)',
+        category: 'head_unauthenticated'
+      };
     }
 
-    if (
-      anchor.head_hash !== current.head ||
-      (current.count !== undefined && count !== current.count)
-    ) {
-      return 'the chain head anchor does not match the stored events (events were removed, replaced or added outside the application)';
+    if (current.count !== undefined && count !== current.count) {
+      return {
+        reason:
+          'the chain head event count does not match the number of stored events (events were removed or added outside the application)',
+        category: 'head_mismatch'
+      };
+    }
+
+    if (anchor.head_hash !== current.head) {
+      return {
+        reason:
+          'the chain head hash does not match the last stored event (events were removed, replaced or added outside the application)',
+        category: 'head_mismatch'
+      };
     }
 
     return undefined;
@@ -350,86 +433,131 @@ export function createSqliteAuditService(
   /*
    * One-time adoption. The migration seeds each head UNAUTHENTICATED because
    * it has no key. Only in the run that created the key is such a head
-   * accepted: the stored chain must verify, and its head is then sealed.
-   * With a pre-existing key an unauthenticated head is tampering, so it is
-   * left as it is and reported by verification (appends are refused).
+   * accepted, and only all-or-nothing: both heads must exist and be
+   * unauthenticated and both stored chains must verify, and then both heads
+   * are sealed in one transaction. Anything else (a sealed head, a missing or
+   * malformed head, a broken chain) seals nothing and is reported by
+   * verification; appends are refused. With a pre-existing key an
+   * unauthenticated head is tampering and is never adopted.
    */
   if (auditKey !== undefined && options.auditKey?.createdNow === true) {
-    const adopt = (
-      chain: Chain,
-      events: ReadonlyArray<{ eventHash: string }>,
-      chainIsValid: boolean
-    ): void => {
-      const anchor = readAnchor(chain);
+    inWriteTransaction(database, () => {
+      const toolAnchor = readAnchor('tool');
+      const approvalAnchor = readAnchor('approval');
 
-      if (anchor !== undefined && anchor.mac === null && chainIsValid) {
-        sealAnchor(chain, events.length, events.at(-1)?.eventHash ?? AUDIT_CHAIN_GENESIS_HASH);
+      if (
+        toolAnchor === undefined ||
+        approvalAnchor === undefined ||
+        toolAnchor.mac !== null ||
+        approvalAnchor.mac !== null
+      ) {
+        return;
       }
-    };
 
-    const toolEvents = (selectAllToolEvents.all() as unknown as ToolAuditEventRow[]).map(
-      rowToToolAuditEvent
-    );
-    const approvalEvents = (
-      selectAllApprovalEvents.all() as unknown as ApprovalAuditEventRow[]
-    ).map(rowToApprovalAuditEvent);
+      const toolEvents = (selectAllToolEvents.all() as unknown as ToolAuditEventRow[]).map(
+        rowToToolAuditEvent
+      );
+      const approvalEvents = (
+        selectAllApprovalEvents.all() as unknown as ApprovalAuditEventRow[]
+      ).map(rowToApprovalAuditEvent);
 
-    adopt('tool', toolEvents, verifyToolAuditChain(toolEvents).valid);
-    adopt('approval', approvalEvents, verifyApprovalAuditChain(approvalEvents).valid);
+      if (
+        !verifyToolAuditChain(toolEvents).valid ||
+        !verifyApprovalAuditChain(approvalEvents).valid
+      ) {
+        return;
+      }
+
+      sealAnchor(
+        'tool',
+        toolEvents.length,
+        toolEvents.at(-1)?.eventHash ?? AUDIT_CHAIN_GENESIS_HASH
+      );
+      sealAnchor(
+        'approval',
+        approvalEvents.length,
+        approvalEvents.at(-1)?.eventHash ?? AUDIT_CHAIN_GENESIS_HASH
+      );
+    });
   }
 
-  const memoryHead = { tool: previousToolEventHash, approval: previousApprovalEventHash };
-
   /**
-   * Append one event to a chain. With a key this is atomic with the head
-   * update and refuses to write when the current head does not authenticate
-   * or does not match the last stored event, so a tampered chain is never
-   * silently extended and re-sealed. Without a key it only tracks the last
-   * hash in memory, as before ADR-022.
+   * Append one event to a chain, atomically with the head update, under the
+   * database write lock (ADR-023). The previous hash is read inside the
+   * transaction, so two writers - even on separate connections - are
+   * serialised and each links to the other's event; none can read a stale
+   * head. With a key it also refuses to write when the current head does not
+   * authenticate or does not match the last stored event, so a tampered chain
+   * is never silently extended and re-sealed. Without a key the chain is
+   * linked to the last stored row but no head is kept.
    */
   function appendEvent<T>(
     chain: Chain,
     write: (previousEventHash: string) => { eventHash: string; value: T }
   ): T {
-    if (auditKey === undefined) {
-      const { eventHash, value } = write(memoryHead[chain]);
+    return inWriteTransaction(database, () => {
+      const lastHash = lastHashOf[chain]();
 
-      memoryHead[chain] = eventHash;
+      if (auditKey === undefined) {
+        return write(lastHash).value;
+      }
 
-      return value;
-    }
-
-    return inSavepoint(database, () => {
-      const problem = anchorProblem(chain, { head: lastHashOf[chain]() });
-
-      if (problem !== undefined) {
+      if (anchorProblem(chain, { head: lastHash }) !== undefined) {
         throw new Error('The audit chain head failed verification; the event was not recorded.');
       }
 
       const anchor = readAnchor(chain) as ChainAnchorRow;
-      const { eventHash, value } = write(anchor.head_hash);
+      const { eventHash, value } = write(lastHash);
 
-      sealAnchor(chain, Number(anchor.event_count) + 1, eventHash);
+      sealAnchor(chain, anchor.event_count + 1, eventHash);
 
       return value;
     });
   }
 
-  const verifyWithAnchor = (
+  const INTERNAL_FAILURE: AuditChainVerificationResult = Object.freeze({
+    valid: false,
+    brokenAtIndex: null,
+    reason: 'the chain could not be verified',
+    category: 'internal_error'
+  });
+
+  /**
+   * Verify one chain against its stored events and, with a key, its head.
+   * Events and head are read in one snapshot. Never throws: an unexpected
+   * failure is an invalid result (fail closed).
+   */
+  const verifyStored = <E extends { eventHash: string }>(
     chain: Chain,
-    result: AuditChainVerificationResult,
-    events: ReadonlyArray<{ eventHash: string }>
+    load: () => E[],
+    verify: (events: E[]) => AuditChainVerificationResult
   ): AuditChainVerificationResult => {
-    if (!result.valid) {
-      return result;
+    try {
+      return inReadTransaction(database, () => {
+        const events = load();
+        const result = verify(events);
+
+        if (!result.valid) {
+          return result;
+        }
+
+        const problem = anchorProblem(chain, {
+          head: events.at(-1)?.eventHash ?? AUDIT_CHAIN_GENESIS_HASH,
+          count: events.length
+        });
+
+        return problem === undefined
+          ? result
+          : {
+              valid: false,
+              brokenAtIndex: null,
+              reason: problem.reason,
+              category: problem.category
+            };
+      });
+    } catch {
+      return INTERNAL_FAILURE;
     }
-
-    const problem = anchorProblem(chain, {
-      head: events.at(-1)?.eventHash ?? AUDIT_CHAIN_GENESIS_HASH,
-      count: events.length
-    });
-
-    return problem === undefined ? result : { valid: false, brokenAtIndex: null, reason: problem };
   };
 
   return withIntentRecording({
@@ -501,10 +629,12 @@ export function createSqliteAuditService(
     },
 
     verifyEvents(): AuditChainVerificationResult {
-      const rows = selectAllToolEvents.all() as unknown as ToolAuditEventRow[];
-      const events = rows.map(rowToToolAuditEvent);
-
-      return verifyWithAnchor('tool', verifyToolAuditChain(events), events);
+      return verifyStored(
+        'tool',
+        () =>
+          (selectAllToolEvents.all() as unknown as ToolAuditEventRow[]).map(rowToToolAuditEvent),
+        verifyToolAuditChain
+      );
     },
 
     recordApproval(entry): ApprovalAuditEvent {
@@ -560,10 +690,14 @@ export function createSqliteAuditService(
     },
 
     verifyApprovalEvents(): AuditChainVerificationResult {
-      const rows = selectAllApprovalEvents.all() as unknown as ApprovalAuditEventRow[];
-      const events = rows.map(rowToApprovalAuditEvent);
-
-      return verifyWithAnchor('approval', verifyApprovalAuditChain(events), events);
+      return verifyStored(
+        'approval',
+        () =>
+          (selectAllApprovalEvents.all() as unknown as ApprovalAuditEventRow[]).map(
+            rowToApprovalAuditEvent
+          ),
+        verifyApprovalAuditChain
+      );
     }
   });
 }

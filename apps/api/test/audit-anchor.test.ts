@@ -118,13 +118,13 @@ describe('trusted audit metadata (payload v3)', () => {
     expect(toolTarget('')).toBe('tool:<invalid>');
   });
 
-  it('rejects an actor outside the closed set and over-long metadata', () => {
-    const base = { actor: 'tool_runner' as const, target: 'tool:x', policyVersion: 'p' };
+  it('rejects metadata that was not issued by the trusted decorator', () => {
+    const forged = { actor: 'tool_runner' as const, target: 'tool:x', policyVersion: 'policy-1' };
 
-    expect(() => versionFields('fp', { ...base, actor: 'model' as never })).toThrow();
-    expect(() => versionFields('fp', { ...base, target: 'x'.repeat(201) })).toThrow();
-    expect(() => versionFields('fp', { ...base, policyVersion: '' })).toThrow();
-    expect(versionFields('fp', base)).toMatchObject({ payloadVersion: 3 });
+    expect(() => versionFields('fp', forged)).toThrow();
+    expect(() => versionFields('fp', { ...forged, actor: 'model' as never })).toThrow();
+    expect(() => versionFields('fp', Object.freeze({ ...forged }))).toThrow();
+    expect(versionFields('fp')).toMatchObject({ payloadVersion: 2 });
   });
 
   it('the payload hash covers actor, target and policy version', () => {
@@ -238,7 +238,7 @@ describe('append-only triggers and keyed chain heads', () => {
     const result = audit.verifyEvents();
 
     expect(result.valid).toBe(false);
-    expect(result.reason).toMatch(/does not match the stored events/);
+    expect(result.reason).toMatch(/does not match/);
   });
 
   it('detects a replaced chain head', () => {

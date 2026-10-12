@@ -40,6 +40,13 @@ export interface AuditKeyStorageDependencies {
   platform?: NodeJS.Platform;
   /** Windows ACL hardening; injectable so it can be tested on any platform. */
   restrictWindowsPermissions?: (path: string) => boolean;
+  /**
+   * When false a missing key file is an error instead of being generated.
+   * Set when the audit history was already sealed with a key (ADR-023): a
+   * fresh key would not authenticate it, and silently replacing the key would
+   * hide that the old one is gone.
+   */
+  allowCreate?: boolean;
 }
 
 /** A fresh in-memory key, for databases that do not outlive the process. */
@@ -133,6 +140,12 @@ export function loadOrCreateAuditKey(
     restrictPermissions(path, platform, dependencies);
 
     return { key: Buffer.from(content, 'base64url'), createdNow: false };
+  }
+
+  if (dependencies.allowCreate === false) {
+    throw new AuditKeyStorageError(
+      'The audit key file is missing but the audit log was sealed with it, so the log cannot be verified. Restore the key file, or reset the key file and the database together.'
+    );
   }
 
   const key = randomBytes(AUDIT_KEY_BYTES);

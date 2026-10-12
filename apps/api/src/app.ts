@@ -3,6 +3,7 @@ import type {
   ApprovalErrorCode,
   ApprovalRequest,
   ApprovalResponse,
+  AuditChainVerificationResult,
   AuditEventList,
   AuditVerificationReport,
   CreateTaskRequest,
@@ -30,7 +31,8 @@ import {
 import { buildHostAllowlist } from './security/network.js';
 import { registerRequestGuard } from './security/request-guard.js';
 import { createTaskRepository } from './tasks.js';
-import { reconcileUnresolvedIntents } from './tools/audit.js';
+import { reconcileUnresolvedIntents, type AuditService } from './tools/audit.js';
+import { auditHistoryIsSealed } from './tools/audit-sqlite.js';
 import { ApprovalError, createToolSystem, type PendingInvocationRecord } from './tools/index.js';
 
 export interface UltronApp {
@@ -57,14 +59,58 @@ export interface AppDependencies {
   auditKey?: AuditKeyMaterial;
 }
 
-function resolveAuditKey(config: AppConfig, dependencies: AppDependencies): AuditKeyMaterial {
+const VERIFICATION_FAILED: AuditChainVerificationResult = Object.freeze({
+  valid: false,
+  brokenAtIndex: null,
+  reason: 'the chain could not be verified',
+  category: 'internal_error'
+});
+
+/** Verification must never throw into the route or startup: an error is an invalid result. */
+function safeVerify(verify: () => AuditChainVerificationResult): AuditChainVerificationResult {
+  try {
+    return verify();
+  } catch {
+    return VERIFICATION_FAILED;
+  }
+}
+
+function verifyBothAuditChains(audit: AuditService): {
+  valid: boolean;
+  tool: { valid: boolean; category?: string; reason?: string };
+  approval: { valid: boolean; category?: string; reason?: string };
+} {
+  const summarise = (
+    result: AuditChainVerificationResult
+  ): { valid: boolean; category?: string; reason?: string } =>
+    result.valid
+      ? { valid: true }
+      : {
+          valid: false,
+          ...(result.category === undefined ? {} : { category: result.category }),
+          reason: result.reason ?? 'unknown'
+        };
+  const tool = summarise(safeVerify(() => audit.verifyEvents()));
+  const approval = summarise(safeVerify(() => audit.verifyApprovalEvents()));
+
+  return { valid: tool.valid && approval.valid, tool, approval };
+}
+
+function resolveAuditKey(
+  config: AppConfig,
+  dependencies: AppDependencies,
+  database: DatabaseConnection
+): AuditKeyMaterial {
   if (dependencies.auditKey !== undefined) {
     return dependencies.auditKey;
   }
 
+  // A missing key is regenerated only for a history that was never sealed.
   return config.auditKeyPath === undefined
     ? createEphemeralAuditKey()
-    : loadOrCreateAuditKey(config.auditKeyPath);
+    : loadOrCreateAuditKey(config.auditKeyPath, {
+        allowCreate: !auditHistoryIsSealed(database.db)
+      });
 }
 
 function resolveApiToken(
@@ -183,9 +229,19 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
    *
    * This keeps the model outside the security boundary.
    */
+  let auditKey: AuditKeyMaterial;
+
+  try {
+    auditKey = resolveAuditKey(config, dependencies, database);
+  } catch (error) {
+    // Do not leave the database open when the audit key cannot be established.
+    database.close();
+    throw error;
+  }
+
   const toolSystem = createToolSystem(database.db, config.workspaceDir, {
     approvalTtlMs: config.approvalTtlMs,
-    auditKey: resolveAuditKey(config, dependencies)
+    auditKey
   });
 
   /*
@@ -216,12 +272,28 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   });
 
   /*
+   * Verify both audit chains at startup (ADR-023). A failure is logged by
+   * category and fixed reason text only - never with stored values or key material - and execution
+   * intents are not reconciled, because that would append to a chain that
+   * cannot be trusted. The runner and approval service independently refuse
+   * to write while the head fails verification, so the service fails closed.
+   */
+  const startupVerification = verifyBothAuditChains(toolSystem.audit);
+
+  if (!startupVerification.valid) {
+    app.log.error(
+      { tool: startupVerification.tool, approval: startupVerification.approval },
+      'Audit verification failed at startup; audit writes are refused until the log is restored.'
+    );
+  }
+
+  /*
    * Close execution intents left unresolved by a crash or restart (ADR-021).
    * A failure here must not stop the service: the runner already refuses to
    * execute when it cannot write audit events, and the next start retries.
    */
   try {
-    const closed = reconcileUnresolvedIntents(toolSystem.audit);
+    const closed = startupVerification.valid ? reconcileUnresolvedIntents(toolSystem.audit) : 0;
 
     if (closed > 0) {
       app.log.warn(
@@ -498,8 +570,8 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   }));
 
   app.get('/v1/audit/verify', async (): Promise<AuditVerificationReport> => ({
-    events: toolSystem.audit.verifyEvents(),
-    approvalEvents: toolSystem.audit.verifyApprovalEvents()
+    events: safeVerify(() => toolSystem.audit.verifyEvents()),
+    approvalEvents: safeVerify(() => toolSystem.audit.verifyApprovalEvents())
   }));
 
   app.setErrorHandler((error, request, reply) => {

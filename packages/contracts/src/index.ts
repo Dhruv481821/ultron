@@ -421,6 +421,24 @@ export interface ToolAuditEvent {
 export const AUDIT_CHAIN_GENESIS_HASH = '0'.repeat(64);
 
 /**
+ * Why a verification failed (additive; present only when invalid, ADR-023).
+ * - chain_broken: an event does not link to, or hash like, its neighbours
+ * - malformed_row: a stored value has an impossible type, format or enum
+ * - head_malformed: the stored chain head has an impossible shape
+ * - head_unauthenticated: the head is missing, unsealed or fails its HMAC
+ *   (replaced, modified, or the audit key changed)
+ * - head_mismatch: an authentic head disagrees with the stored events
+ * - internal_error: verification itself failed; the chain is not trusted
+ */
+export type AuditVerificationCategory =
+  | 'chain_broken'
+  | 'malformed_row'
+  | 'head_malformed'
+  | 'head_unauthenticated'
+  | 'head_mismatch'
+  | 'internal_error';
+
+/**
  * Result of walking an audit hash chain to verify its integrity.
  *
  * Per ADR-007 / SECURITY_ARCHITECTURE.md: tamper-evident means the chain can
@@ -436,6 +454,8 @@ export interface AuditChainVerificationResult {
   reason: string | null;
   /** Payload version of the event at which the chain broke; present only when invalid. */
   brokenAtPayloadVersion?: AuditPayloadVersion;
+  /** Failure category; present only when invalid. */
+  category?: AuditVerificationCategory;
 }
 
 // ---------------------------------------------------------------------------

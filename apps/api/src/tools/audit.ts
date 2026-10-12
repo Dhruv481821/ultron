@@ -45,8 +45,11 @@ export interface AuditMetadata {
   policyVersion: string;
 }
 
-const MAX_TARGET_LENGTH = 200;
-const MAX_POLICY_VERSION_LENGTH = 64;
+/** Shape of a version 3 target: `tool:<toolId>` or the invalid-id placeholder. */
+export const AUDIT_TARGET_PATTERN = /^tool:(?:[A-Za-z0-9._:-]{1,128}|<invalid>)$/;
+
+/** Shape of a policy version string such as POLICY_VERSION. */
+export const AUDIT_POLICY_VERSION_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 /**
  * The target recorded for an event about a tool: `tool:<toolId>`. A tool id
@@ -58,14 +61,34 @@ export function toolTarget(toolId: string): string {
   return /^[A-Za-z0-9._:-]{1,128}$/.test(toolId) ? `tool:${toolId}` : 'tool:<invalid>';
 }
 
-function assertAuditMetadata(metadata: AuditMetadata): void {
+/*
+ * Metadata objects the stores will accept are issued only by issueMetadata(),
+ * which is private to this module and only reachable through
+ * withTrustedMetadata() and the intent-closing path. A store rejects any
+ * metadata object that is not in this registry, so code that merely holds a
+ * raw AuditService cannot fabricate an actor, target or policy version
+ * (ADR-023). Objects are frozen, so they cannot be altered after issue.
+ */
+const issuedMetadata = new WeakSet<object>();
+
+function issueMetadata(actor: AuditActor, target: string, policyVersion: string): AuditMetadata {
   if (
-    !AUDIT_ACTORS.includes(metadata.actor) ||
-    metadata.target.length === 0 ||
-    metadata.target.length > MAX_TARGET_LENGTH ||
-    metadata.policyVersion.length === 0 ||
-    metadata.policyVersion.length > MAX_POLICY_VERSION_LENGTH
+    !AUDIT_ACTORS.includes(actor) ||
+    !AUDIT_TARGET_PATTERN.test(target) ||
+    !AUDIT_POLICY_VERSION_PATTERN.test(policyVersion)
   ) {
+    throw new Error('Audit metadata is not acceptable.');
+  }
+
+  const metadata: AuditMetadata = Object.freeze({ actor, target, policyVersion });
+
+  issuedMetadata.add(metadata);
+
+  return metadata;
+}
+
+function assertAuditMetadata(metadata: AuditMetadata): void {
+  if (!issuedMetadata.has(metadata)) {
     throw new Error('Audit metadata is not acceptable.');
   }
 }
@@ -339,11 +362,7 @@ export function withTrustedMetadata(
   source: { actor: AuditActor; policyVersion: string }
 ): AuditService {
   const stamp = (toolId: string): { metadata: AuditMetadata } => ({
-    metadata: {
-      actor: source.actor,
-      target: toolTarget(toolId),
-      policyVersion: source.policyVersion
-    }
+    metadata: issueMetadata(source.actor, toolTarget(toolId), source.policyVersion)
   });
 
   return {
@@ -387,11 +406,8 @@ export function withIntentRecording(
         intent.target !== undefined &&
         intent.policyVersion !== undefined
           ? {
-              metadata: {
-                actor: 'startup_reconciliation' as const,
-                target: intent.target,
-                policyVersion: intent.policyVersion
-              }
+              // Re-validated: the intent was read back from storage.
+              metadata: issueMetadata('startup_reconciliation', intent.target, intent.policyVersion)
             }
           : {})
       })
@@ -524,13 +540,178 @@ export function computeEventHash(previousEventHash: string, payloadHash: string)
   return sha256(`${previousEventHash}|${payloadHash}`);
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HASH_PATTERN = /^[0-9a-f]{64}$/;
+const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const MAX_TEXT_FIELD_LENGTH = 1024;
+const MAX_FINGERPRINT_LENGTH = 128;
+
+const RISK_VALUES = ['GREEN', 'YELLOW', 'RED', 'BLOCKED'];
+const POLICY_DECISION_VALUES = ['ALLOW', 'REQUIRE_APPROVAL', 'BLOCK'];
+const APPROVAL_STATE_VALUES = ['not_required', 'pending', 'approved', 'denied'];
+const EXECUTION_STATE_VALUES = [
+  'not_executed',
+  'intended',
+  'interrupted',
+  'succeeded',
+  'failed',
+  'blocked',
+  'timed_out',
+  'cancelled'
+];
+const RESULT_CLASSIFICATION_VALUES = [
+  'success',
+  'failure',
+  'blocked',
+  'pending_approval',
+  'pending_execution',
+  'interrupted',
+  'timeout',
+  'cancelled'
+];
+const APPROVAL_DECISION_VALUES = ['granted', 'revoked', 'rejected'];
+
+const isText = (value: unknown): boolean =>
+  typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT_FIELD_LENGTH;
+
+const isOneOf = (values: ReadonlyArray<string>, value: unknown): boolean =>
+  typeof value === 'string' && values.includes(value);
+
+/**
+ * Name of the first field of an event whose value is impossible for a genuine
+ * event (wrong type, format, enum or metadata), or undefined. Values are
+ * never echoed, only field names. Checked before any hashing so a malformed
+ * row produces a structured failure instead of an exception or a misleading
+ * hash comparison (ADR-023).
+ */
+function findMalformedCommonField(event: Record<string, unknown>): string | undefined {
+  const eventId = event['eventId'];
+
+  if (typeof eventId !== 'string' || !UUID_PATTERN.test(eventId)) {
+    return 'eventId';
+  }
+
+  const timestamp = event['timestampUtc'];
+
+  if (
+    typeof timestamp !== 'string' ||
+    !TIMESTAMP_PATTERN.test(timestamp) ||
+    Number.isNaN(Date.parse(timestamp))
+  ) {
+    return 'timestampUtc';
+  }
+
+  for (const field of ['invocationId', 'toolId']) {
+    if (!isText(event[field])) {
+      return field;
+    }
+  }
+
+  for (const field of ['payloadHash', 'previousEventHash', 'eventHash']) {
+    const value = event[field];
+
+    if (typeof value !== 'string' || !HASH_PATTERN.test(value)) {
+      return field;
+    }
+  }
+
+  const version = event['payloadVersion'];
+
+  if (version !== undefined && version !== 1 && version !== 2 && version !== 3) {
+    return 'payloadVersion';
+  }
+
+  const fingerprint = event['argumentsFingerprint'];
+
+  if (
+    fingerprint !== undefined &&
+    (typeof fingerprint !== 'string' ||
+      fingerprint.length === 0 ||
+      fingerprint.length > MAX_FINGERPRINT_LENGTH)
+  ) {
+    return 'argumentsFingerprint';
+  }
+
+  const effectiveVersion = version ?? 1;
+
+  // Version 1 does not hash the fingerprint, so a value there is unauthenticated.
+  if (effectiveVersion === 1 && fingerprint !== undefined) {
+    return 'argumentsFingerprint';
+  }
+
+  if (effectiveVersion === 3) {
+    const target = event['target'];
+    const policyVersion = event['policyVersion'];
+
+    if (!isOneOf(AUDIT_ACTORS, event['actor'])) {
+      return 'actor';
+    }
+
+    if (typeof target !== 'string' || !AUDIT_TARGET_PATTERN.test(target)) {
+      return 'target';
+    }
+
+    if (typeof policyVersion !== 'string' || !AUDIT_POLICY_VERSION_PATTERN.test(policyVersion)) {
+      return 'policyVersion';
+    }
+  } else if (
+    event['actor'] !== undefined ||
+    event['target'] !== undefined ||
+    event['policyVersion'] !== undefined
+  ) {
+    // Metadata outside a version 3 event is not covered by the hash.
+    return 'metadata';
+  }
+
+  return undefined;
+}
+
+/** See findMalformedCommonField(). Exported for the SQLite store and tests. */
+export function findMalformedToolEvent(event: ToolAuditEvent): string | undefined {
+  const record = event as unknown as Record<string, unknown>;
+  const common = findMalformedCommonField(record);
+
+  if (common !== undefined) {
+    return common;
+  }
+
+  if (!isText(record['correlationId'])) {
+    return 'correlationId';
+  }
+
+  const enumerated: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+    ['riskClassification', RISK_VALUES],
+    ['policyDecision', POLICY_DECISION_VALUES],
+    ['approvalState', APPROVAL_STATE_VALUES],
+    ['executionState', EXECUTION_STATE_VALUES],
+    ['resultClassification', RESULT_CLASSIFICATION_VALUES]
+  ];
+
+  return enumerated.find(([field, values]) => !isOneOf(values, record[field]))?.[0];
+}
+
+/** See findMalformedCommonField(). */
+export function findMalformedApprovalEvent(event: ApprovalAuditEvent): string | undefined {
+  const record = event as unknown as Record<string, unknown>;
+
+  return (
+    findMalformedCommonField(record) ??
+    (isOneOf(APPROVAL_DECISION_VALUES, record['decision']) ? undefined : 'decision')
+  );
+}
+
 /**
  * Walk a hash chain and verify every link. Generic over the event shape so
  * the same logic serves both the ToolAuditEvent chain and the
  * ApprovalAuditEvent chain.
+ *
+ * Never throws: any unexpected failure is reported as an invalid result
+ * (fail closed). Checks, per event and in this order: well-formed values,
+ * link to the preceding event, payload hash, event hash, unique event id.
  */
 function verifyChain<
   T extends {
+    eventId: string;
     payloadHash: string;
     previousEventHash: string;
     eventHash: string;
@@ -538,52 +719,88 @@ function verifyChain<
   }
 >(
   events: ReadonlyArray<T>,
-  recomputePayloadHash: (event: T) => string
+  recomputePayloadHash: (event: T) => string,
+  findMalformed: (event: T) => string | undefined
 ): AuditChainVerificationResult {
-  let expectedPreviousHash = AUDIT_CHAIN_GENESIS_HASH;
+  try {
+    let expectedPreviousHash = AUDIT_CHAIN_GENESIS_HASH;
+    const seenEventIds = new Set<string>();
 
-  for (let index = 0; index < events.length; index++) {
-    const event = events[index];
+    for (let index = 0; index < events.length; index++) {
+      const event = events[index];
 
-    if (event === undefined) {
-      continue;
+      if (event === undefined) {
+        continue;
+      }
+
+      const malformedField = findMalformed(event);
+
+      if (malformedField !== undefined) {
+        return {
+          valid: false,
+          brokenAtIndex: index,
+          reason: `a stored event has an invalid value (${malformedField})`,
+          category: 'malformed_row'
+        };
+      }
+
+      if (event.previousEventHash !== expectedPreviousHash) {
+        return {
+          valid: false,
+          brokenAtIndex: index,
+          reason: 'previousEventHash does not match the preceding event in the chain',
+          brokenAtPayloadVersion: event.payloadVersion ?? 1,
+          category: 'chain_broken'
+        };
+      }
+
+      const recomputedPayloadHash = recomputePayloadHash(event);
+
+      if (recomputedPayloadHash !== event.payloadHash) {
+        return {
+          valid: false,
+          brokenAtIndex: index,
+          reason: 'payloadHash does not match the event content \u2014 content was modified',
+          brokenAtPayloadVersion: event.payloadVersion ?? 1,
+          category: 'chain_broken'
+        };
+      }
+
+      const recomputedEventHash = computeEventHash(event.previousEventHash, event.payloadHash);
+
+      if (recomputedEventHash !== event.eventHash) {
+        return {
+          valid: false,
+          brokenAtIndex: index,
+          reason: 'eventHash does not match previousEventHash + payloadHash',
+          brokenAtPayloadVersion: event.payloadVersion ?? 1,
+          category: 'chain_broken'
+        };
+      }
+
+      if (seenEventIds.has(event.eventId)) {
+        return {
+          valid: false,
+          brokenAtIndex: index,
+          reason: 'eventId appears more than once in the chain',
+          brokenAtPayloadVersion: event.payloadVersion ?? 1,
+          category: 'chain_broken'
+        };
+      }
+
+      seenEventIds.add(event.eventId);
+      expectedPreviousHash = event.eventHash;
     }
 
-    if (event.previousEventHash !== expectedPreviousHash) {
-      return {
-        valid: false,
-        brokenAtIndex: index,
-        reason: 'previousEventHash does not match the preceding event in the chain',
-        brokenAtPayloadVersion: event.payloadVersion ?? 1
-      };
-    }
-
-    const recomputedPayloadHash = recomputePayloadHash(event);
-
-    if (recomputedPayloadHash !== event.payloadHash) {
-      return {
-        valid: false,
-        brokenAtIndex: index,
-        reason: 'payloadHash does not match the event content � content was modified',
-        brokenAtPayloadVersion: event.payloadVersion ?? 1
-      };
-    }
-
-    const recomputedEventHash = computeEventHash(event.previousEventHash, event.payloadHash);
-
-    if (recomputedEventHash !== event.eventHash) {
-      return {
-        valid: false,
-        brokenAtIndex: index,
-        reason: 'eventHash does not match previousEventHash + payloadHash',
-        brokenAtPayloadVersion: event.payloadVersion ?? 1
-      };
-    }
-
-    expectedPreviousHash = event.eventHash;
+    return { valid: true, brokenAtIndex: null, reason: null };
+  } catch {
+    return {
+      valid: false,
+      brokenAtIndex: null,
+      reason: 'the chain could not be verified',
+      category: 'internal_error'
+    };
   }
-
-  return { valid: true, brokenAtIndex: null, reason: null };
 }
 
 /**
@@ -595,24 +812,27 @@ function verifyChain<
 export function verifyToolAuditChain(
   events: ReadonlyArray<ToolAuditEvent>
 ): AuditChainVerificationResult {
-  return verifyChain(events, (event) =>
-    hashToolEventPayload({
-      eventId: event.eventId,
-      timestampUtc: event.timestampUtc,
-      invocationId: event.invocationId,
-      toolId: event.toolId,
-      riskClassification: event.riskClassification,
-      policyDecision: event.policyDecision,
-      approvalState: event.approvalState,
-      executionState: event.executionState,
-      resultClassification: event.resultClassification,
-      correlationId: event.correlationId,
-      payloadVersion: event.payloadVersion,
-      argumentsFingerprint: event.argumentsFingerprint,
-      actor: event.actor,
-      target: event.target,
-      policyVersion: event.policyVersion
-    })
+  return verifyChain(
+    events,
+    (event) =>
+      hashToolEventPayload({
+        eventId: event.eventId,
+        timestampUtc: event.timestampUtc,
+        invocationId: event.invocationId,
+        toolId: event.toolId,
+        riskClassification: event.riskClassification,
+        policyDecision: event.policyDecision,
+        approvalState: event.approvalState,
+        executionState: event.executionState,
+        resultClassification: event.resultClassification,
+        correlationId: event.correlationId,
+        payloadVersion: event.payloadVersion,
+        argumentsFingerprint: event.argumentsFingerprint,
+        actor: event.actor,
+        target: event.target,
+        policyVersion: event.policyVersion
+      }),
+    findMalformedToolEvent
   );
 }
 
@@ -623,19 +843,22 @@ export function verifyToolAuditChain(
 export function verifyApprovalAuditChain(
   events: ReadonlyArray<ApprovalAuditEvent>
 ): AuditChainVerificationResult {
-  return verifyChain(events, (event) =>
-    hashApprovalEventPayload({
-      eventId: event.eventId,
-      timestampUtc: event.timestampUtc,
-      invocationId: event.invocationId,
-      toolId: event.toolId,
-      decision: event.decision,
-      payloadVersion: event.payloadVersion,
-      argumentsFingerprint: event.argumentsFingerprint,
-      actor: event.actor,
-      target: event.target,
-      policyVersion: event.policyVersion
-    })
+  return verifyChain(
+    events,
+    (event) =>
+      hashApprovalEventPayload({
+        eventId: event.eventId,
+        timestampUtc: event.timestampUtc,
+        invocationId: event.invocationId,
+        toolId: event.toolId,
+        decision: event.decision,
+        payloadVersion: event.payloadVersion,
+        argumentsFingerprint: event.argumentsFingerprint,
+        actor: event.actor,
+        target: event.target,
+        policyVersion: event.policyVersion
+      }),
+    findMalformedApprovalEvent
   );
 }
 

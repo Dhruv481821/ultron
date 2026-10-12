@@ -60,7 +60,7 @@ function seedLegacyDatabase(path: string, toolCount: number, approvalCount: numb
 
   for (let i = 0; i < toolCount; i += 1) {
     const fields = {
-      eventId: `tool-${i.toString()}`,
+      eventId: `00000000-0000-4000-8000-${i.toString().padStart(12, '0')}`,
       timestampUtc: `2026-01-01T00:00:0${i.toString()}.000Z`,
       invocationId: `inv-${i.toString()}`,
       toolId: 'system.echo',
@@ -102,7 +102,7 @@ function seedLegacyDatabase(path: string, toolCount: number, approvalCount: numb
 
   for (let i = 0; i < approvalCount; i += 1) {
     const fields = {
-      eventId: `appr-${i.toString()}`,
+      eventId: `00000000-0000-4000-8000-${(100 + i).toString().padStart(12, '0')}`,
       timestampUtc: `2026-01-01T00:01:0${i.toString()}.000Z`,
       invocationId: `inv-${i.toString()}`,
       toolId: 'file.read',
