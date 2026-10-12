@@ -11,6 +11,8 @@ import type {
 import { MemoryError } from './errors.js';
 import type {
   MemoryItemRow,
+  MemoryItemState,
+  MemoryItemStateRow,
   MemoryRepository,
   MemoryRepositoryOptions,
   MemorySearchMatch
@@ -130,6 +132,21 @@ function rowToItem(row: MemoryItemRow): MemoryItem {
   });
 }
 
+/** A status-aware row: the item, plus the validated id of its correction. */
+function rowToState(row: MemoryItemStateRow): MemoryItemState {
+  const item = rowToItem(row);
+
+  if (row.superseded_by_id !== null) {
+    try {
+      validateMemoryId(row.superseded_by_id);
+    } catch {
+      throw new MemoryError('integrity_error');
+    }
+  }
+
+  return Object.freeze({ item, supersededById: row.superseded_by_id });
+}
+
 export function createMemoryRepository(
   database: DatabaseSync,
   options: MemoryRepositoryOptions = {}
@@ -175,6 +192,32 @@ export function createMemoryRepository(
        AND (? IS NULL OR instr(lower(m.content), ?) > 0)
      ORDER BY m.pinned DESC, m.updated_at DESC, m.rowid DESC
      LIMIT ? OFFSET ?`
+  );
+  // Status-aware reads (ADR-028): the item and the id of its correction come from one statement.
+  const STATE_COLUMNS = `${COLUMNS},
+    (SELECT s.id FROM memory_items s
+      WHERE s.supersedes_id = m.id AND s.owner_id = m.owner_id AND s.workspace_id = m.workspace_id
+      LIMIT 1) AS superseded_by_id`;
+  const selectInspect = database.prepare(
+    `SELECT ${STATE_COLUMNS} FROM memory_items m
+     WHERE m.id = ? AND m.owner_id = ? AND m.workspace_id = ?`
+  );
+  const selectInspectList = database.prepare(
+    `SELECT ${STATE_COLUMNS} FROM memory_items m
+     WHERE m.owner_id = ? AND m.workspace_id = ?
+       AND (? IS NULL OR m.type = ?)
+       AND (? IS NULL OR m.pinned = ?)
+       AND (? = 1 OR m.expires_at IS NULL OR m.expires_at > ?)
+       AND (? = 1 OR NOT EXISTS (SELECT 1 FROM memory_items s WHERE s.supersedes_id = m.id))
+       AND (? IS NULL OR ((? = 1 OR m.sensitivity = 'normal') AND instr(lower(m.content), ?) > 0))
+     ORDER BY m.pinned DESC, m.updated_at DESC, m.rowid DESC
+     LIMIT ? OFFSET ?`
+  );
+  const selectSnapshot = database.prepare(
+    `SELECT ${STATE_COLUMNS} FROM memory_items m
+     WHERE m.owner_id = ? AND m.workspace_id = ?
+     ORDER BY m.created_at ASC, m.id ASC
+     LIMIT ?`
   );
   const updateMutable = database.prepare(
     `UPDATE memory_items
@@ -304,6 +347,73 @@ export function createMemoryRepository(
         ) as unknown as MemoryItemRow[];
 
         return rows.map(rowToItem);
+      });
+    },
+
+    inspect(scopeInput, idInput): MemoryItemState | undefined {
+      const scope = validateScope(scopeInput);
+      const id = validateMemoryId(idInput);
+
+      return guarded(() => {
+        const row = selectInspect.get(id, scope.ownerId, scope.workspaceId) as
+          | MemoryItemStateRow
+          | undefined;
+
+        return row === undefined ? undefined : rowToState(row);
+      });
+    },
+
+    inspectList(scopeInput, optionsInput, searchSensitiveText): MemoryItemState[] {
+      const scope = validateScope(scopeInput);
+      const filters = validateListOptions(optionsInput);
+      const now = nowIso();
+
+      if (typeof searchSensitiveText !== 'boolean') {
+        throw new MemoryError('invalid_input', { field: 'searchSensitiveText' });
+      }
+
+      return guarded(() => {
+        const rows = selectInspectList.all(
+          scope.ownerId,
+          scope.workspaceId,
+          filters.type,
+          filters.type,
+          filters.pinned === null ? null : filters.pinned ? 1 : 0,
+          filters.pinned === null ? null : filters.pinned ? 1 : 0,
+          filters.includeExpired ? 1 : 0,
+          now,
+          filters.includeSuperseded ? 1 : 0,
+          filters.text,
+          searchSensitiveText ? 1 : 0,
+          filters.text,
+          filters.limit,
+          filters.offset
+        ) as unknown as MemoryItemStateRow[];
+
+        return rows.map(rowToState);
+      });
+    },
+
+    snapshot(scopeInput, maxItems): MemoryItemState[] {
+      const scope = validateScope(scopeInput);
+
+      if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 100_000) {
+        throw new MemoryError('invalid_input', { field: 'maxItems' });
+      }
+
+      return guarded(() => {
+        // One extra row distinguishes "exactly at the cap" from "over it".
+        const rows = selectSnapshot.all(
+          scope.ownerId,
+          scope.workspaceId,
+          maxItems + 1
+        ) as unknown as MemoryItemStateRow[];
+
+        if (rows.length > maxItems) {
+          throw new MemoryError('limit_exceeded');
+        }
+
+        return rows.map(rowToState);
       });
     },
 

@@ -1,7 +1,14 @@
 import type {
   CorrectMemoryRequest,
   CreateMemoryRequest,
+  MemoryExport,
+  MemoryForgetResult,
   MemoryItem,
+  MemoryManagementCorrectRequest,
+  MemoryManagementIdRequest,
+  MemoryManagementItem,
+  MemoryManagementList,
+  MemoryManagementListRequest,
   MemoryMatchStrength,
   MemoryRetrievalRequest,
   MemoryRetrievalResult,
@@ -68,6 +75,17 @@ export interface MemorySearchMatch {
   matchStrength: MemoryMatchStrength;
 }
 
+/** Raw row for the status-aware read statements. */
+export interface MemoryItemStateRow extends MemoryItemRow {
+  superseded_by_id: string | null;
+}
+
+/** An item together with the id of the item that corrects it, read in one statement. */
+export interface MemoryItemState {
+  item: MemoryItem;
+  supersededById: string | null;
+}
+
 export interface MemoryRepositoryOptions {
   /** Clock override (epoch ms) for deterministic tests. */
   now?: () => number;
@@ -108,6 +126,31 @@ export interface MemoryRepository {
   search(scope: MemoryScope, criteria: MemorySearchCriteria | unknown): MemorySearchMatch[];
 
   /**
+   * One item in any state (active, expired or superseded) with the id of its
+   * correction, or undefined. Read-only; another scope is undefined.
+   */
+  inspect(scope: MemoryScope, id: string): MemoryItemState | undefined;
+
+  /**
+   * `list` with status. Same filters, bounds and ordering as `list`.
+   * `searchSensitiveText` (trusted callers only) lets the `text` filter match
+   * sensitive content; when false, sensitive items never match a text filter,
+   * so the filter cannot reveal what a redacted stub hides.
+   */
+  inspectList(
+    scope: MemoryScope,
+    options: MemoryListOptions | unknown,
+    searchSensitiveText: boolean
+  ): MemoryItemState[];
+
+  /**
+   * Every item in this scope in any state, ordered by `createdAt` then `id`,
+   * read in a single statement (a consistent snapshot). Throws
+   * `limit_exceeded` rather than returning more than `maxItems`.
+   */
+  snapshot(scope: MemoryScope, maxItems: number): MemoryItemState[];
+
+  /**
    * Change confidence, access scope, expiry or pinned. Identity, ownership,
    * type, content, sensitivity, provenance and creation time are immutable;
    * attempting to set them is rejected. Superseded items are read-only.
@@ -133,6 +176,47 @@ export interface MemoryRepository {
    * propagates beyond the canonical table.
    */
   forget(scope: MemoryScope, id: string): number;
+}
+
+/**
+ * The trusted capability that releases sensitive content from the management
+ * service (ADR-028).
+ *
+ * It is a SEPARATE argument, never a field of a request, and request
+ * validators reject it. Future HTTP or UI code must NOT map an untrusted
+ * request field (a query parameter, a body boolean, a header the client
+ * controls) to this value: it may be passed only by code that has itself
+ * established, outside the request, that the caller is entitled to see
+ * sensitive memory. Nothing authenticates callers yet, so until an
+ * authenticated owner exists no route should pass it.
+ */
+export interface MemoryManagementAccess {
+  readonly sensitiveContent: 'allow';
+}
+
+/**
+ * Trusted-application memory management: inspect, correct, forget and export
+ * the owner's memory. Not a tool, not reachable by the model, not wired to the
+ * orchestrator, runner or approval flow. Scope is always the first argument.
+ */
+export interface MemoryManagementService {
+  list(
+    scope: MemoryScope,
+    request?: MemoryManagementListRequest | unknown,
+    access?: MemoryManagementAccess
+  ): MemoryManagementList;
+  get(
+    scope: MemoryScope,
+    request: MemoryManagementIdRequest | unknown,
+    access?: MemoryManagementAccess
+  ): MemoryManagementItem | undefined;
+  correct(
+    scope: MemoryScope,
+    request: MemoryManagementCorrectRequest | unknown,
+    access?: MemoryManagementAccess
+  ): MemoryManagementItem;
+  forget(scope: MemoryScope, request: MemoryManagementIdRequest | unknown): MemoryForgetResult;
+  export(scope: MemoryScope, request?: unknown, access?: MemoryManagementAccess): MemoryExport;
 }
 
 /**

@@ -870,3 +870,88 @@ export interface MemoryRetrievalResult {
   /** True when more matching items existed than `limit`. */
   truncated: boolean;
 }
+
+/**
+ * Memory management (ADR-028): the view of memory used by TRUSTED application
+ * code to inspect and control the owner's memory. It is never exposed to the
+ * model. The owner/workspace scope is always a separate argument and is not
+ * part of any request. Sensitive content is returned only when trusted code
+ * passes the separate access capability (see MemoryManagementAccess in the API
+ * package); it can never be requested through these request types.
+ */
+export type MemoryManagementStatus = 'active' | 'expired' | 'superseded';
+
+export interface MemoryManagementItem {
+  id: string;
+  type: MemoryType;
+  /** null when the item is sensitive and the caller did not hold the access capability. */
+  content: string | null;
+  contentRedacted: boolean;
+  source: MemorySource;
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  accessScope: MemoryAccessScope;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string | null;
+  /** The item this one corrects, or null. */
+  supersedesId: string | null;
+  /** The item that corrects this one, or null. */
+  supersededById: string | null;
+  /** 'superseded' wins over 'expired'. */
+  status: MemoryManagementStatus;
+}
+
+/** Fixed, enumerated filters only. limit 1..200 (default 50), offset 0..10000. */
+export interface MemoryManagementListRequest {
+  type?: MemoryType;
+  pinned?: boolean;
+  /** ASCII case-insensitive substring of content, at most 200 characters. */
+  text?: string;
+  includeExpired?: boolean;
+  includeSuperseded?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface MemoryManagementList {
+  items: MemoryManagementItem[];
+}
+
+export interface MemoryManagementIdRequest {
+  id: string;
+}
+
+export interface MemoryManagementCorrectRequest {
+  /** The latest version of the item to correct. */
+  id: string;
+  correction: CorrectMemoryRequest;
+}
+
+export interface MemoryForgetResult {
+  /** Rows deleted: the whole correction chain of the item. 0 means no such item in this scope. */
+  deleted: number;
+}
+
+/**
+ * A complete, deterministic snapshot of one scope: active, expired and
+ * superseded items, ordered by createdAt then id. Sensitive items appear as
+ * redacted stubs unless the access capability was held.
+ */
+export interface MemoryExport {
+  format: 'ultron.memory.export';
+  version: 1;
+  /** The only non-deterministic field. */
+  exportedAt: string;
+  scope: MemoryScope;
+  sensitiveContent: 'included' | 'redacted';
+  counts: {
+    total: number;
+    active: number;
+    expired: number;
+    superseded: number;
+    sensitive: number;
+  };
+  items: MemoryManagementItem[];
+}

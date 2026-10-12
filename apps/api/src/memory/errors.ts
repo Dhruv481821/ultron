@@ -12,6 +12,7 @@ export type MemoryErrorCode =
   | 'already_superseded'
   | 'immutable_field'
   | 'integrity_error'
+  | 'limit_exceeded'
   | 'storage_error';
 
 const SAFE_MESSAGES: Record<MemoryErrorCode, string> = {
@@ -22,6 +23,7 @@ const SAFE_MESSAGES: Record<MemoryErrorCode, string> = {
   already_superseded: 'The memory has already been corrected; correct the latest version.',
   immutable_field: 'That field cannot be changed after creation; use a correction.',
   integrity_error: 'A stored memory record could not be verified.',
+  limit_exceeded: 'The memory collection is larger than this operation allows.',
   storage_error: 'The memory could not be stored or read.'
 };
 

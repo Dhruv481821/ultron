@@ -46,6 +46,8 @@ export const MAX_RETRIEVAL_LIMIT = 50;
 export const DEFAULT_LIST_LIMIT = 50;
 export const MAX_LIST_LIMIT = 200;
 export const MAX_LIST_OFFSET = 10_000;
+/** An export is complete or it fails; it is never silently truncated. */
+export const MAX_EXPORT_ITEMS = 5_000;
 
 /** Owner and workspace ids: identifier-like, bounded. */
 const SCOPE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -591,4 +593,74 @@ export function validateSearchCriteria(criteria: unknown): ValidatedRetrievalReq
     pinnedOnly: validateBoolean(criteria['pinnedOnly'], 'pinnedOnly'),
     limit
   };
+}
+
+/** A request that carries exactly one memory id (get, forget). */
+export function validateIdRequest(request: unknown): string {
+  if (!isRecord(request)) {
+    return invalid('request');
+  }
+
+  assertKnownKeys(request, ['id']);
+
+  return validateMemoryId(request['id']);
+}
+
+export interface ValidatedCorrectRequest {
+  id: string;
+  /** Still unvalidated: the repository's correction path validates it. */
+  correction: Record<string, unknown>;
+}
+
+export function validateCorrectRequest(request: unknown): ValidatedCorrectRequest {
+  if (!isRecord(request)) {
+    return invalid('request');
+  }
+
+  assertKnownKeys(request, ['id', 'correction']);
+
+  const id = validateMemoryId(request['id']);
+  const correction = request['correction'];
+
+  if (!isRecord(correction)) {
+    return invalid('correction');
+  }
+
+  return { id, correction };
+}
+
+/** Export takes no parameters: absent or an empty object. */
+export function validateEmptyRequest(request: unknown): void {
+  if (request === undefined) {
+    return;
+  }
+
+  if (!isRecord(request)) {
+    invalid('request');
+  }
+
+  assertKnownKeys(request, []);
+}
+
+/**
+ * The trusted access capability (ADR-028): absent, or exactly
+ * `{ sensitiveContent: 'allow' }`. Anything else is rejected, so a truthy or
+ * partial value can never unlock sensitive content by accident.
+ */
+export function validateManagementAccess(access: unknown): boolean {
+  if (access === undefined) {
+    return false;
+  }
+
+  if (!isRecord(access)) {
+    return invalid('access');
+  }
+
+  assertKnownKeys(access, ['sensitiveContent']);
+
+  if (access['sensitiveContent'] !== 'allow') {
+    return invalid('access');
+  }
+
+  return true;
 }

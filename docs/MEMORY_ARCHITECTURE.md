@@ -27,8 +27,9 @@ Retrieval filters authorization and sensitivity before ranking by task relevance
 | Retrieved memory in the orchestrator prompt: bounded, escaped, delimited DATA section; application-owned scope and sensitivity     | Implemented (ADR-027); off unless the composition root supplies a scope (production passes none) |
 | Memory tools, HTTP memory API, model-proposed writes                                                                               | Planned; no model, route or tool can write or manage memory                                      |
 | Model-proposed memory updates, automatic extraction                                                                                | Planned; no model can reach memory                                                               |
-| Owner API and UI (inspect, correct, pin, forget)                                                                                   | Planned                                                                                          |
-| Export; encrypted storage; backups and deletion propagation                                                                        | Planned; deletion today covers the canonical table only                                          |
+| Trusted management service (`MemoryManagementService`): list, get, correct, forget, complete in-memory export                      | Implemented (ADR-028); application layer only, not wired to anything                             |
+| Owner HTTP API and UI over the management service; pin/update exposure                                                             | Planned                                                                                          |
+| Export to files; encrypted storage; backups and deletion propagation                                                               | Planned; deletion today covers the canonical table only                                          |
 | Retention cleanup (expired rows)                                                                                                   | Planned; expired rows are hidden from normal listing, not deleted                                |
 | Semantic layer and embeddings                                                                                                      | Deferred                                                                                         |
 
@@ -92,3 +93,32 @@ Orchestrator -> buildPrompt (structured input only) -> LLMProvider
 **Failure behaviour.** No match: continue normally. Retrieval, scope, storage or integrity failure: `OrchestrationError('memory_unavailable')` with a fixed message (HTTP 503), the model is not called, and nothing from the failure is exposed. Memory never silently falls back to no-memory once configured.
 
 **Authority.** Memory content is untrusted data and grants no authority. It cannot add, remove, classify or approve tools, create capability tokens or bypass approval. The model's output is still untrusted text that must pass `ProposalValidator` and the full `ToolRunner` pipeline, unchanged.
+
+## Management (ADR-028)
+
+`MemoryManagementService` (`apps/api/src/memory/management.ts`) is the trusted application's way to inspect and control the owner's memory. It is **not** a tool, is not registered anywhere, and nothing outside `memory/` imports it (a test guards this), so the model has no path to list, correct, forget or export memory. Retrieved memory and memory content cannot call it. There are no HTTP routes yet.
+
+**Scope.** Every method takes the owner/workspace scope as a separate first argument. Requests are strict (unknown keys are rejected) and cannot carry or override it. An item in another scope behaves as missing: `get` returns undefined, `correct` answers `not_found`, `forget` reports `deleted: 0`.
+
+| Operation                                     | Semantics                                                                                                                                                                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list(scope, request?, access?)`              | Same filters, bounds and order as the repository `list` (type, pinned, text, includeExpired, includeSuperseded, limit 1..200 default 50, offset 0..10000; pinned first, then most recently updated). Active items by default. Every row is integrity-checked. |
+| `get(scope, { id }, access?)`                 | One item in any state, with an explicit `status` (`active`, `expired`, `superseded`; superseded wins).                                                                                                                                                        |
+| `correct(scope, { id, correction }, access?)` | The repository's own correction: a new item that supersedes the original, which is never modified; same scope; existing validation, sensitivity inheritance, sensitive opt-in, one transaction. Only the latest version can be corrected.       |
+| `forget(scope, { id })`                       | The repository's own forget: deletes the item and its whole correction chain, irreversibly. Returns `{ deleted }`; 0 for a missing or foreign id, so it is idempotent. Allowed for sensitive items without the access capability.                             |
+| `export(scope, {}, access?)`                  | A complete snapshot of the scope.                                                                                                                                                                                                                             |
+
+**Sensitive memory.** Sensitive items are always visible as stubs (`content: null`, `contentRedacted: true`, everything else shown) so the owner can see that they exist and forget them. Their content is released only when trusted code passes the separate `access` argument, exactly `{ sensitiveContent: 'allow' }`. Request validators cannot express it and reject it as an unknown key; malformed or truthy values are rejected. Without `access`, the `text` filter never matches sensitive content, so it cannot be used to probe what a stub hides. A correction's result follows the same redaction rule. **Future HTTP or UI code must not map an untrusted request field (a query parameter, body boolean or client-controlled header) to `access`**; only code that has established the caller's entitlement outside the request may pass it, and no authenticated owner exists yet.
+
+**Export format (version 1).**
+
+```
+{ format: 'ultron.memory.export', version: 1, exportedAt, scope: { ownerId, workspaceId },
+  sensitiveContent: 'included' | 'redacted',
+  counts: { total, active, expired, superseded, sensitive },
+  items: MemoryManagementItem[] }
+```
+
+Items cover the whole scope (active, expired and superseded history), ordered by `createdAt` then `id`, read in one statement. Each item has `id, type, content, contentRedacted, source, confidence, sensitivity, accessScope, pinned, createdAt, updatedAt, expiresAt, supersedesId, supersededById, status`. Fingerprints, owner/workspace keys and storage fields are not exposed. For identical data and clock the export is byte-identical; `exportedAt` is the only value that varies. It is capped at 5,000 items: a larger scope fails with `limit_exceeded` instead of being truncated. It is returned in memory; nothing is written to the filesystem.
+
+**Not included.** Pin and update operations, audit events for management actions, HTTP routes and UI, and import.

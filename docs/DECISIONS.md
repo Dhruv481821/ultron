@@ -379,3 +379,21 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 **Consequences / limitations:** because deterministic matching requires every query term, only short keyword-like inputs retrieve memory; long natural-language inputs get none. Improving recall (term selection, stemming, FTS or semantic search) needs its own ADR. Memory is not audited when read. `server.ts` does not enable the feature.
 
 **Boundary:** the orchestrator and prompt builder import nothing from `memory/`; only `app.ts` does (guarded by a test). Still deferred: authenticated owner identity, memory tools, owner API/UI, model-proposed writes, consent for remote models, embeddings.
+
+## ADR-028: Trusted memory management (Phase 3, step 4) - Accepted
+
+**Context:** the roadmap requires memory the owner can inspect, correct, forget and export. The repository already has the correction and forget primitives; ADR-026/027 made memory readable by retrieval and by prompts. Nothing yet let trusted application code manage memory as a whole, and any such surface must stay unreachable by the model.
+
+**Decision:** add `MemoryManagementService` with `list`, `get`, `correct`, `forget` and `export`, in `apps/api/src/memory/management.ts`, over three read-only repository primitives (`inspect`, `inspectList`, `snapshot`) that return an item together with `supersededById` from one statement. `correct` and `forget` delegate to the existing repository methods. Contracts add a management view type (no fingerprint, no scope keys), request and result types, and the export type. One new error code, `limit_exceeded`. No migration, dependency, route or tool.
+
+**Trust boundary:** scope is a separate first argument and never part of a request; requests are strict. The service is not a tool and is not composed into `app.ts`, the orchestrator, runner or approval flow; a test fails if code outside `memory/` references it. The model has no authority over memory management, and memory content cannot invoke it.
+
+**Sensitive memory:** sensitive items stay visible as redacted stubs so the owner can see and forget them. Content is released only by a separate trusted `access` argument (`{ sensitiveContent: 'allow' }`) that request validators reject; the `text` filter ignores sensitive content without it. Alternatives considered: hiding sensitive items entirely (the owner could not see or forget them), or a request flag (an untrusted request could unlock content). Because nothing authenticates callers yet, `access` is only as trustworthy as the code that passes it, and future routes must never derive it from request data.
+
+**Export:** complete (active, expired, superseded), versioned, ordered by `createdAt` then `id`, taken in one statement, capped at 5,000 items with `limit_exceeded` rather than truncation, returned in memory only. A single rule (stubs unless `access`) applies to list, get, correct results and export, and avoids dangling correction links that omitting sensitive items would create.
+
+**Forget:** unchanged semantics (whole chain, irreversible, idempotent). Confirmation and recovery belong to the future owner-facing layer.
+
+**Deferred:** audit events for management actions (ids and counts only, never content) need a change to the audit implementation and are a follow-up; pin/update exposure; HTTP routes and UI; import; authenticated owner identity; encrypted storage.
+
+**Consequences:** list ordering uses `rowid` as a final tie-break, which is stable within one database file but not portable; export ordering is portable. The `expired` status uses the service clock, so it should share the repository's clock. Management actions are not audited yet.
