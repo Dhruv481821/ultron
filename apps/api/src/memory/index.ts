@@ -1,5 +1,11 @@
 export { MemoryError, type MemoryErrorCode } from './errors.js';
 export { createMemoryRepository } from './repository.js';
+export {
+  createMemoryPromptContext,
+  type MemoryPromptContext,
+  type MemoryPromptContextOptions,
+  type MemoryPromptItem
+} from './prompt-context.js';
 export { createMemoryRetrievalService } from './retrieval.js';
 export type {
   MemoryListOptions,

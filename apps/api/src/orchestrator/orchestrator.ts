@@ -7,7 +7,7 @@ import type {
 import { z } from 'zod';
 import { LLMProviderError, type LLMProvider } from '../llm/provider.js';
 import { OrchestrationError } from './errors.js';
-import { buildPrompt } from './prompt.js';
+import { buildPrompt, type PromptMemoryItem } from './prompt.js';
 import { ProposalValidationError, type ProposalValidator } from '../tools/proposal.js';
 import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 import type { ToolCapabilityView } from '../tools/capability.js';
@@ -125,6 +125,21 @@ export interface Orchestrator {
   handle(request: OrchestrateRequest): Promise<OrchestrateResponse>;
 }
 
+/**
+ * Application-owned source of retrieved memory for a prompt (ADR-027).
+ *
+ * The orchestrator knows nothing about repositories, SQL, owners or
+ * workspaces: the composition root builds this object with a fixed,
+ * application-owned scope and sensitivity policy, and the orchestrator can
+ * only hand it the validated user input. It returns already-authorized,
+ * ordered records, which are UNTRUSTED DATA. It must throw (never return
+ * partial or unscoped data) when it cannot retrieve safely, and it must
+ * return an empty list when there is simply nothing relevant.
+ */
+export interface MemoryContext {
+  retrieve(input: string): ReadonlyArray<PromptMemoryItem>;
+}
+
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
@@ -135,12 +150,17 @@ export interface Orchestrator {
  *
  * The ProposalValidator and ToolRunner are injected so the orchestrator cannot
  * construct or execute arbitrary tool implementations itself.
+ *
+ * `memory`, when supplied, adds bounded retrieved memory to the prompt as
+ * untrusted data. It grants no authority and cannot affect tools. When absent
+ * the prompt is exactly what it was before memory existed.
  */
 export function createOrchestrator(
   provider: LLMProvider,
   proposalValidator?: ProposalValidator,
   toolRunner?: ToolRunner,
-  capability?: ToolCapabilityView
+  capability?: ToolCapabilityView,
+  memory?: MemoryContext
 ): Orchestrator {
   return {
     async handle(request: OrchestrateRequest): Promise<OrchestrateResponse> {
@@ -164,9 +184,23 @@ export function createOrchestrator(
       //
       // No environment variables, secrets, filesystem content, database
       // content, credentials, or unrestricted application state are included.
+      // The only stored data is the bounded, delimited memory section below.
       // ---------------------------------------------------------------------
 
-      const prompt = buildPrompt(parsed.data.input, capability?.list() ?? []);
+      // Retrieved memory (when configured) is untrusted DATA from an
+      // application-owned, scoped source. A failure fails closed: the model is
+      // not called, and nothing from the failure is exposed.
+      let memories: ReadonlyArray<PromptMemoryItem> = [];
+
+      if (memory !== undefined) {
+        try {
+          memories = memory.retrieve(parsed.data.input);
+        } catch {
+          throw new OrchestrationError('memory_unavailable', 'Memory retrieval is unavailable.');
+        }
+      }
+
+      const prompt = buildPrompt(parsed.data.input, capability?.list() ?? [], memories);
 
       // ---------------------------------------------------------------------
       // 3. Generate model output.

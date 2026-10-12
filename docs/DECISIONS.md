@@ -359,3 +359,23 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 **Security implications:** no new authority; memory content is not logged or placed in errors; corrupt rows are refused; approval, policy, capability tokens, runner, audit and emergency stop are untouched.
 
 **Future work:** owner API and UI, untrusted-context boundary and consent for prompt use, memory tools through the policy runtime, Unicode folding (normalise on write), FTS5 or semantic indexing with deletion propagation, audit events for memory reads where required.
+
+## ADR-027: Memory retrieval in orchestrator prompts (Phase 3, step 3) - Accepted
+
+**Context:** ADR-026 made memory retrievable but kept it away from the model, and ADR-010 bars memory retrieval in the orchestrator without its own ADR. This ADR lifts that bar only for read-only, bounded, deterministic prompt context.
+
+**Decision:** the orchestrator accepts an optional `MemoryContext` (`retrieve(input)`), built at the composition root by `createMemoryPromptContext` over `MemoryRetrievalService`. `buildPrompt(input, tools, memories)` renders memories as a delimited DATA section. Memory never enters the preamble, tool description or user turn. No new dependency, migration, tool, route or contract beyond the `memory_unavailable` orchestration error code.
+
+**Scope source:** the codebase has no authenticated owner/workspace identity, and inventing one is out of scope. The scope is therefore an application-owned dependency of `buildApp` (`dependencies.memory`), validated and frozen at composition, never derived from requests, model output or memory content, with no fallback. Production passes none, so behaviour is unchanged until a scope is deliberately wired. A real identity source (ADR for authenticated owner) must replace this injected value before memory is enabled for users.
+
+**Sensitive memory:** `normal_only` by default; `include_sensitive` only by composition-root configuration. User text cannot opt in.
+
+**Prompt safety:** untrusted-data notice; one-line records with markup escaped so records cannot close the block or forge turns; hard limits of 5 records, 500 characters per record and 2000 in total, applied in the prompt builder regardless of what retrieval returns; whole-record inclusion with explicit `truncated` and `<memory_omitted>` markers. This reduces, and does not eliminate, prompt-injection risk: a model may still be influenced by data it reads. That is why authority never depends on the prompt: tool execution still requires `ProposalValidator`, policy, approval, capability tokens, audit and emergency stop, all unchanged.
+
+**Remote models:** combining memory with `ULTRON_ALLOW_REMOTE_LLM` is refused at startup because no per-memory consent mechanism exists.
+
+**Failure:** any retrieval failure other than "this input is not a valid memory query" stops the request with `memory_unavailable` before the model is called; no raw error text is returned.
+
+**Consequences / limitations:** because deterministic matching requires every query term, only short keyword-like inputs retrieve memory; long natural-language inputs get none. Improving recall (term selection, stemming, FTS or semantic search) needs its own ADR. Memory is not audited when read. `server.ts` does not enable the feature.
+
+**Boundary:** the orchestrator and prompt builder import nothing from `memory/`; only `app.ts` does (guarded by a test). Still deferred: authenticated owner identity, memory tools, owner API/UI, model-proposed writes, consent for remote models, embeddings.

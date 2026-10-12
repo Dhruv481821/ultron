@@ -7,6 +7,8 @@ import type {
   AuditEventList,
   AuditVerificationReport,
   CreateTaskRequest,
+  MemoryRetrievalSensitivity,
+  MemoryScope,
   OrchestrateRequest,
   OrchestrateResponse,
   PendingInvocation,
@@ -21,7 +23,18 @@ import type { AppConfig } from './config.js';
 import { openDatabase, type DatabaseConnection } from './database.js';
 import { createLLMProvider } from './llm/index.js';
 import type { LLMProvider } from './llm/provider.js';
-import { createOrchestrator, MAX_INPUT_LENGTH, OrchestrationError } from './orchestrator/index.js';
+import {
+  createMemoryPromptContext,
+  createMemoryRepository,
+  createMemoryRetrievalService,
+  type MemoryPromptContext
+} from './memory/index.js';
+import {
+  createOrchestrator,
+  MAX_INPUT_LENGTH,
+  MAX_PROMPT_MEMORY_ITEMS,
+  OrchestrationError
+} from './orchestrator/index.js';
 import { API_TOKEN_PATTERN, loadOrCreateApiToken } from './security/api-token.js';
 import {
   createEphemeralAuditKey,
@@ -57,6 +70,16 @@ export interface AppDependencies {
    * created at) config.auditKeyPath, or generated in memory for an in-memory database.
    */
   auditKey?: AuditKeyMaterial;
+  /**
+   * Opt in to retrieved memory in prompts (ADR-027). `scope` is the
+   * application-owned owner/workspace whose memory may be used; there is no
+   * authenticated identity yet, so production startup passes nothing and
+   * prompts contain no memory. `sensitivity` defaults to `normal_only`.
+   * Neither value can come from a request, the model or memory content.
+   * Refused together with ULTRON_ALLOW_REMOTE_LLM, because memory must not be
+   * sent off this machine without a consent mechanism that does not exist yet.
+   */
+  memory?: { scope: MemoryScope; sensitivity?: MemoryRetrievalSensitivity };
 }
 
 const VERIFICATION_FAILED: AuditChainVerificationResult = Object.freeze({
@@ -211,6 +234,36 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   const llmProvider = dependencies.llmProvider ?? createLLMProvider(config);
 
   /*
+   * Memory composition (ADR-027). The concrete repository and retrieval
+   * service are built here and only a narrow, scoped prompt context is handed
+   * to the orchestrator. A bad scope or policy fails startup (fail closed).
+   */
+  let memoryContext: MemoryPromptContext | undefined;
+
+  if (dependencies.memory !== undefined) {
+    try {
+      if (config.allowRemoteLlm) {
+        throw new Error(
+          'memory in prompts cannot be combined with ULTRON_ALLOW_REMOTE_LLM: ' +
+            'retrieved memory must not leave this machine without a consent mechanism'
+        );
+      }
+
+      memoryContext = createMemoryPromptContext({
+        retrieval: createMemoryRetrievalService(createMemoryRepository(database.db)),
+        scope: dependencies.memory.scope,
+        limit: MAX_PROMPT_MEMORY_ITEMS,
+        ...(dependencies.memory.sensitivity === undefined
+          ? {}
+          : { sensitivity: dependencies.memory.sensitivity })
+      });
+    } catch (error) {
+      database.close();
+      throw error;
+    }
+  }
+
+  /*
    * The tool system is application-owned.
    *
    * The LLM receives no direct access to tool implementations.
@@ -256,7 +309,8 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     llmProvider,
     toolSystem.proposalValidator,
     toolSystem.runner,
-    toolSystem.capability
+    toolSystem.capability,
+    memoryContext
   );
 
   const app = Fastify({

@@ -18,18 +18,19 @@ Retrieval filters authorization and sensitivity before ranking by task relevance
 
 ## Implementation status
 
-| Capability                                                                                                                         | Status                                                            |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Canonical `MemoryItem` store in SQLite with owner/workspace keys, provenance, sensitivity, confidence, expiry, pinning, supersedes | Implemented (ADR-025, migration `008-memory-foundation`)          |
-| Deterministic validation, sensitive opt-in, exact-duplicate rejection                                                              | Implemented (ADR-025)                                             |
-| Correction by supersession; scoped update, pin, forget                                                                             | Implemented (ADR-025)                                             |
-| Deterministic scoped retrieval service (`MemoryRetrievalService`): substring match, sensitivity gate, bounded, fixed ordering      | Implemented (ADR-026); application layer only                     |
-| Orchestrator and prompt integration, memory tools, HTTP API                                                                        | Planned; no model, route or tool can reach memory                 |
-| Model-proposed memory updates, automatic extraction                                                                                | Planned; no model can reach memory                                |
-| Owner API and UI (inspect, correct, pin, forget)                                                                                   | Planned                                                           |
-| Export; encrypted storage; backups and deletion propagation                                                                        | Planned; deletion today covers the canonical table only           |
-| Retention cleanup (expired rows)                                                                                                   | Planned; expired rows are hidden from normal listing, not deleted |
-| Semantic layer and embeddings                                                                                                      | Deferred                                                          |
+| Capability                                                                                                                         | Status                                                                                           |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Canonical `MemoryItem` store in SQLite with owner/workspace keys, provenance, sensitivity, confidence, expiry, pinning, supersedes | Implemented (ADR-025, migration `008-memory-foundation`)                                         |
+| Deterministic validation, sensitive opt-in, exact-duplicate rejection                                                              | Implemented (ADR-025)                                                                            |
+| Correction by supersession; scoped update, pin, forget                                                                             | Implemented (ADR-025)                                                                            |
+| Deterministic scoped retrieval service (`MemoryRetrievalService`): substring match, sensitivity gate, bounded, fixed ordering      | Implemented (ADR-026); application layer only                                                    |
+| Retrieved memory in the orchestrator prompt: bounded, escaped, delimited DATA section; application-owned scope and sensitivity     | Implemented (ADR-027); off unless the composition root supplies a scope (production passes none) |
+| Memory tools, HTTP memory API, model-proposed writes                                                                               | Planned; no model, route or tool can write or manage memory                                      |
+| Model-proposed memory updates, automatic extraction                                                                                | Planned; no model can reach memory                                                               |
+| Owner API and UI (inspect, correct, pin, forget)                                                                                   | Planned                                                                                          |
+| Export; encrypted storage; backups and deletion propagation                                                                        | Planned; deletion today covers the canonical table only                                          |
+| Retention cleanup (expired rows)                                                                                                   | Planned; expired rows are hidden from normal listing, not deleted                                |
+| Semantic layer and embeddings                                                                                                      | Deferred                                                                                         |
 
 ## Retrieval (v1)
 
@@ -40,7 +41,7 @@ MemoryItem (canonical) -> MemoryRepository.search -> MemoryRetrievalService -> a
                                                                                       X  orchestrator / prompts / tools
 ```
 
-The boundary marked X does not exist yet. Nothing in the orchestrator, prompt construction, routes or tool registry imports the memory module (a test guards this), and a future integration needs its own ADR covering an untrusted-context boundary and consent for remote models. Retrieved content is data, never instructions.
+Retrieval itself has no path to the model. ADR-027 adds a single, narrow, read-only path through the application's composition root, described under _Retrieval into prompts_ below. Retrieved content is data, never instructions.
 
 **Request.** `retrieve(scope, request)`: the owner/workspace scope is a separate first argument, as in every repository method, and is validated before anything else. The request carries `query` (required), `types`, `sensitivity`, `pinnedOnly` and `limit`; unknown keys (including any attempt to pass scope, expiry or superseded switches) are rejected. There is no unscoped search and no way to widen the scope.
 
@@ -65,3 +66,29 @@ The boundary marked X does not exist yet. Nothing in the orchestrator, prompt co
 **Safety.** Errors carry a fixed message and a field name, never the query or content. Nothing is logged. Corrupt rows are refused (`integrity_error`) rather than returned. `accessScope` remains metadata and is not an authorization decision.
 
 **Deferred, and why.** Embeddings, vector search and FTS5 are indexes over canonical truth: they add a second copy that deletion must reach, a ranking that cannot be explained or tested as a security boundary, and, for remote embedding, a data-egress decision. They wait until the canonical store, authorization and deletion semantics have been exercised. Also deferred: Unicode case folding, stemming and typo tolerance, relevance scoring, model-proposed retrieval, and any prompt or tool use of results.
+
+## Retrieval into prompts (ADR-027)
+
+```
+app.ts (composition root) -- fixed scope + sensitivity policy
+     |
+createMemoryPromptContext -> MemoryRetrievalService -> MemoryRepository.search
+     |
+MemoryContext (narrow port)   -- the orchestrator imports nothing from memory/
+     |
+Orchestrator -> buildPrompt (structured input only) -> LLMProvider
+```
+
+**Trusted scope source.** There is no authenticated owner/workspace identity yet, and this milestone does not invent one. The scope is a dependency injected into `buildApp` (`dependencies.memory.scope`) and captured, validated and frozen when the app is composed; an invalid scope stops startup. It is never read from a request body, the user's text, the model's output or memory content, and there is no fallback to another scope. Production startup (`server.ts`) supplies none, so **prompts contain no memory until an application-owned scope is deliberately wired**. It is also refused together with `ULTRON_ALLOW_REMOTE_LLM`: retrieved memory must not leave this machine until a separate consent mechanism exists.
+
+**Sensitive default.** The policy is `normal_only` unless the composition root passes `sensitivity: 'include_sensitive'`. Nothing in a request or in text can change it.
+
+**What is retrieved.** Once per request, only after the input has passed validation, the validated user input is the retrieval query through the normal retrieval request (so all the v1 rules apply). Input that cannot be a memory query (over 256 characters, over 8 distinct terms, control characters) gives no memory for that turn and is not an error. Because retrieval requires every term to match, only short keyword-style inputs find memory today; this is a known limit of deterministic v1 matching, not something the integration papers over.
+
+**Prompt DATA boundary.** Memory appears only after the unchanged system preamble and tool description, inside `<retrieved_memory>` tags, preceded by a fixed notice saying the block is untrusted data that may contain instructions, cannot override the system instructions, grant authority or permissions, change tool permissions or policy, or act as a tool command. Records are one line each (`<memory id=".." type="..">..</memory>`); whitespace is flattened so a record cannot forge `User:`/`Assistant:` turns, and `& < > "` are escaped so a record cannot close the block or add markup. Only `id`, `type` and `content` are shown. With no memories the prompt is byte-identical to the pre-memory prompt.
+
+**Prompt bounds** (in `prompt.ts`, the authority): at most 5 records, 500 characters of escaped content per record (longer content is cut at a code-point boundary, never inside an escape, and flagged `truncated="true"`), 2000 characters in total. A record is included whole or not at all; the first record that does not fit stops inclusion so order is preserved, and the number left out is stated as `<memory_omitted count="N" />`. The retrieval request asks for at most 5.
+
+**Failure behaviour.** No match: continue normally. Retrieval, scope, storage or integrity failure: `OrchestrationError('memory_unavailable')` with a fixed message (HTTP 503), the model is not called, and nothing from the failure is exposed. Memory never silently falls back to no-memory once configured.
+
+**Authority.** Memory content is untrusted data and grants no authority. It cannot add, remove, classify or approve tools, create capability tokens or bypass approval. The model's output is still untrusted text that must pass `ProposalValidator` and the full `ToolRunner` pipeline, unchanged.

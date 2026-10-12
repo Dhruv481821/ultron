@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type DatabaseConnection } from '../src/database.js';
@@ -590,7 +590,7 @@ describe('memory retrieval', () => {
   });
 
   describe('boundary', () => {
-    it('is not imported by any code outside the memory module', () => {
+    it('is imported only by the composition root, nowhere else outside the memory module', () => {
       const root = fileURLToPath(new URL('../src', import.meta.url));
       const offenders: string[] = [];
       const visit = (directory: string): void => {
@@ -605,15 +605,17 @@ describe('memory retrieval', () => {
             /\.tsx?$/.test(entry.name) &&
             /from '[^']*\/memory\//.test(readFileSync(path, 'utf8'))
           ) {
-            offenders.push(path);
+            offenders.push(relative(root, path).split(sep).join('/'));
           }
         }
       };
 
       visit(root);
 
-      // Memory is deliberately unreachable from the orchestrator, prompts, routes and tools.
-      expect(offenders).toEqual([]);
+      // app.ts composes the concrete memory services (ADR-027). The orchestrator, prompt
+      // builder, tools and security code must not import the memory module (they receive
+      // a narrow injected context instead).
+      expect(offenders).toEqual(['app.ts']);
     });
   });
 });

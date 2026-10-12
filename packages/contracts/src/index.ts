@@ -143,9 +143,11 @@ export interface OrchestrateResponse {
  * Typed error codes for orchestration failures.
  *
  * Includes all LLM provider error codes plus orchestration-specific codes.
+ * `memory_unavailable`: memory retrieval was configured but could not run safely
+ * (invalid scope, storage or integrity failure); the model was NOT called.
  * Safe for API consumers; never exposes stack traces, secrets, or internals.
  */
-export type OrchestrationErrorCode = LLMErrorCode | 'invalid_input';
+export type OrchestrationErrorCode = LLMErrorCode | 'invalid_input' | 'memory_unavailable';
 
 // ---------------------------------------------------------------------------
 // Tool system contracts
