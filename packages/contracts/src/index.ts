@@ -288,6 +288,9 @@ export type ApprovalState = 'not_required' | 'pending' | 'approved' | 'denied';
 export type ExecutionState =
   'not_executed' | 'succeeded' | 'failed' | 'blocked' | 'timed_out' | 'cancelled';
 
+/** Layout of the content covered by an audit event's payloadHash (ADR-019). */
+export type AuditPayloadVersion = 1 | 2;
+
 /**
  * A single audit record produced at the policy/execution boundary.
  *
@@ -326,6 +329,20 @@ export interface ToolAuditEvent {
 
   /** Correlation identifier linking related events. */
   correlationId: string;
+
+  /**
+   * Which payload layout payloadHash covers (ADR-019). Absent or 1 is the
+   * original layout; 2 additionally covers argumentsFingerprint. Events
+   * written before payload versioning have no value here and are version 1.
+   */
+  payloadVersion?: AuditPayloadVersion;
+
+  /**
+   * SHA-256 fingerprint of the canonical tool arguments for this invocation
+   * (version 2 events). Identifies WHAT was proposed, approved or executed
+   * without storing the arguments themselves in the audit log.
+   */
+  argumentsFingerprint?: string;
 
   /**
    * SHA-256 hash of this event's own content fields, excluding the three
@@ -367,6 +384,8 @@ export interface AuditChainVerificationResult {
   brokenAtIndex: number | null;
   /** Human-readable reason for the break, or null if valid. */
   reason: string | null;
+  /** Payload version of the event at which the chain broke; present only when invalid. */
+  brokenAtPayloadVersion?: AuditPayloadVersion;
 }
 
 // ---------------------------------------------------------------------------
@@ -492,8 +511,18 @@ export interface ApprovalAuditEvent {
   /** The tool identifier. */
   toolId: string;
 
-  /** Whether approval was granted or revoked. */
-  decision: 'granted' | 'revoked';
+  /**
+   * The owner's decision: 'granted' (approved and run), 'rejected' (declined
+   * while pending) or 'revoked' (an earlier grant withdrawn; also the value
+   * historical rejections were recorded with before 'rejected' existed).
+   */
+  decision: 'granted' | 'revoked' | 'rejected';
+
+  /** See ToolAuditEvent.payloadVersion. */
+  payloadVersion?: AuditPayloadVersion;
+
+  /** See ToolAuditEvent.argumentsFingerprint. */
+  argumentsFingerprint?: string;
 
   /**
    * SHA-256 hash of this event's own content fields, excluding the three

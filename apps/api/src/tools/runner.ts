@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { ToolDefinition, ToolInvocation, ToolResult } from '@ultron/contracts';
 
-import type { PermissionGateway } from './approval.js';
+import { fingerprintArguments, type PermissionGateway } from './approval.js';
 import type { AuditService } from './audit.js';
 import type { CapabilityService } from './capability-token.js';
 import type { PendingInvocationRegistrar } from './pending-store.js';
@@ -60,6 +60,19 @@ export class ToolRunnerError extends Error {
     super(message);
     this.name = 'ToolRunnerError';
     this.code = code;
+  }
+}
+
+/**
+ * Fingerprint for audit purposes. Arguments that cannot be serialised (not
+ * JSON-safe) yield undefined, which records a version 1 event rather than
+ * letting an audit concern abort the security pipeline.
+ */
+function tryFingerprint(argumentsValue: Record<string, unknown>): string | undefined {
+  try {
+    return fingerprintArguments(argumentsValue);
+  } catch {
+    return undefined;
   }
 }
 
@@ -141,6 +154,8 @@ export class ToolRunner {
 
   public async run(invocation: ToolInvocation, options?: RunOptions): Promise<ToolResult> {
     const correlationId = randomUUID();
+    // Identifies exactly which arguments this invocation carried (ADR-019).
+    const argumentsFingerprint = tryFingerprint(invocation.arguments);
     const definition = this.registry.get(invocation.toolId);
 
     if (!definition) {
@@ -152,7 +167,8 @@ export class ToolRunner {
         approvalState: 'not_required',
         executionState: 'blocked',
         resultClassification: 'blocked',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       throw new ToolRunnerError('tool_not_found', 'The requested tool does not exist.');
@@ -167,7 +183,8 @@ export class ToolRunner {
         approvalState: 'not_required',
         executionState: 'blocked',
         resultClassification: 'failure',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       throw new ToolRunnerError('invalid_arguments', 'The tool arguments are invalid.');
@@ -184,7 +201,8 @@ export class ToolRunner {
         approvalState: 'not_required',
         executionState: 'blocked',
         resultClassification: 'blocked',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       throw new ToolRunnerError('policy_blocked', 'The tool execution was blocked by policy.');
@@ -209,7 +227,8 @@ export class ToolRunner {
             approvalState: 'pending',
             executionState: 'blocked',
             resultClassification: 'failure',
-            correlationId
+            correlationId,
+            argumentsFingerprint
           });
 
           if (registration === 'arguments_rejected') {
@@ -233,7 +252,8 @@ export class ToolRunner {
           approvalState: 'pending',
           executionState: 'not_executed',
           resultClassification: 'pending_approval',
-          correlationId
+          correlationId,
+          argumentsFingerprint
         });
 
         throw new ToolRunnerError(
@@ -270,7 +290,8 @@ export class ToolRunner {
         approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'blocked',
         resultClassification: 'blocked',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       throw new ToolRunnerError(reason, 'Capability authorization failed.');
@@ -287,7 +308,8 @@ export class ToolRunner {
         approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'blocked',
         resultClassification: 'failure',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       throw new ToolRunnerError('tool_not_found', 'The requested tool does not exist.');
@@ -302,7 +324,8 @@ export class ToolRunner {
         approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'cancelled',
         resultClassification: 'cancelled',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       return {
@@ -371,7 +394,8 @@ export class ToolRunner {
         approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'succeeded',
         resultClassification: 'success',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       return result;
@@ -385,7 +409,8 @@ export class ToolRunner {
           approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
           executionState: 'timed_out',
           resultClassification: 'timeout',
-          correlationId
+          correlationId,
+          argumentsFingerprint
         });
 
         return {
@@ -405,7 +430,8 @@ export class ToolRunner {
           approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
           executionState: 'cancelled',
           resultClassification: 'cancelled',
-          correlationId
+          correlationId,
+          argumentsFingerprint
         });
 
         return {
@@ -431,7 +457,8 @@ export class ToolRunner {
         approvalState: policyOutcome.approvalRequired ? 'approved' : 'not_required',
         executionState: 'failed',
         resultClassification: 'failure',
-        correlationId
+        correlationId,
+        argumentsFingerprint
       });
 
       return result;

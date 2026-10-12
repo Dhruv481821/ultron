@@ -312,7 +312,7 @@ describe('ULTRON API foundation', () => {
       const response = await app.app.inject({ method: 'GET', url: '/v1/audit/approvals' });
       const approvalEvents = response.json().approvalEvents as { decision: string }[];
 
-      expect(approvalEvents.map((event) => event.decision)).toEqual(['granted', 'revoked']);
+      expect(approvalEvents.map((event) => event.decision)).toEqual(['granted', 'rejected']);
     });
 
     it('GET /v1/audit/verify reports both chains valid after approval activity', async () => {

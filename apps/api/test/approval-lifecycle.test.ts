@@ -154,7 +154,7 @@ describe('approval lifecycle', () => {
 
     expect(ts.approvals.reject('inv-1').invocationStatus).toBe('rejected');
     expect(await errorCode(ts.approvals.approve('inv-1'))).toBe('invocation_not_pending');
-    expect(ts.audit.approvalEvents().map((e) => e.decision)).toEqual(['revoked']);
+    expect(ts.audit.approvalEvents().map((e) => e.decision)).toEqual(['rejected']);
   });
 
   it('survives a restart: a pending invocation can be approved by a new tool system', async () => {

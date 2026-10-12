@@ -4,6 +4,7 @@ import type {
   ApprovalAuditEvent,
   ApprovalState,
   AuditChainVerificationResult,
+  AuditPayloadVersion,
   ExecutionState,
   PolicyDecision,
   RiskClassification,
@@ -16,7 +17,8 @@ import {
   hashApprovalEventPayload,
   hashToolEventPayload,
   verifyApprovalAuditChain,
-  verifyToolAuditChain
+  verifyToolAuditChain,
+  versionFields
 } from './audit.js';
 
 /**
@@ -46,6 +48,8 @@ interface ToolAuditEventRow {
   execution_state: string;
   result_classification: string;
   correlation_id: string;
+  payload_version: number;
+  arguments_fingerprint: string | null;
   payload_hash: string;
   previous_event_hash: string;
   event_hash: string;
@@ -57,9 +61,27 @@ interface ApprovalAuditEventRow {
   invocation_id: string;
   tool_id: string;
   decision: string;
+  payload_version: number;
+  arguments_fingerprint: string | null;
   payload_hash: string;
   previous_event_hash: string;
   event_hash: string;
+}
+
+/**
+ * Version fields of a stored row. A version 2 row without a fingerprint is
+ * corrupt; it is surfaced as version 2 with no fingerprint so verification
+ * fails on it instead of quietly treating it as version 1.
+ */
+function storedVersionFields(row: {
+  payload_version: number;
+  arguments_fingerprint: string | null;
+}): { payloadVersion: AuditPayloadVersion; argumentsFingerprint?: string } {
+  const payloadVersion: AuditPayloadVersion = row.payload_version === 2 ? 2 : 1;
+
+  return row.arguments_fingerprint === null
+    ? { payloadVersion }
+    : { payloadVersion, argumentsFingerprint: row.arguments_fingerprint };
 }
 
 function rowToToolAuditEvent(row: ToolAuditEventRow): ToolAuditEvent {
@@ -74,6 +96,7 @@ function rowToToolAuditEvent(row: ToolAuditEventRow): ToolAuditEvent {
     executionState: row.execution_state as ExecutionState,
     resultClassification: row.result_classification as ToolAuditEvent['resultClassification'],
     correlationId: row.correlation_id,
+    ...storedVersionFields(row),
     payloadHash: row.payload_hash,
     previousEventHash: row.previous_event_hash,
     eventHash: row.event_hash
@@ -86,7 +109,8 @@ function rowToApprovalAuditEvent(row: ApprovalAuditEventRow): ApprovalAuditEvent
     timestampUtc: row.timestamp_utc,
     invocationId: row.invocation_id,
     toolId: row.tool_id,
-    decision: row.decision as 'granted' | 'revoked',
+    decision: row.decision as ApprovalAuditEvent['decision'],
+    ...storedVersionFields(row),
     payloadHash: row.payload_hash,
     previousEventHash: row.previous_event_hash,
     eventHash: row.event_hash
@@ -98,14 +122,16 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
     `INSERT INTO tool_audit_events (
        event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
        policy_decision, approval_state, execution_state, result_classification,
-       correlation_id, payload_hash, previous_event_hash, event_hash
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       correlation_id, payload_version, arguments_fingerprint,
+       payload_hash, previous_event_hash, event_hash
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const selectAllToolEvents = database.prepare(
     `SELECT event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
             policy_decision, approval_state, execution_state, result_classification,
-            correlation_id, payload_hash, previous_event_hash, event_hash
+            correlation_id, payload_version, arguments_fingerprint,
+            payload_hash, previous_event_hash, event_hash
      FROM tool_audit_events
      ORDER BY id ASC`
   );
@@ -117,12 +143,14 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
   const insertApprovalEvent = database.prepare(
     `INSERT INTO approval_audit_events (
        event_id, timestamp_utc, invocation_id, tool_id, decision,
+       payload_version, arguments_fingerprint,
        payload_hash, previous_event_hash, event_hash
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const selectAllApprovalEvents = database.prepare(
     `SELECT event_id, timestamp_utc, invocation_id, tool_id, decision,
+            payload_version, arguments_fingerprint,
             payload_hash, previous_event_hash, event_hash
      FROM approval_audit_events
      ORDER BY id ASC`
@@ -140,6 +168,7 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
 
   return {
     record(entry): ToolAuditEvent {
+      const version = versionFields(entry.argumentsFingerprint);
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
 
@@ -153,7 +182,8 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
         approvalState: entry.approvalState,
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
-        correlationId: entry.correlationId
+        correlationId: entry.correlationId,
+        ...version
       });
 
       const previousEventHash = previousToolEventHash;
@@ -170,6 +200,8 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
         entry.executionState,
         entry.resultClassification,
         entry.correlationId,
+        version.payloadVersion,
+        'argumentsFingerprint' in version ? version.argumentsFingerprint : null,
         payloadHash,
         previousEventHash,
         eventHash
@@ -188,6 +220,7 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
         correlationId: entry.correlationId,
+        ...version,
         payloadHash,
         previousEventHash,
         eventHash
@@ -205,6 +238,7 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
     },
 
     recordApproval(entry): ApprovalAuditEvent {
+      const version = versionFields(entry.argumentsFingerprint);
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
 
@@ -213,7 +247,8 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
         timestampUtc,
         invocationId: entry.invocationId,
         toolId: entry.toolId,
-        decision: entry.decision
+        decision: entry.decision,
+        ...version
       });
 
       const previousEventHash = previousApprovalEventHash;
@@ -225,6 +260,8 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
         entry.invocationId,
         entry.toolId,
         entry.decision,
+        version.payloadVersion,
+        'argumentsFingerprint' in version ? version.argumentsFingerprint : null,
         payloadHash,
         previousEventHash,
         eventHash
@@ -238,6 +275,7 @@ export function createSqliteAuditService(database: DatabaseSync): AuditService {
         invocationId: entry.invocationId,
         toolId: entry.toolId,
         decision: entry.decision,
+        ...version,
         payloadHash,
         previousEventHash,
         eventHash

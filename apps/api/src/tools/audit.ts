@@ -3,6 +3,7 @@ import type {
   ApprovalAuditEvent,
   ApprovalState,
   AuditChainVerificationResult,
+  AuditPayloadVersion,
   ExecutionState,
   PolicyDecision,
   RiskClassification,
@@ -49,6 +50,12 @@ export interface AuditService {
     executionState: ExecutionState;
     resultClassification: ToolAuditEvent['resultClassification'];
     correlationId: string;
+    /**
+     * Fingerprint of the invocation's canonical arguments. When present the
+     * event is written as payload version 2 and the fingerprint is covered
+     * by the hash (ADR-019); when absent it is a version 1 event.
+     */
+    argumentsFingerprint?: string | undefined;
   }): ToolAuditEvent;
 
   /**
@@ -78,7 +85,9 @@ export interface AuditService {
   recordApproval(entry: {
     invocationId: string;
     toolId: string;
-    decision: 'granted' | 'revoked';
+    decision: 'granted' | 'revoked' | 'rejected';
+    /** As for record(): present means payload version 2. */
+    argumentsFingerprint?: string | undefined;
   }): ApprovalAuditEvent;
 
   /**
@@ -110,21 +119,34 @@ export function hashToolEventPayload(fields: {
   executionState: ExecutionState;
   resultClassification: ToolAuditEvent['resultClassification'];
   correlationId: string;
+  payloadVersion?: AuditPayloadVersion | undefined;
+  argumentsFingerprint?: string | undefined;
 }): string {
-  return sha256(
-    [
-      fields.eventId,
-      fields.timestampUtc,
-      fields.invocationId,
-      fields.toolId,
-      fields.riskClassification,
-      fields.policyDecision,
-      fields.approvalState,
-      fields.executionState,
-      fields.resultClassification,
-      fields.correlationId
-    ].join('|')
-  );
+  /*
+   * Version 1 is the original layout and MUST NOT change: events already
+   * written are verified with it. Version 2 prefixes a version tag and
+   * appends the arguments fingerprint, so a v2 payload can never hash equal
+   * to a v1 payload; relabelling a v2 event as v1 (a downgrade) is therefore
+   * detected as a hash mismatch rather than silently accepted.
+   */
+  const base = [
+    fields.eventId,
+    fields.timestampUtc,
+    fields.invocationId,
+    fields.toolId,
+    fields.riskClassification,
+    fields.policyDecision,
+    fields.approvalState,
+    fields.executionState,
+    fields.resultClassification,
+    fields.correlationId
+  ];
+
+  if (fields.payloadVersion === 2) {
+    return sha256(['v2', ...base, fields.argumentsFingerprint ?? ''].join('|'));
+  }
+
+  return sha256(base.join('|'));
 }
 
 export function hashApprovalEventPayload(fields: {
@@ -132,13 +154,36 @@ export function hashApprovalEventPayload(fields: {
   timestampUtc: string;
   invocationId: string;
   toolId: string;
-  decision: 'granted' | 'revoked';
+  decision: 'granted' | 'revoked' | 'rejected';
+  payloadVersion?: AuditPayloadVersion | undefined;
+  argumentsFingerprint?: string | undefined;
 }): string {
-  return sha256(
-    [fields.eventId, fields.timestampUtc, fields.invocationId, fields.toolId, fields.decision].join(
-      '|'
-    )
-  );
+  const base = [
+    fields.eventId,
+    fields.timestampUtc,
+    fields.invocationId,
+    fields.toolId,
+    fields.decision
+  ];
+
+  if (fields.payloadVersion === 2) {
+    return sha256(['v2', ...base, fields.argumentsFingerprint ?? ''].join('|'));
+  }
+
+  return sha256(base.join('|'));
+}
+
+/**
+ * The version fields for a new event: version 2 with the fingerprint when one
+ * is supplied, otherwise a plain version 1 event. Shared by both stores so
+ * they cannot disagree about which layout an event uses.
+ */
+export function versionFields(
+  argumentsFingerprint: string | undefined
+): { payloadVersion: 1 } | { payloadVersion: 2; argumentsFingerprint: string } {
+  return argumentsFingerprint === undefined
+    ? { payloadVersion: 1 }
+    : { payloadVersion: 2, argumentsFingerprint };
 }
 
 export function computeEventHash(previousEventHash: string, payloadHash: string): string {
@@ -151,7 +196,12 @@ export function computeEventHash(previousEventHash: string, payloadHash: string)
  * ApprovalAuditEvent chain.
  */
 function verifyChain<
-  T extends { payloadHash: string; previousEventHash: string; eventHash: string }
+  T extends {
+    payloadHash: string;
+    previousEventHash: string;
+    eventHash: string;
+    payloadVersion?: AuditPayloadVersion | undefined;
+  }
 >(
   events: ReadonlyArray<T>,
   recomputePayloadHash: (event: T) => string
@@ -169,7 +219,8 @@ function verifyChain<
       return {
         valid: false,
         brokenAtIndex: index,
-        reason: 'previousEventHash does not match the preceding event in the chain'
+        reason: 'previousEventHash does not match the preceding event in the chain',
+        brokenAtPayloadVersion: event.payloadVersion ?? 1
       };
     }
 
@@ -179,7 +230,8 @@ function verifyChain<
       return {
         valid: false,
         brokenAtIndex: index,
-        reason: 'payloadHash does not match the event content � content was modified'
+        reason: 'payloadHash does not match the event content � content was modified',
+        brokenAtPayloadVersion: event.payloadVersion ?? 1
       };
     }
 
@@ -189,7 +241,8 @@ function verifyChain<
       return {
         valid: false,
         brokenAtIndex: index,
-        reason: 'eventHash does not match previousEventHash + payloadHash'
+        reason: 'eventHash does not match previousEventHash + payloadHash',
+        brokenAtPayloadVersion: event.payloadVersion ?? 1
       };
     }
 
@@ -219,7 +272,9 @@ export function verifyToolAuditChain(
       approvalState: event.approvalState,
       executionState: event.executionState,
       resultClassification: event.resultClassification,
-      correlationId: event.correlationId
+      correlationId: event.correlationId,
+      payloadVersion: event.payloadVersion,
+      argumentsFingerprint: event.argumentsFingerprint
     })
   );
 }
@@ -237,7 +292,9 @@ export function verifyApprovalAuditChain(
       timestampUtc: event.timestampUtc,
       invocationId: event.invocationId,
       toolId: event.toolId,
-      decision: event.decision
+      decision: event.decision,
+      payloadVersion: event.payloadVersion,
+      argumentsFingerprint: event.argumentsFingerprint
     })
   );
 }
@@ -271,7 +328,8 @@ export function createAuditService(): AuditService {
         approvalState: entry.approvalState,
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
-        correlationId: entry.correlationId
+        correlationId: entry.correlationId,
+        ...versionFields(entry.argumentsFingerprint)
       });
 
       const previousEventHash = previousToolEventHash;
@@ -288,6 +346,7 @@ export function createAuditService(): AuditService {
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
         correlationId: entry.correlationId,
+        ...versionFields(entry.argumentsFingerprint),
         payloadHash,
         previousEventHash,
         eventHash
@@ -315,7 +374,8 @@ export function createAuditService(): AuditService {
         timestampUtc,
         invocationId: entry.invocationId,
         toolId: entry.toolId,
-        decision: entry.decision
+        decision: entry.decision,
+        ...versionFields(entry.argumentsFingerprint)
       });
 
       const previousEventHash = previousApprovalEventHash;
@@ -327,6 +387,7 @@ export function createAuditService(): AuditService {
         invocationId: entry.invocationId,
         toolId: entry.toolId,
         decision: entry.decision,
+        ...versionFields(entry.argumentsFingerprint),
         payloadHash,
         previousEventHash,
         eventHash

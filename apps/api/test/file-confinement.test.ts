@@ -65,6 +65,20 @@ describe('workspace confinement', () => {
     await expect(list('dirlink')).rejects.toThrow(/escapes/);
   });
 
+  /*
+   * Windows junctions need no special privilege to create, unlike directory
+   * symlinks, so this is the case most likely to run on a stock Windows
+   * machine. The outside file EXISTS: with a missing file, realpath fails
+   * with ENOENT before the containment comparison runs, which proves nothing
+   * about the confinement check itself.
+   */
+  it('refuses a junction to an outside directory that contains the requested file', async () => {
+    symlinkSync(outside, join(workspace, 'junction'), 'junction');
+
+    await expect(read('junction/secret.txt')).rejects.toThrow(/escapes/);
+    await expect(list('junction')).rejects.toThrow(/escapes/);
+  });
+
   it('refuses a chain of symlinks that eventually leaves the workspace', async () => {
     symlinkSync(join(outside, 'secret.txt'), join(outside, 'hop.txt'));
     symlinkSync(join(outside, 'hop.txt'), join(workspace, 'chain.txt'));

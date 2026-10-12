@@ -198,7 +198,8 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
         audit.recordApproval({
           invocationId: invocation.invocationId,
           toolId: invocation.toolId,
-          decision: 'granted'
+          decision: 'granted',
+          argumentsFingerprint: record.argumentsFingerprint
         });
         permissions.grant(invocation);
 
@@ -236,7 +237,8 @@ export function createApprovalService(dependencies: ApprovalServiceDependencies)
       audit.recordApproval({
         invocationId: record.invocationId,
         toolId: record.toolId,
-        decision: 'revoked'
+        decision: 'rejected',
+        argumentsFingerprint: record.argumentsFingerprint
       });
 
       return {
