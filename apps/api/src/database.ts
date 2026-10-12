@@ -81,6 +81,49 @@ export const EMERGENCY_STOP_SCHEMA_SQL = `
   VALUES (1, 'running', 0, 0);
 `;
 
+/**
+ * Canonical memory (ADR-025). Owner and workspace keys are part of the first
+ * schema; no row exists without them and every repository query filters on
+ * both. `content_fingerprint` is an implementation-integrity column (exact
+ * duplicate detection), not part of the MemoryItem contract. Expired rows are
+ * kept (cleanup is deferred) and superseded rows are kept (correction
+ * history). The foreign key stops a correction from pointing at nothing.
+ * Indexes: scope + pinned/recency ordering (listing, type and expiry filters
+ * run inside that scope prefix), scope + fingerprint (duplicates), and
+ * supersedes_id (correction chains).
+ */
+export const MEMORY_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS memory_items (
+    id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+    owner_id TEXT NOT NULL CHECK (length(owner_id) BETWEEN 1 AND 64),
+    workspace_id TEXT NOT NULL CHECK (length(workspace_id) BETWEEN 1 AND 64),
+    type TEXT NOT NULL
+      CHECK (type IN ('fact', 'preference', 'project', 'task', 'entity', 'event', 'note')),
+    content TEXT NOT NULL CHECK (length(content) BETWEEN 1 AND 2000),
+    content_fingerprint TEXT NOT NULL CHECK (length(content_fingerprint) = 64),
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('user', 'application', 'task', 'import')),
+    source_reference TEXT CHECK (source_reference IS NULL OR length(source_reference) BETWEEN 1 AND 128),
+    confidence REAL NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
+    sensitivity TEXT NOT NULL CHECK (sensitivity IN ('normal', 'sensitive')),
+    access_scope TEXT NOT NULL CHECK (access_scope IN ('owner', 'workspace')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    expires_at TEXT,
+    supersedes_id TEXT REFERENCES memory_items (id),
+    pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+    CHECK (supersedes_id IS NULL OR supersedes_id <> id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_memory_items_scope_order
+    ON memory_items (owner_id, workspace_id, pinned DESC, updated_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_memory_items_scope_fingerprint
+    ON memory_items (owner_id, workspace_id, content_fingerprint);
+
+  CREATE INDEX IF NOT EXISTS idx_memory_items_supersedes
+    ON memory_items (supersedes_id);
+`;
+
 const AUDIT_TOOL_COLUMNS = `id, event_id, timestamp_utc, invocation_id, tool_id,
   risk_classification, policy_decision, approval_state, execution_state,
   result_classification, correlation_id, payload_hash, previous_event_hash, event_hash`;
@@ -394,6 +437,10 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
   {
     id: '007-emergency-stop',
     sql: EMERGENCY_STOP_SCHEMA_SQL
+  },
+  {
+    id: '008-memory-foundation',
+    sql: MEMORY_SCHEMA_SQL
   }
 ];
 

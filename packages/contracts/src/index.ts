@@ -716,3 +716,107 @@ export interface ApprovalResponse {
   invocationStatus: PendingInvocationStatus;
   toolResult?: ToolResult;
 }
+
+// ---------------------------------------------------------------------------
+// Memory contracts (ADR-025)
+// ---------------------------------------------------------------------------
+
+/** What kind of fact a memory item records. A closed set. */
+export type MemoryType = 'fact' | 'preference' | 'project' | 'task' | 'entity' | 'event' | 'note';
+
+/**
+ * Sensitivity label. 'sensitive' memory is only ever written with an explicit
+ * owner opt-in (CreateMemoryRequest.sensitiveOptIn); it is never inferred.
+ */
+export type MemorySensitivity = 'normal' | 'sensitive';
+
+/**
+ * The sharing intent recorded on an item. In this milestone it is metadata
+ * only: every read and write still requires the item's owner AND workspace,
+ * so 'workspace' grants no access to any other owner.
+ */
+export type MemoryAccessScope = 'owner' | 'workspace';
+
+/** Where a memory came from. There is deliberately no raw-conversation kind. */
+export type MemorySourceKind = 'user' | 'application' | 'task' | 'import';
+
+/**
+ * Bounded provenance. `reference` is an identifier-like label (for example a
+ * task id or an import label), never free text; it is null when there is
+ * nothing to point at.
+ */
+export interface MemorySource {
+  kind: MemorySourceKind;
+  reference: string | null;
+}
+
+/**
+ * The owner and workspace every memory operation is bound to. Single-user
+ * mode still carries both keys (DATA_ARCHITECTURE); this is not authentication.
+ */
+export interface MemoryScope {
+  ownerId: string;
+  workspaceId: string;
+}
+
+/**
+ * A canonical memory record. Memory content is DATA: it is never an
+ * instruction and carries no tool, policy, approval, capability, filesystem or
+ * network authority. `pinned` is a ranking/retention signal, not an
+ * authorization grant.
+ */
+export interface MemoryItem {
+  id: string;
+  ownerId: string;
+  workspaceId: string;
+  type: MemoryType;
+  content: string;
+  source: MemorySource;
+  /** 0..1 inclusive. */
+  confidence: number;
+  sensitivity: MemorySensitivity;
+  accessScope: MemoryAccessScope;
+  createdAt: string;
+  updatedAt: string;
+  /** Canonical UTC timestamp after which the item is excluded from normal listing, or null. */
+  expiresAt: string | null;
+  /** The item this one corrects, or null. The original is kept. */
+  supersedesId: string | null;
+  pinned: boolean;
+}
+
+export interface MemoryItemList {
+  items: MemoryItem[];
+}
+
+/** Also the shape of a correction: a correction is a new item that supersedes another. */
+export interface CreateMemoryRequest {
+  type: MemoryType;
+  content: string;
+  source: MemorySource;
+  confidence: number;
+  /** Defaults to 'normal'. */
+  sensitivity?: MemorySensitivity;
+  /** Must be exactly true to write 'sensitive' memory. Never inferred. */
+  sensitiveOptIn?: boolean;
+  /** Defaults to 'owner'. */
+  accessScope?: MemoryAccessScope;
+  /** Canonical UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ) in the future, or null. */
+  expiresAt?: string | null;
+  /** Defaults to false. */
+  pinned?: boolean;
+}
+
+export type CorrectMemoryRequest = CreateMemoryRequest;
+
+/**
+ * The only fields that may change after creation. Content, type, sensitivity,
+ * provenance, identity and ownership are immutable; change content through a
+ * correction.
+ */
+export interface UpdateMemoryRequest {
+  confidence?: number;
+  accessScope?: MemoryAccessScope;
+  expiresAt?: string | null;
+  pinned?: boolean;
+}
