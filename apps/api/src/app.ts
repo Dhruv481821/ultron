@@ -558,7 +558,8 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     toolSystem.proposalValidator,
     toolSystem.runner,
     toolSystem.capability,
-    memoryContext
+    memoryContext,
+    toolSystem.permissions
   );
 
   const app = Fastify({

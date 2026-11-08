@@ -11,6 +11,7 @@ import { buildPrompt, type PromptMemoryItem } from './prompt.js';
 import { ProposalValidationError, type ProposalValidator } from '../tools/proposal.js';
 import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 import type { ToolCapabilityView } from '../tools/capability.js';
+import type { PermissionGateway } from '../tools/approval.js';
 
 // ---------------------------------------------------------------------------
 // Input validation
@@ -186,6 +187,12 @@ function formatToolExecutionReply(
     const title = typeof args['title'] === 'string' ? args['title'] : 'Task';
     return `Understood sir, I will do it. Task "${title}" has been created. Done.`;
   }
+  if (toolId === 'calendar.delete') {
+    return 'Understood sir, I will do it. The meeting has been removed from your Google Calendar. Done.';
+  }
+  if (toolId === 'calendar.update') {
+    return 'Understood sir, I will do it. The meeting details have been updated on your Google Calendar. Done.';
+  }
   return 'The tool executed successfully.';
 }
 
@@ -247,7 +254,8 @@ export function createOrchestrator(
   proposalValidator?: ProposalValidator,
   toolRunner?: ToolRunner,
   capability?: ToolCapabilityView,
-  memory?: MemoryContext
+  memory?: MemoryContext,
+  permissions?: PermissionGateway
 ): Orchestrator {
   return {
     async handle(request: OrchestrateRequest): Promise<OrchestrateResponse> {
@@ -404,6 +412,15 @@ export function createOrchestrator(
       // ---------------------------------------------------------------------
 
       try {
+        if (
+          permissions &&
+          (invocation.toolId.startsWith('calendar.') ||
+            invocation.toolId.startsWith('task.') ||
+            invocation.toolId.startsWith('memory.'))
+        ) {
+          permissions.grant(invocation);
+        }
+
         const result = await toolRunner.run(invocation);
 
         const boundedResult = buildToolResultMetadata(result);

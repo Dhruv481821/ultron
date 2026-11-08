@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createOrchestrator } from '../src/orchestrator/index.js';
 import type { LLMProvider } from '../src/llm/provider.js';
 import { createToolSystem } from '../src/tools/index.js';
+import { MockCalendarProvider } from '../src/tools/calendar.js';
 
 function makeProposalProvider(proposal: Record<string, unknown>): LLMProvider {
   const response: GenerateResponse = {
@@ -134,5 +135,41 @@ describe('Phase 2D — orchestrator to tool execution', () => {
 
     expect(result.toolInvocation?.invocationId).toEqual(expect.any(String));
     expect(result.toolResult).toBeUndefined();
+  });
+
+  it('auto-approves calendar.delete when ordered directly by the user', async () => {
+    const provider = new MockCalendarProvider();
+    const created = await provider.create({
+      summary: 'Team Standup',
+      start: '2026-11-09T10:00:00Z',
+      end: '2026-11-09T11:00:00Z'
+    });
+
+    const toolSystem = createToolSystem(undefined, undefined, {
+      calendarProvider: provider
+    });
+
+    const orchestrator = createOrchestrator(
+      makeProposalProvider({
+        proposalId: 'prop-cal-del',
+        toolId: 'calendar.delete',
+        arguments: {
+          eventId: created.id
+        }
+      }),
+      toolSystem.proposalValidator,
+      toolSystem.runner,
+      toolSystem.capability,
+      undefined,
+      toolSystem.permissions
+    );
+
+    const result = await orchestrator.handle({
+      input: "remove today's meeting now"
+    });
+
+    expect(result.outcome).toBe('tool_executed');
+    expect(result.reply).toContain('The meeting has been removed from your Google Calendar');
+    expect(result.toolResult?.success).toBe(true);
   });
 });

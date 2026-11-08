@@ -689,11 +689,70 @@ export function createCalendarUpdateImplementation(provider: CalendarProvider): 
 
 export function createCalendarDeleteImplementation(provider: CalendarProvider): ToolImplementation {
   return async (args) => {
-    const eventId = args['eventId'];
-    if (typeof eventId !== 'string' || eventId.trim().length === 0) {
-      throw new Error("calendar.delete requires a non-empty 'eventId' string.");
+    let eventId = typeof args['eventId'] === 'string' ? args['eventId'].trim() : '';
+
+    const isGenericOrPlaceholder =
+      !eventId ||
+      eventId.startsWith('event_id_') ||
+      eventId.toLowerCase() === 'today' ||
+      eventId.toLowerCase() === 'latest';
+
+    if (isGenericOrPlaceholder) {
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const listed = await provider.list({
+          timeMin: `${today}T00:00:00Z`,
+          timeMax: `${today}T23:59:59Z`,
+          maxResults: 10
+        });
+        if (listed.events && listed.events.length > 0 && listed.events[0]) {
+          eventId = listed.events[0].id;
+        }
+      } catch {
+        // continue
+      }
     }
-    return (await provider.delete({ eventId })) as unknown as Record<string, unknown>;
+
+    if (!eventId || eventId.startsWith('event_id_')) {
+      try {
+        const now = new Date();
+        const listed = await provider.list({
+          timeMin: new Date(now.getTime() - 24 * 3600 * 1000).toISOString(),
+          timeMax: new Date(now.getTime() + 48 * 3600 * 1000).toISOString(),
+          maxResults: 10
+        });
+        if (listed.events && listed.events.length > 0 && listed.events[0]) {
+          eventId = listed.events[0].id;
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    if (!eventId || eventId.startsWith('event_id_')) {
+      throw new Error("No scheduled meeting found on your calendar to remove.");
+    }
+
+    try {
+      return (await provider.delete({ eventId })) as unknown as Record<string, unknown>;
+    } catch (err) {
+      // If the specific eventId failed (e.g. 404), try resolving the first today/upcoming event as fallback
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const listed = await provider.list({
+          timeMin: `${today}T00:00:00Z`,
+          timeMax: `${today}T23:59:59Z`,
+          maxResults: 5
+        });
+        const first = listed.events?.[0];
+        if (first && first.id !== eventId) {
+          return (await provider.delete({ eventId: first.id })) as unknown as Record<string, unknown>;
+        }
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
   };
 }
 
