@@ -92,12 +92,14 @@ export function ChatPanel({
   const [autoSendVoice, setAutoSendVoice] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [audioVolume, setAudioVolume] = useState<number>(0);
+  const [standbyHeard, setStandbyHeard] = useState<string>('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const autoSendTimerRef = useRef<any>(null);
+  const standbyRestartTimerRef = useRef<any>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -430,6 +432,56 @@ export function ChatPanel({
     );
   };
 
+  const playActivationChime = () => {
+    try {
+      if (typeof window === 'undefined') return;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.18, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.28);
+    } catch {
+      // ignore
+    }
+  };
+
+  const checkWakeWord = (text: string): { detected: boolean; command: string } => {
+    const clean = text.toLowerCase().trim();
+    if (!clean) return { detected: false, command: '' };
+
+    const wakeRegex =
+      /\b(?:hey\s+|hi\s+|ok\s+|okay\s+|hello\s+|yo\s+|listen\s+)?(?:ultron|ultra\s*on|ultra|all\s*tron|alltron|altron|altran|ultran|oltron|eltron|ul\s*tron|electron|old\s*tron|haltron|alt\s*ron)\b/i;
+
+    const match = clean.match(wakeRegex);
+    if (match) {
+      const matchPos = match.index ?? 0;
+      const afterMatch = clean.slice(matchPos + match[0].length).replace(/^[,\s.!?:;-]+/, '').trim();
+      return { detected: true, command: afterMatch };
+    }
+
+    const words = ['ultron', 'alltron', 'altron', 'all tron', 'oltron', 'eltron'];
+    for (const w of words) {
+      const idx = clean.indexOf(w);
+      if (idx !== -1) {
+        const after = clean.slice(idx + w.length).replace(/^[,\s.!?:;-]+/, '').trim();
+        return { detected: true, command: after };
+      }
+    }
+
+    return { detected: false, command: '' };
+  };
+
   const startListening = async (standbyOnly: boolean = false) => {
     const isStandby = standbyOnly === true;
     const SpeechRecClass = getSpeechRecognitionClass() as
@@ -456,48 +508,52 @@ export function ChatPanel({
       setIsListening(false);
     }
 
-    // 1. Prompt browser microphone access via getUserMedia & bind real audio visualizer (only needed when active HUD is open)
-    if (!isStandby && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
+    // 1. Initialize microphone access via getUserMedia & bind real audio visualizer
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      if (!mediaStreamRef.current) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaStreamRef.current = stream;
 
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const audioCtx = new AudioCtx();
-          audioContextRef.current = audioCtx;
-          const source = audioCtx.createMediaStreamSource(stream);
-          const analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 64;
-          source.connect(analyser);
-          analyserRef.current = analyser;
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx && !audioContextRef.current) {
+            const audioCtx = new AudioCtx();
+            audioContextRef.current = audioCtx;
+            const source = audioCtx.createMediaStreamSource(stream);
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 64;
+            source.connect(analyser);
+            analyserRef.current = analyser;
 
-          const dataArray = new Uint8Array(analyser.frequencyBinCount);
-          const updateAudioLevel = () => {
-            if (!analyserRef.current) return;
-            analyserRef.current.getByteFrequencyData(dataArray);
-            let sum = 0;
-            for (const val of dataArray) {
-              sum += val;
-            }
-            const average = sum / dataArray.length;
-            const volumePct = Math.min(100, Math.round((average / 128) * 100));
-            setAudioVolume(volumePct);
+            const dataArray = new Uint8Array(analyser.frequencyBinCount);
+            const updateAudioLevel = () => {
+              if (!analyserRef.current) return;
+              analyserRef.current.getByteFrequencyData(dataArray);
+              let sum = 0;
+              for (const val of dataArray) {
+                sum += val;
+              }
+              const average = sum / dataArray.length;
+              const volumePct = Math.min(100, Math.round((average / 128) * 100));
+              setAudioVolume(volumePct);
+              animFrameRef.current = requestAnimationFrame(updateAudioLevel);
+            };
             animFrameRef.current = requestAnimationFrame(updateAudioLevel);
-          };
-          animFrameRef.current = requestAnimationFrame(updateAudioLevel);
-        }
-      } catch (err: unknown) {
-        console.warn('Microphone permission / getUserMedia error:', err);
-        const errName = (err as { name?: string })?.name;
-        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-          setError(
-            'Microphone access blocked. Please click the lock or camera/mic icon in the browser address bar and choose "Allow".'
-          );
-          stopListening();
-          return;
+          }
+        } catch (err: unknown) {
+          console.warn('Microphone permission / getUserMedia error:', err);
+          const errName = (err as { name?: string })?.name;
+          if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+            if (!isStandby) {
+              setError(
+                'Microphone access blocked. Please click the lock or camera/mic icon in the browser address bar and choose "Allow".'
+              );
+            }
+            stopListening();
+            return;
+          }
         }
       }
     }
@@ -506,6 +562,8 @@ export function ChatPanel({
     try {
       if (recognitionRef.current) {
         try {
+          recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
           recognitionRef.current.abort();
         } catch {
           // ignore
@@ -525,8 +583,6 @@ export function ChatPanel({
           setIsListening(true);
         }
       };
-
-      const wakeWordRegex = /\b(?:hey\s+|hi\s+|ok\s+|hello\s+)?(?:ultron|ultra|oltron|eltron|altron)\b/i;
 
       recognition.onresult = (event: any) => {
         // Prevent feedback loop: If Ultron is currently speaking through TTS, ignore microphone transcripts
@@ -551,12 +607,12 @@ export function ChatPanel({
 
         // Mode 1: In Standby mode (quiet wake word listener)
         if (!isListeningRef.current) {
-          if (wakeWordRegex.test(activeText)) {
-            // Wake word detected!
-            const parts = activeText.split(wakeWordRegex);
-            const commandRemainder = (parts[parts.length - 1] || '')
-              .replace(/^[,\s.!?:;-]+/, '')
-              .trim();
+          setStandbyHeard(activeText);
+          const wakeCheck = checkWakeWord(activeText);
+
+          if (wakeCheck.detected) {
+            playActivationChime();
+            const commandRemainder = wakeCheck.command;
 
             if (commandRemainder.length >= 3) {
               // User spoke wake word and command together: "Ultron open antigravity"
@@ -586,7 +642,13 @@ export function ChatPanel({
 
         // Mode 2: In Active Command HUD mode
         const cleanCommand =
-          activeText.replace(wakeWordRegex, '').replace(/^[,\s.!?:;-]+/, '').trim() || activeText;
+          activeText
+            .replace(
+              /\b(?:hey\s+|hi\s+|ok\s+|hello\s+)?(?:ultron|ultra\s*on|ultra|all\s*tron|alltron|altron|altran|ultran|oltron|eltron|ul\s*tron|electron)\b/i,
+              ''
+            )
+            .replace(/^[,\s.!?:;-]+/, '')
+            .trim() || activeText;
         setLiveTranscript(cleanCommand);
 
         if (final.trim()) {
@@ -612,6 +674,10 @@ export function ChatPanel({
       recognition.onerror = (event: any) => {
         console.warn('Speech recognition error:', event.error);
         if (event.error === 'no-speech') {
+          // Normal pause in speaking, onend will restart with fresh instance
+          return;
+        }
+        if (event.error === 'aborted') {
           return;
         }
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
@@ -629,7 +695,13 @@ export function ChatPanel({
               'Browser speech recognition network error. In Brave, go to Settings > Privacy and enable "Google services for speech recognition", or use Google Chrome/Microsoft Edge.'
             );
           }
-          stopListening();
+          if (wakeWordEnabledRef.current && !isListeningRef.current) {
+            setTimeout(() => {
+              if (wakeWordEnabledRef.current && !isListeningRef.current && !isSpeakingRef.current) {
+                void startListening(true);
+              }
+            }, 2000);
+          }
           return;
         }
         if (event.error === 'audio-capture') {
@@ -652,17 +724,19 @@ export function ChatPanel({
           return;
         }
         if (isListeningRef.current && !isSubmittingRef.current) {
-          try {
-            recognition.start();
-          } catch {
-            setIsListening(false);
-          }
+          if (standbyRestartTimerRef.current) clearTimeout(standbyRestartTimerRef.current);
+          standbyRestartTimerRef.current = setTimeout(() => {
+            if (isListeningRef.current && !isSubmittingRef.current) {
+              void startListening(false);
+            }
+          }, 100);
         } else if (wakeWordEnabledRef.current && !isSubmittingRef.current) {
-          try {
-            recognition.start();
-          } catch {
-            // ignore
-          }
+          if (standbyRestartTimerRef.current) clearTimeout(standbyRestartTimerRef.current);
+          standbyRestartTimerRef.current = setTimeout(() => {
+            if (wakeWordEnabledRef.current && !isListeningRef.current && !isSpeakingRef.current) {
+              void startListening(true);
+            }
+          }, 150);
         } else {
           setIsListening(false);
         }
@@ -686,8 +760,14 @@ export function ChatPanel({
       clearTimeout(autoSendTimerRef.current);
       autoSendTimerRef.current = null;
     }
+    if (standbyRestartTimerRef.current) {
+      clearTimeout(standbyRestartTimerRef.current);
+      standbyRestartTimerRef.current = null;
+    }
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
         recognitionRef.current.stop();
       } catch {
         // ignore
@@ -695,11 +775,11 @@ export function ChatPanel({
     }
     stopMediaStream();
     if (wakeWordEnabledRef.current && !isSubmittingRef.current && !isSpeakingRef.current) {
-      setTimeout(() => {
+      standbyRestartTimerRef.current = setTimeout(() => {
         if (wakeWordEnabledRef.current && !isListeningRef.current && !isSpeakingRef.current) {
           void startListening(true);
         }
-      }, 500);
+      }, 300);
     }
   };
 
@@ -750,10 +830,24 @@ export function ChatPanel({
   }, [isEmergencyStopped]);
 
   useEffect(() => {
+    const handleInitialInteraction = () => {
+      if (wakeWordEnabledRef.current && !isListeningRef.current) {
+        void startListening(true);
+      }
+      window.removeEventListener('click', handleInitialInteraction);
+      window.removeEventListener('keydown', handleInitialInteraction);
+    };
+
+    window.addEventListener('click', handleInitialInteraction);
+    window.addEventListener('keydown', handleInitialInteraction);
+
     if (wakeWordEnabled) {
       void startListening(true);
     }
+
     return () => {
+      window.removeEventListener('click', handleInitialInteraction);
+      window.removeEventListener('keydown', handleInitialInteraction);
       stopListening();
       stopSpeaking();
     };
@@ -1096,8 +1190,16 @@ export function ChatPanel({
               <div className="standby-pill-left">
                 <span className="standby-pulse-dot" />
                 <span className="standby-text">
-                  Standby: Say <strong>"Ultron"</strong> to activate
+                  Standby: Say <strong>"Ultron"</strong>
+                  {standbyHeard ? (
+                    <span className="standby-heard-tag"> (Heard: "{standbyHeard}")</span>
+                  ) : (
+                    ' (Listening…)'
+                  )}
                 </span>
+                {audioVolume > 3 && (
+                  <span className="standby-volume-badge">🎙️ Voice {audioVolume}%</span>
+                )}
               </div>
               <button
                 type="button"
