@@ -4968,3 +4968,32 @@ body,
   min-height: 24px;
 }
 
+.jarvis-mic-level-pill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.15);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #94a3b8;
+  transition: all 0.2s ease;
+}
+
+.jarvis-mic-level-pill.active {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: #10b981;
+  color: #6ee7b7;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+}
+
+.live-transcript-active {
+  color: #00f0ff;
+  font-weight: 500;
+  font-style: normal;
+}
+
+.live-transcript-prompt {
+  color: #94a3b8;
+  font-style: italic;
+}
+

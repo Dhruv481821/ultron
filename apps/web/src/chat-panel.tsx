@@ -85,12 +85,18 @@ export function ChatPanel({
   });
   const [autoSendVoice, setAutoSendVoice] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [audioVolume, setAudioVolume] = useState<number>(0);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const autoSendTimerRef = useRef<any>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const animFrameRef = useRef<number | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
 
   // Persist messages in localStorage on every state change
   useEffect(() => {
@@ -358,6 +364,31 @@ export function ChatPanel({
     setIsSpeaking(false);
   };
 
+  const stopMediaStream = () => {
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    if (audioContextRef.current) {
+      try {
+        void audioContextRef.current.close();
+      } catch {
+        // ignore
+      }
+      audioContextRef.current = null;
+    }
+    analyserRef.current = null;
+    if (mediaStreamRef.current) {
+      try {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      } catch {
+        // ignore
+      }
+      mediaStreamRef.current = null;
+    }
+    setAudioVolume(0);
+  };
+
   const getSpeechRecognitionClass = () => {
     if (typeof window === 'undefined') return null;
     const win = window as unknown as Record<string, unknown>;
@@ -371,7 +402,7 @@ export function ChatPanel({
     );
   };
 
-  const startListening = () => {
+  const startListening = async () => {
     const SpeechRecClass = getSpeechRecognitionClass() as
       | { new (): any }
       | null;
@@ -385,20 +416,76 @@ export function ChatPanel({
 
     stopSpeaking();
     setError(null);
+    setLiveTranscript('');
+    isListeningRef.current = true;
+    setIsListening(true);
 
+    // 1. Prompt browser microphone access via getUserMedia & bind real audio visualizer
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const audioCtx = new AudioCtx();
+          audioContextRef.current = audioCtx;
+          const source = audioCtx.createMediaStreamSource(stream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+          source.connect(analyser);
+          analyserRef.current = analyser;
+
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          const updateAudioLevel = () => {
+            if (!analyserRef.current) return;
+            analyserRef.current.getByteFrequencyData(dataArray);
+            let sum = 0;
+            for (const val of dataArray) {
+              sum += val;
+            }
+            const average = sum / dataArray.length;
+            const volumePct = Math.min(100, Math.round((average / 128) * 100));
+            setAudioVolume(volumePct);
+            animFrameRef.current = requestAnimationFrame(updateAudioLevel);
+          };
+          animFrameRef.current = requestAnimationFrame(updateAudioLevel);
+        }
+      } catch (err: unknown) {
+        console.warn('Microphone permission / getUserMedia error:', err);
+        const errName = (err as { name?: string })?.name;
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+          setError(
+            'Microphone access blocked. Please click the lock or camera/mic icon in the browser address bar and choose "Allow".'
+          );
+          stopListening();
+          return;
+        }
+      }
+    }
+
+    // 2. Start Speech Recognition
     try {
       if (recognitionRef.current) {
-        recognitionRef.current.abort();
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
       }
 
       const recognition = new SpeechRecClass();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = 'en-US';
+      recognition.lang =
+        typeof navigator !== 'undefined' && navigator.language
+          ? navigator.language
+          : 'en-US';
 
       recognition.onstart = () => {
         setIsListening(true);
-        setLiveTranscript('');
       };
 
       recognition.onresult = (event: any) => {
@@ -438,29 +525,59 @@ export function ChatPanel({
       };
 
       recognition.onerror = (event: any) => {
-        if (event.error === 'not-allowed') {
+        console.warn('Speech recognition error:', event.error);
+        if (event.error === 'no-speech') {
+          // User paused speaking; keep listening without terminating
+          return;
+        }
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
           setError(
             'Microphone permission blocked. Please enable microphone permissions in your browser address bar.'
           );
+          stopListening();
+          return;
         }
-        setIsListening(false);
+        if (event.error === 'network') {
+          setError(
+            'Browser speech recognition network error. In Brave, go to Settings > Privacy and enable "Google services for speech recognition", or use Google Chrome/Microsoft Edge.'
+          );
+          stopListening();
+          return;
+        }
+        if (event.error === 'audio-capture') {
+          setError(
+            'Microphone audio capture failed. Ensure a microphone is connected and not occupied by another app.'
+          );
+          stopListening();
+          return;
+        }
+        setError(`Speech recognition encountered: ${event.error}. Click Voice to retry.`);
+        stopListening();
       };
 
       recognition.onend = () => {
-        setIsListening(false);
+        if (isListeningRef.current && !isSubmittingRef.current) {
+          try {
+            recognition.start();
+          } catch {
+            setIsListening(false);
+          }
+        } else {
+          setIsListening(false);
+        }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
-      setIsListening(true);
-      setLiveTranscript('');
     } catch (err) {
       console.error('Failed to start speech recognition:', err);
-      setIsListening(false);
+      setError('Could not start speech recognition. Please check browser microphone permissions.');
+      stopListening();
     }
   };
 
   const stopListening = () => {
+    isListeningRef.current = false;
     if (autoSendTimerRef.current) {
       clearTimeout(autoSendTimerRef.current);
       autoSendTimerRef.current = null;
@@ -472,6 +589,7 @@ export function ChatPanel({
         // ignore
       }
     }
+    stopMediaStream();
     setIsListening(false);
   };
 
@@ -519,8 +637,13 @@ export function ChatPanel({
 
   const handleSubmit = async (textToSend: string) => {
     stopSpeaking();
+    stopListening();
+    isSubmittingRef.current = true;
     const trimmed = textToSend.trim();
-    if ((!trimmed && attachedImages.length === 0) || loading) return;
+    if ((!trimmed && attachedImages.length === 0) || loading) {
+      isSubmittingRef.current = false;
+      return;
+    }
 
     const currentImages = attachedImages.length > 0 ? [...attachedImages] : undefined;
     setAttachedImages([]);
@@ -616,6 +739,7 @@ export function ChatPanel({
       }
     } finally {
       setLoading(false);
+      isSubmittingRef.current = false;
     }
   };
 
@@ -844,13 +968,47 @@ export function ChatPanel({
                   <span className="jarvis-arc-reactor-pulse" />
                   <span className="jarvis-tag">ULTRON VOICE MATRIX</span>
                   <span className="jarvis-status">LISTENING</span>
+                  <span
+                    className={`jarvis-mic-level-pill ${audioVolume > 5 ? 'active' : ''}`}
+                    title="Real-time microphone input volume"
+                  >
+                    {audioVolume > 5 ? `🎙️ Voice ${audioVolume}%` : '🎙️ Mic Ready'}
+                  </span>
                 </div>
-                <div className="jarvis-soundwaves" title="Audio Soundwave Signal">
-                  <span className="wave-bar bar-1" />
-                  <span className="wave-bar bar-2" />
-                  <span className="wave-bar bar-3" />
-                  <span className="wave-bar bar-4" />
-                  <span className="wave-bar bar-5" />
+                <div
+                  className="jarvis-soundwaves"
+                  title={`Audio signal strength: ${audioVolume}%`}
+                >
+                  <span
+                    className="wave-bar bar-1"
+                    style={{
+                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.4, audioVolume / 40)})` : undefined
+                    }}
+                  />
+                  <span
+                    className="wave-bar bar-2"
+                    style={{
+                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.5, audioVolume / 30)})` : undefined
+                    }}
+                  />
+                  <span
+                    className="wave-bar bar-3"
+                    style={{
+                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.6, audioVolume / 20)})` : undefined
+                    }}
+                  />
+                  <span
+                    className="wave-bar bar-4"
+                    style={{
+                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.5, audioVolume / 30)})` : undefined
+                    }}
+                  />
+                  <span
+                    className="wave-bar bar-5"
+                    style={{
+                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.4, audioVolume / 40)})` : undefined
+                    }}
+                  />
                 </div>
                 <div className="jarvis-hud-actions">
                   <label
@@ -887,9 +1045,15 @@ export function ChatPanel({
                 </div>
               </div>
               <div className="jarvis-hud-transcript">
-                {liveTranscript
-                  ? `"${liveTranscript}"`
-                  : 'Speak your command naturally (e.g. "Create a glowing card in index.html", "What is my name?")...'}
+                {liveTranscript ? (
+                  <span className="live-transcript-active">"{liveTranscript}"</span>
+                ) : (
+                  <span className="live-transcript-prompt">
+                    {audioVolume > 5
+                      ? '🎙️ Hearing audio, transcribing command…'
+                      : 'Listening… Speak your command naturally (e.g. "Create a red box", "What is my name?").'}
+                  </span>
+                )}
               </div>
             </div>
           )}
