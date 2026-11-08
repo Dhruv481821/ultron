@@ -121,6 +121,36 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
 
   useEffect(() => {
     void fetchAllData();
+
+    // Auto-complete OAuth exchange if returning from Google redirect
+    if (typeof window !== 'undefined' && window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      const codeParam = params.get('code');
+      const stateParam = params.get('state');
+      if (codeParam && stateParam) {
+        void (async () => {
+          try {
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (apiToken) headers['Authorization'] = `Bearer ${apiToken}`;
+            const res = await fetch(`${apiBaseUrl}/v1/auth/google/exchange`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ code: codeParam, state: stateParam })
+            });
+            if (res.ok) {
+              window.history.replaceState(
+                {},
+                document.title,
+                window.location.pathname.replace(/\/auth\/callback.*/, '')
+              );
+              await fetchAllData();
+            }
+          } catch {
+            // Silently fall back to manual form
+          }
+        })();
+      }
+    }
   }, [apiBaseUrl, apiToken]);
 
   const handleStartGoogleOAuth = async () => {
