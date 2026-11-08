@@ -318,6 +318,68 @@ body,
   margin: 0.85rem 0.35rem;
 }
 
+/* Left Sidebar Projects */
+.sidebar-projects-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0 0.25rem;
+}
+
+.project-list-item {
+  display: flex;
+  flex-direction: column;
+  padding: 0.55rem 0.65rem;
+  border-radius: 6px;
+  background: #141b27;
+  border: 1px solid #1e283d;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.project-list-item:hover {
+  background: #1a2333;
+  border-color: #38bdf8;
+}
+
+.project-list-item.active {
+  background: #1a2333;
+  border-color: #38bdf8;
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+
+.project-item-top {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.project-icon {
+  font-size: 1.1rem;
+}
+
+.project-texts {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.project-title {
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: #f0f6fc;
+}
+
+.project-tag {
+  font-size: 0.675rem;
+  color: #64748b;
+}
+
+.project-active-indicator {
+  color: #10b981;
+  font-size: 0.75rem;
+}
+
 .sidebar-workspace-card {
   padding: 0 0.25rem;
 }
@@ -411,17 +473,44 @@ body,
   padding: 1.5rem 2rem;
 }
 
-/* Right Inspector ("Overview / Context") Panel */
+/* Right Subsystems Navigation Sidebar & Inspector */
+.ultron-right-sidebar,
 .ultron-right-inspector {
-  width: 260px;
-  min-width: 260px;
+  width: 250px;
+  min-width: 250px;
   background: #0f131c;
   border-left: 1px solid #1c2436;
   display: flex;
   flex-direction: column;
-  padding: 0.85rem;
+  padding: 0.85rem 0.65rem;
   overflow-y: auto;
   user-select: none;
+}
+
+.subsystems-sidebar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.65rem;
+  padding: 0.15rem 0.35rem;
+}
+
+.subsystems-header-label {
+  font-size: 0.675rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.subsystems-sidebar-footer {
+  margin-top: auto;
+  padding-top: 0.75rem;
+  border-top: 1px solid #1c2436;
+}
+
+.ultron-right-sidebar .sidebar-nav-item {
+  width: 100%;
 }
 
 .inspector-header {
@@ -532,18 +621,21 @@ body,
 .ultron-chat-canvas::-webkit-scrollbar,
 .panel-tab-wrapper::-webkit-scrollbar,
 .ultron-left-sidebar::-webkit-scrollbar,
+.ultron-right-sidebar::-webkit-scrollbar,
 .ultron-right-inspector::-webkit-scrollbar {
   width: 6px;
 }
 .ultron-chat-canvas::-webkit-scrollbar-track,
 .panel-tab-wrapper::-webkit-scrollbar-track,
 .ultron-left-sidebar::-webkit-scrollbar-track,
+.ultron-right-sidebar::-webkit-scrollbar-track,
 .ultron-right-inspector::-webkit-scrollbar-track {
   background: transparent;
 }
 .ultron-chat-canvas::-webkit-scrollbar-thumb,
 .panel-tab-wrapper::-webkit-scrollbar-thumb,
 .ultron-left-sidebar::-webkit-scrollbar-thumb,
+.ultron-right-sidebar::-webkit-scrollbar-thumb,
 .ultron-right-inspector::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.2);
   border-radius: 9999px;
@@ -551,6 +643,7 @@ body,
 .ultron-chat-canvas::-webkit-scrollbar-thumb:hover,
 .panel-tab-wrapper::-webkit-scrollbar-thumb:hover,
 .ultron-left-sidebar::-webkit-scrollbar-thumb:hover,
+.ultron-right-sidebar::-webkit-scrollbar-thumb:hover,
 .ultron-right-inspector::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.35);
 }

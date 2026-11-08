@@ -171,22 +171,22 @@ export function App() {
             </button>
           )}
 
-          {/* Inspector Drawer Toggle */}
+          {/* Subsystems Right Sidebar Toggle */}
           <button
             type="button"
             className={`nav-toggle-btn ${rightSidebarOpen ? 'active' : ''}`}
             onClick={() => setRightSidebarOpen((prev) => !prev)}
-            title="Toggle Context & Overview Inspector"
+            title="Toggle Subsystems Navigation"
           >
-            <span>⧉</span>
-            <span className="toggle-btn-label">Overview</span>
+            <span>🎛️</span>
+            <span className="toggle-btn-label">Subsystems</span>
           </button>
         </div>
       </header>
 
-      {/* 2. Main Three-Column Workspace Layout */}
+      {/* 2. Main Workspace Layout */}
       <div className="ultron-workspace-body">
-        {/* Left Sidebar */}
+        {/* Left Sidebar (Projects, New Conversation, Settings) */}
         {leftSidebarOpen && (
           <aside className="ultron-left-sidebar">
             {/* New Conversation Button */}
@@ -202,8 +202,126 @@ export function App() {
               </button>
             </div>
 
-            {/* Subsystems Navigation */}
-            <div className="sidebar-section-label">Subsystems</div>
+            <div className="sidebar-section-divider" />
+
+            {/* Projects Section */}
+            <div className="sidebar-section-label">Projects</div>
+            <div className="sidebar-projects-list">
+              <div
+                className={`project-list-item ${activeTab === 'workspace' ? 'active' : ''}`}
+                onClick={() => setActiveTab('workspace')}
+                title="Ultron Local Confined Sandbox"
+              >
+                <div className="project-item-top">
+                  <span className="project-icon">📂</span>
+                  <div className="project-texts">
+                    <span className="project-title">Ultron Workspace</span>
+                    <span className="project-tag">Local Confined Sandbox</span>
+                  </div>
+                  <span className="project-active-indicator" title="Sandbox Connected">●</span>
+                </div>
+              </div>
+
+              <div
+                className={`project-list-item ${activeTab === 'chat' ? 'active' : ''}`}
+                onClick={() => setActiveTab('chat')}
+                title="Active Chat & Planning Agent"
+              >
+                <div className="project-item-top">
+                  <span className="project-icon">🛡️</span>
+                  <div className="project-texts">
+                    <span className="project-title">Ultron Assistant</span>
+                    <span className="project-tag">Default Project</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Sidebar Footer with Settings at the bottom */}
+            <div className="sidebar-footer">
+              <button
+                type="button"
+                className={`sidebar-footer-btn ${activeTab === 'audit' ? 'active' : ''}`}
+                onClick={() => setActiveTab('audit')}
+                title="View cryptographic verification, audit log, and security settings"
+              >
+                <span className="item-icon">⚙️</span>
+                <span>Audit & Security Settings</span>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* Center Canvas */}
+        <main className="ultron-center-canvas">
+          {activeTab === 'chat' && (
+            <ChatPanel
+              key={conversationKey}
+              onSwitchToApprovals={() => setActiveTab('approvals')}
+              isEmergencyStopped={isStopped}
+              initialPrompt={initialPrompt}
+              onClearInitialPrompt={() => setInitialPrompt('')}
+            />
+          )}
+
+          {activeTab === 'plans' && (
+            <div className="panel-tab-wrapper">
+              <PlanPanel apiBaseUrl="/api" apiToken="" />
+            </div>
+          )}
+
+          {activeTab === 'approvals' && (
+            <div className="panel-tab-wrapper">
+              <ApprovalPanel isEmergencyStopped={isStopped} />
+            </div>
+          )}
+
+          {activeTab === 'tasks' && (
+            <div className="panel-tab-wrapper">
+              <TaskPanel onExecuteTask={handleExecuteTask} />
+            </div>
+          )}
+
+          {activeTab === 'workspace' && (
+            <div className="panel-tab-wrapper">
+              <WorkspacePanel onSendToChat={handleSendFileToChat} />
+            </div>
+          )}
+
+          {activeTab === 'memory' && (
+            <div className="panel-tab-wrapper">
+              <MemoryPanel />
+            </div>
+          )}
+
+          {activeTab === 'audit' && (
+            <div className="panel-tab-wrapper">
+              <AuditPanel />
+            </div>
+          )}
+
+          {activeTab === 'integrations' && (
+            <div className="panel-tab-wrapper">
+              <IntegrationsPanel apiBaseUrl="/api" onOpenPlan={() => setActiveTab('plans')} />
+            </div>
+          )}
+        </main>
+
+        {/* Right Sidebar: Subsystems Navigation */}
+        {rightSidebarOpen && (
+          <aside className="ultron-right-sidebar">
+            <div className="subsystems-sidebar-header">
+              <span className="subsystems-header-label">SUBSYSTEMS</span>
+              <button
+                type="button"
+                className="nav-icon-btn"
+                onClick={() => setRightSidebarOpen(false)}
+                title="Close Subsystems Navigation"
+              >
+                ✕
+              </button>
+            </div>
+
             <nav className="ultron-sidebar-nav" aria-label="Main Subsystems">
               <button
                 type="button"
@@ -279,203 +397,7 @@ export function App() {
               </button>
             </nav>
 
-            <div className="sidebar-section-divider" />
-
-            {/* Active Workspace Sandbox Card */}
-            <div className="sidebar-workspace-card">
-              <div className="workspace-card-header">
-                <span className="card-label">Active Workspace</span>
-              </div>
-              <div
-                className={`workspace-folder-item ${activeTab === 'workspace' ? 'active' : ''}`}
-                onClick={() => setActiveTab('workspace')}
-                title="Open confined workspace files"
-              >
-                <span className="folder-icon">📁</span>
-                <div className="folder-texts">
-                  <span className="folder-name">Ultron Workspace</span>
-                  <span className="folder-sub">Local Confined Sandbox</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Sidebar Footer */}
-            <div className="sidebar-footer">
-              <button
-                type="button"
-                className="sidebar-footer-btn"
-                onClick={() => setActiveTab('audit')}
-                title="View cryptographic verification and audit log"
-              >
-                <span className="item-icon">⚙️</span>
-                <span>Audit & Security Settings</span>
-              </button>
-            </div>
-          </aside>
-        )}
-
-        {/* Center Canvas */}
-        <main className="ultron-center-canvas">
-          {activeTab === 'chat' && (
-            <ChatPanel
-              key={conversationKey}
-              onSwitchToApprovals={() => setActiveTab('approvals')}
-              isEmergencyStopped={isStopped}
-              initialPrompt={initialPrompt}
-              onClearInitialPrompt={() => setInitialPrompt('')}
-            />
-          )}
-
-          {activeTab === 'plans' && (
-            <div className="panel-tab-wrapper">
-              <PlanPanel apiBaseUrl="/api" apiToken="" />
-            </div>
-          )}
-
-          {activeTab === 'approvals' && (
-            <div className="panel-tab-wrapper">
-              <ApprovalPanel isEmergencyStopped={isStopped} />
-            </div>
-          )}
-
-          {activeTab === 'tasks' && (
-            <div className="panel-tab-wrapper">
-              <TaskPanel onExecuteTask={handleExecuteTask} />
-            </div>
-          )}
-
-          {activeTab === 'workspace' && (
-            <div className="panel-tab-wrapper">
-              <WorkspacePanel onSendToChat={handleSendFileToChat} />
-            </div>
-          )}
-
-          {activeTab === 'memory' && (
-            <div className="panel-tab-wrapper">
-              <MemoryPanel />
-            </div>
-          )}
-
-          {activeTab === 'audit' && (
-            <div className="panel-tab-wrapper">
-              <AuditPanel />
-            </div>
-          )}
-
-          {activeTab === 'integrations' && (
-            <div className="panel-tab-wrapper">
-              <IntegrationsPanel apiBaseUrl="/api" onOpenPlan={() => setActiveTab('plans')} />
-            </div>
-          )}
-        </main>
-
-        {/* Right Inspector ("Overview / Context") Panel */}
-        {rightSidebarOpen && (
-          <aside className="ultron-right-inspector">
-            <div className="inspector-header">
-              <span className="inspector-title">System Context</span>
-              <button
-                type="button"
-                className="nav-icon-btn"
-                onClick={() => setRightSidebarOpen(false)}
-                title="Close Inspector"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="inspector-items-list">
-              {/* Approvals Review Card */}
-              <button
-                type="button"
-                className={`inspector-item-btn ${activeTab === 'approvals' ? 'active' : ''}`}
-                onClick={() => setActiveTab('approvals')}
-                title="Open Approvals Queue"
-              >
-                <span className="item-icon">⚖️</span>
-                <div className="item-texts">
-                  <span className="item-name">Approvals Queue</span>
-                  <span className="item-sub">
-                    {pendingCount === 0
-                      ? '0 pending approvals'
-                      : `${pendingCount} awaiting authorization`}
-                  </span>
-                </div>
-                {pendingCount > 0 && <span className="sidebar-badge">{pendingCount}</span>}
-              </button>
-
-              {/* Workspace Files Card */}
-              <button
-                type="button"
-                className={`inspector-item-btn ${activeTab === 'workspace' ? 'active' : ''}`}
-                onClick={() => setActiveTab('workspace')}
-                title="Open Workspace Files"
-              >
-                <span className="item-icon">📁</span>
-                <div className="item-texts">
-                  <span className="item-name">Workspace Files</span>
-                  <span className="item-sub">Local confined sandbox directory</span>
-                </div>
-              </button>
-
-              {/* Tasks Board Card */}
-              <button
-                type="button"
-                className={`inspector-item-btn ${activeTab === 'tasks' ? 'active' : ''}`}
-                onClick={() => setActiveTab('tasks')}
-                title="Open Task Management"
-              >
-                <span className="item-icon">📋</span>
-                <div className="item-texts">
-                  <span className="item-name">Task Management</span>
-                  <span className="item-sub">Automated & user-created tasks</span>
-                </div>
-              </button>
-
-              {/* Memory Card */}
-              <button
-                type="button"
-                className={`inspector-item-btn ${activeTab === 'memory' ? 'active' : ''}`}
-                onClick={() => setActiveTab('memory')}
-                title="Open Memory Subsystem"
-              >
-                <span className="item-icon">🧠</span>
-                <div className="item-texts">
-                  <span className="item-name">Deterministic Memory</span>
-                  <span className="item-sub">Key-value facts & contextual recall</span>
-                </div>
-              </button>
-
-              {/* Audit Integrity Card */}
-              <button
-                type="button"
-                className={`inspector-item-btn ${activeTab === 'audit' ? 'active' : ''}`}
-                onClick={() => setActiveTab('audit')}
-                title="Open Audit Integrity"
-              >
-                <span className="item-icon">🛡️</span>
-                <div className="item-texts">
-                  <span className="item-name">Audit Integrity</span>
-                  <span className="item-sub">Cryptographic SHA-256 seal</span>
-                </div>
-              </button>
-
-              {/* Integrations Hub Card */}
-              <button
-                type="button"
-                className={`inspector-item-btn ${activeTab === 'integrations' ? 'active' : ''}`}
-                onClick={() => setActiveTab('integrations')}
-                title="Open Integrations & Routines Hub"
-              >
-                <span className="item-icon">🔌</span>
-                <div className="item-texts">
-                  <span className="item-name">Integrations Hub</span>
-                  <span className="item-sub">Google Workspace, Docker & Routines</span>
-                </div>
-              </button>
-            </div>
-
-            <div className="inspector-footer">
+            <div className="subsystems-sidebar-footer">
               <div className="pipeline-status">
                 <span className="status-label">Execution Guard</span>
                 <span className="status-badge">Sandboxed & Active</span>
