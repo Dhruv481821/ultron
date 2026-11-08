@@ -147,12 +147,29 @@ export class MultiProviderRouter implements LLMProvider {
   /**
    * Resolves the target provider and clean model name from user input or model string.
    */
-  resolveTarget(modelStr?: string): {
+  resolveTarget(
+    modelStr?: string,
+    hasImages?: boolean
+  ): {
     providerKey: 'gemini' | 'anthropic' | 'openai' | 'ollama';
     provider: LLMProvider;
     model?: string | undefined;
   } {
     if (!modelStr || modelStr.trim().length === 0) {
+      // If request includes images and default is local text-only Ollama, automatically
+      // route to a vision-capable cloud provider if available.
+      if (hasImages && this.defaultProviderKey === 'ollama') {
+        if (this.providers.gemini) {
+          return { providerKey: 'gemini', provider: this.providers.gemini };
+        }
+        if (this.providers.anthropic) {
+          return { providerKey: 'anthropic', provider: this.providers.anthropic };
+        }
+        if (this.providers.openai) {
+          return { providerKey: 'openai', provider: this.providers.openai };
+        }
+      }
+
       const defaultProv = this.providers[this.defaultProviderKey];
       if (!defaultProv) {
         throw new LLMProviderError(
@@ -264,7 +281,8 @@ export class MultiProviderRouter implements LLMProvider {
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
-    const { providerKey, provider, model } = this.resolveTarget(request.model);
+    const hasImages = Boolean(request.images && request.images.length > 0);
+    const { providerKey, provider, model } = this.resolveTarget(request.model, hasImages);
 
     try {
       return await provider.generate(model !== undefined ? { ...request, model } : { ...request });

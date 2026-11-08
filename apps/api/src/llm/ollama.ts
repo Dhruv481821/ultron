@@ -189,7 +189,16 @@ export function createOllamaProvider(config: AppConfig): LLMProvider {
             const errText = await readBoundedText(response, 1024);
             const parsed = JSON.parse(errText) as { error?: string };
             if (typeof parsed?.error === 'string' && parsed.error.trim()) {
-              detail = `: ${parsed.error.trim()}`;
+              const rawErr = parsed.error.trim();
+              if (
+                rawErr.toLowerCase().includes('multimodal data provided') ||
+                rawErr.toLowerCase().includes('does not support multimodal')
+              ) {
+                detail =
+                  ': The selected local model does not support image/vision input. Please switch to a vision model (e.g. Gemini, Claude, GPT-4o, or Ollama llava/minicpm-v).';
+              } else {
+                detail = `: ${rawErr}`;
+              }
             }
           } catch {
             await response.body?.cancel().catch(() => undefined);
