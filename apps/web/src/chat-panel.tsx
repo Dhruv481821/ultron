@@ -8,6 +8,11 @@ import type {
   OrchestrateResponse
 } from '@ultron/contracts';
 import { MarkdownView } from './markdown-view.js';
+import {
+  CollapsibleDevJson,
+  HumanToolArgumentsCard,
+  HumanToolResultCard
+} from './tool-renderers.js';
 
 interface Message {
   id: string;
@@ -352,28 +357,40 @@ export function ChatPanel({
                           )}
                         </div>
 
-                        {msg.response.toolInvocation && (
-                          <div className="tool-card-details">
-                            <div className="tool-field-label">Tool Arguments:</div>
-                            <pre className="tool-json-preview">
-                              {JSON.stringify(msg.response.toolInvocation.arguments, null, 2)}
-                            </pre>
-                          </div>
-                        )}
+                        {/* Executive Human-Readable UI Card for Pending Approvals */}
+                        {msg.response.outcome === 'approval_required' &&
+                          msg.response.toolInvocation && (
+                            <HumanToolArgumentsCard
+                              toolId={msg.response.toolInvocation.toolId}
+                              args={msg.response.toolInvocation.arguments ?? {}}
+                            />
+                          )}
 
-                        {msg.response.toolResult && (
-                          <div className="tool-result-section">
-                            <div className="tool-field-label">Execution Result:</div>
-                            <pre className="tool-json-preview">
-                              {JSON.stringify(
-                                msg.response.toolResult.data ??
-                                  msg.response.toolResult.errorMessage,
-                                null,
-                                2
-                              )}
-                            </pre>
-                          </div>
-                        )}
+                        {/* Executive Human-Readable UI Card for Executed Actions */}
+                        {msg.response.outcome === 'tool_executed' &&
+                          msg.response.toolInvocation && (
+                            <HumanToolResultCard
+                              toolId={msg.response.toolInvocation.toolId}
+                              data={msg.response.toolResult?.data}
+                              errorMessage={msg.response.toolResult?.errorMessage}
+                              isSuccess={msg.response.toolResult?.success ?? true}
+                            />
+                          )}
+
+                        {/* Collapsed Developer JSON Details */}
+                        <CollapsibleDevJson
+                          label="Developer Details (Raw JSON)"
+                          data={{
+                            arguments: msg.response.toolInvocation?.arguments,
+                            ...(msg.response.toolResult
+                              ? {
+                                  result:
+                                    msg.response.toolResult.data ??
+                                    msg.response.toolResult.errorMessage
+                                }
+                              : {})
+                          }}
+                        />
                       </div>
                     )}
                   </div>

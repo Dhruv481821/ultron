@@ -717,6 +717,197 @@ body,
   overflow-x: auto;
 }
 
+/* Human-Readable Action Cards (Executive UI) */
+.human-card-calendar-event,
+.human-card-calendar-list,
+.human-card-task,
+.human-card-generic,
+.human-card-error {
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  margin: 0.5rem 0.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.human-param-card {
+  margin: 0.5rem 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.human-card-calendar-event {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.06);
+}
+
+.human-card-calendar-list {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.human-card-task {
+  border-color: rgba(168, 85, 247, 0.35);
+  background: rgba(168, 85, 247, 0.06);
+}
+
+.human-card-generic {
+  border-color: rgba(100, 116, 139, 0.35);
+  background: rgba(15, 23, 42, 0.6);
+}
+
+.human-card-error {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.human-card-danger-border {
+  border-color: rgba(239, 68, 68, 0.4) !important;
+  background: rgba(239, 68, 68, 0.06) !important;
+}
+
+.human-error-message {
+  color: #fca5a5;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.human-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.55rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.human-card-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.human-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 4px;
+}
+
+.human-badge-green {
+  background: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+}
+
+.human-badge-blue {
+  background: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.human-badge-purple {
+  background: rgba(168, 85, 247, 0.2);
+  color: #c084fc;
+  border: 1px solid rgba(168, 85, 247, 0.35);
+}
+
+.human-badge-yellow {
+  background: rgba(234, 179, 8, 0.2);
+  color: #facc15;
+  border: 1px solid rgba(234, 179, 8, 0.35);
+}
+
+.human-badge-red {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.human-card-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.human-card-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.human-row-label {
+  color: #94a3b8;
+  font-weight: 500;
+  min-width: 105px;
+}
+
+.human-row-value {
+  color: #f1f5f9;
+  font-weight: 500;
+}
+
+.human-link {
+  color: #38bdf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.human-link:hover {
+  color: #7dd3fc;
+}
+
+.human-event-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.4rem;
+}
+
+.human-event-item {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+}
+
+.human-event-name {
+  font-weight: 600;
+  color: #f8fafc;
+  font-size: 0.875rem;
+}
+
+.human-event-meta {
+  color: #94a3b8;
+  font-size: 0.8rem;
+  margin-top: 0.15rem;
+}
+
+.human-empty-text {
+  color: #94a3b8;
+  font-size: 0.825rem;
+  font-style: italic;
+}
+
+.dev-json-toggle {
+  margin-top: 0.5rem;
+  padding: 0.45rem 0.95rem 0.65rem;
+  background: rgba(0, 0, 0, 0.25);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.dev-json-toggle summary {
+  cursor: pointer;
+  font-size: 0.73rem;
+  color: #64748b;
+  user-select: none;
+  font-family: monospace;
+}
+
+.dev-json-toggle summary:hover {
+  color: #94a3b8;
+}
+
 .ultron-message-footer {
   display: flex;
   align-items: center;
@@ -1326,6 +1517,19 @@ body,
   background: #141720;
   border: 1px solid #282e3a;
   border-radius: 0.6rem;
+}
+
+.approval-card .card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.arguments-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
 }
 
 .approval-card-actions {

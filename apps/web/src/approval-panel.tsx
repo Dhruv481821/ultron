@@ -3,21 +3,16 @@ import type {
   ApprovalRequest,
   ApprovalResponse,
   PendingInvocation,
-  PendingInvocationList,
-  UntrustedWebContentV1
+  PendingInvocationList
 } from '@ultron/contracts';
+import {
+  CollapsibleDevJson,
+  HumanToolArgumentsCard,
+  HumanToolResultCard
+} from './tool-renderers.js';
 
 interface Props {
   isEmergencyStopped?: boolean;
-}
-
-function isWebEnvelope(data: unknown): data is UntrustedWebContentV1 {
-  return (
-    typeof data === 'object' &&
-    data !== null &&
-    (data as Record<string, unknown>)['untrusted'] === true &&
-    typeof (data as Record<string, unknown>)['requestedUrl'] === 'string'
-  );
 }
 
 export function ApprovalPanel({ isEmergencyStopped }: Props) {
@@ -190,7 +185,11 @@ export function ApprovalPanel({ isEmergencyStopped }: Props) {
 
                   <div className="arguments-section">
                     <strong>Proposed Parameters:</strong>
-                    <pre className="code-block">{JSON.stringify(inv.arguments, null, 2)}</pre>
+                    <HumanToolArgumentsCard toolId={inv.toolId} args={inv.arguments} />
+                    <CollapsibleDevJson
+                      label="Developer Details (Raw Parameters JSON)"
+                      data={inv.arguments}
+                    />
                   </div>
 
                   {pastResult && (
@@ -198,75 +197,16 @@ export function ApprovalPanel({ isEmergencyStopped }: Props) {
                       <strong>Execution Outcome ({pastResult.status}):</strong>
                       {pastResult.toolResult ? (
                         <div className={`result-box success-${pastResult.toolResult.success}`}>
-                          <span>
-                            {pastResult.toolResult.success ? '✅ Succeeded' : '❌ Failed'}:
-                          </span>
-
-                          {isWebEnvelope(pastResult.toolResult.data) ? (
-                            <div
-                              className="web-envelope-display"
-                              style={{
-                                marginTop: '8px',
-                                padding: '10px',
-                                background: '#0d1117',
-                                borderRadius: '6px',
-                                border: '1px solid #30363d'
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  marginBottom: '6px'
-                                }}
-                              >
-                                <span className="badge badge-danger">Untrusted Web Content</span>
-                                <span style={{ color: '#c9d1d9', fontWeight: 600 }}>
-                                  {pastResult.toolResult.data.title || '(No Title)'}
-                                </span>
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: '0.8rem',
-                                  color: '#8b949e',
-                                  marginBottom: '6px'
-                                }}
-                              >
-                                Final URL: <code>{pastResult.toolResult.data.finalUrl}</code>
-                              </div>
-                              <div
-                                style={{
-                                  maxHeight: '140px',
-                                  overflowY: 'auto',
-                                  background: '#161b22',
-                                  padding: '8px',
-                                  borderRadius: '4px',
-                                  fontSize: '0.85rem',
-                                  color: '#e6edf3',
-                                  whiteSpace: 'pre-wrap'
-                                }}
-                              >
-                                {pastResult.toolResult.data.text || '(Empty text content)'}
-                              </div>
-                              {pastResult.toolResult.data.links.length > 0 && (
-                                <div
-                                  style={{ marginTop: '8px', fontSize: '0.8rem', color: '#8b949e' }}
-                                >
-                                  Verified Links: {pastResult.toolResult.data.links.length}{' '}
-                                  discovered candidates
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <pre className="code-block">
-                              {JSON.stringify(
-                                pastResult.toolResult.data ?? pastResult.toolResult.errorMessage,
-                                null,
-                                2
-                              )}
-                            </pre>
-                          )}
+                          <HumanToolResultCard
+                            toolId={pastResult.toolId}
+                            data={pastResult.toolResult.data}
+                            errorMessage={pastResult.toolResult.errorMessage}
+                            isSuccess={pastResult.toolResult.success}
+                          />
+                          <CollapsibleDevJson
+                            label="Developer Details (Raw Result JSON)"
+                            data={pastResult.toolResult.data ?? pastResult.toolResult.errorMessage}
+                          />
                         </div>
                       ) : (
                         <p>Invocation was rejected and will never execute.</p>
@@ -331,11 +271,18 @@ export function ApprovalPanel({ isEmergencyStopped }: Props) {
                     <span style={{ color: '#22c55e', fontWeight: 600 }}>Executed Successfully</span>
                   </div>
                   {res.toolResult && (
-                    <div className="meta-row">
+                    <div className="meta-row" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', width: '100%' }}>
                       <strong>Tool Output:</strong>
-                      <pre className="tool-json-preview" style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                        {JSON.stringify(res.toolResult.data ?? res.toolResult, null, 2)}
-                      </pre>
+                      <HumanToolResultCard
+                        toolId={res.toolId}
+                        data={res.toolResult.data}
+                        errorMessage={res.toolResult.errorMessage}
+                        isSuccess={res.toolResult.success}
+                      />
+                      <CollapsibleDevJson
+                        label="Developer Details (Raw Output JSON)"
+                        data={res.toolResult.data ?? res.toolResult}
+                      />
                     </div>
                   )}
                 </div>
