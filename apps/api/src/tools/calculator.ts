@@ -232,6 +232,17 @@ export function createCalculatorToolDefinition(): ToolDefinition {
   });
 }
 
+export function evaluateArithmetic(expression: string): number {
+  const evaluator = new ExpressionEvaluator(expression);
+  const result = evaluator.evaluate();
+
+  if (!Number.isFinite(result)) {
+    throw new Error('Expression did not evaluate to a finite number.');
+  }
+
+  return result;
+}
+
 export const calculatorToolImplementation: ToolImplementation = async (args) => {
   const expression = args['expression'];
 
@@ -245,12 +256,6 @@ export const calculatorToolImplementation: ToolImplementation = async (args) => 
     );
   }
 
-  const evaluator = new ExpressionEvaluator(expression);
-  const result = evaluator.evaluate();
-
-  if (!Number.isFinite(result)) {
-    throw new Error('Expression did not evaluate to a finite number.');
-  }
-
+  const result = evaluateArithmetic(expression);
   return { result };
 };

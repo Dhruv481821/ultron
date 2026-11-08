@@ -10,3 +10,5 @@ data/
 apps/**/test/**/*.js
 apps/**/test/**/*.d.ts
 apps/**/test/**/*.d.ts.map
+__pycache__/
+*.pyc

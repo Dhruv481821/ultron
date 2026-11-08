@@ -243,11 +243,212 @@ function formatToolExecutionReply(
     const arch = data?.['arch'] || process.arch;
     return `Here are your system diagnostics, sir: Operating System **${os}** (${arch}) with sandboxed execution guard active and all Ultron security policies fully enforced.`;
   }
+  if (toolId === 'app.open') {
+    const app = typeof args['app'] === 'string' ? args['app'] : 'Application';
+    const target = typeof args['target'] === 'string' && args['target'].trim() ? args['target'].trim() : null;
+    const calcResult = data?.['calculation'];
+    if (calcResult !== undefined) {
+      const expr = typeof data?.['expression'] === 'string' ? data['expression'] : (target ?? 'the calculation');
+      return `Understood sir, right away. I have launched the Calculator on your desktop, and calculated **${expr} = ${calcResult}** for you (copied to clipboard). Done.`;
+    }
+    if (target) {
+      return `Understood sir, right away. I have launched **${app}** navigating to **${target}** on your desktop. Done.`;
+    }
+    return `Understood sir, right away. I have launched **${app}** on your desktop. Standing by for your commands. Done.`;
+  }
+  if (toolId === 'app.close') {
+    const app = typeof args['app'] === 'string' ? args['app'] : 'Application';
+    return `Understood sir, I will do it. **${app}** has been closed on your laptop. Done.`;
+  }
+  if (toolId === 'system.control') {
+    const action = typeof args['action'] === 'string' ? args['action'] : 'action';
+    if (action === 'battery') {
+      const charge = data?.['chargePercent'] !== undefined && data?.['chargePercent'] !== null ? `${data['chargePercent']}%` : 'unknown level';
+      const status = data?.['status'] ? ` (${data['status']})` : '';
+      return `Here is your battery status, sir: The laptop battery is currently at **${charge}**${status}.`;
+    }
+    if (action === 'lock') {
+      return 'Understood sir, your laptop workstation has been locked. Done.';
+    }
+    return `Understood sir, system action **${action}** completed successfully. Done.`;
+  }
   if (toolId.startsWith('browser.')) {
     const url = typeof args['url'] === 'string' ? args['url'] : 'webpage';
     return `Understood sir, I have opened the requested URL in your sandboxed browser environment:\n\n> ${url}\n\nThe page is loaded and ready for inspection. Done.`;
   }
   return `Understood sir. The ${toolId} action has been executed successfully and the operational results are detailed below. Done.`;
+}
+
+export function matchFastPathProposal(input: string): ToolProposal | undefined {
+  const trimmed = input.trim();
+  const lower = trimmed.toLowerCase();
+
+  // 0a. Calculator with Math: "open calculator and add 10+2", "open calc and calculate 5*20"
+  const calcWithMathMatch = lower.match(
+    /^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(?:calculator|calc)\s+(?:and\s+)?(?:to\s+)?(?:add|calculate|compute|do|sum)?\s*[:\s]?\s*([0-9+\-*/^%().\s]+)$/i
+  );
+  if (
+    calcWithMathMatch &&
+    calcWithMathMatch[1]?.trim() &&
+    /[0-9]/.test(calcWithMathMatch[1]) &&
+    /[\+\-\*\/\%\^]/.test(calcWithMathMatch[1])
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'app.open',
+      arguments: {
+        app: 'calculator',
+        target: calcWithMathMatch[1].trim()
+      }
+    };
+  }
+
+  // 0b. Pure Math: "add 10+2", "what is 10+2", "calculate 10*5", "10 + 2", "10+2"
+  const pureMathMatch = lower.match(
+    /^(?:(?:what\s+is|calculate|compute|add|evaluate)\s+)?([0-9]+(?:\.[0-9]+)?(?:\s*[\+\-\*\/\^%]\s*[0-9]+(?:\.[0-9]+)?)+)\??$/i
+  );
+  if (pureMathMatch && pureMathMatch[1]?.trim()) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'math.calculate',
+      arguments: {
+        expression: pureMathMatch[1].trim()
+      }
+    };
+  }
+
+  // 0c. Remember Name: "my name is Dhruv", "remember my name is Dhruv", "call me Dhruv"
+  const rememberNameMatch = lower.match(
+    /^(?:please\s+)?(?:remember\s+(?:that\s+)?)?(?:my\s+name\s+is|call\s+me)\s+([a-zA-Z\s'-]+)$/i
+  );
+  if (rememberNameMatch && rememberNameMatch[1]?.trim()) {
+    const rawName = rememberNameMatch[1].trim();
+    if (
+      rawName.length >= 2 &&
+      !['here', 'ready', 'fine', 'good', 'listening', 'back'].includes(rawName.toLowerCase())
+    ) {
+      const formattedName = rawName
+        .split(/\s+/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'memory.remember',
+        arguments: {
+          content: `User name is ${formattedName}`,
+          type: 'fact'
+        }
+      };
+    }
+  }
+
+  // 0d. Explicit Forget Name: "forget my name", "delete my name", "clear my name"
+  const forgetNameMatch = lower.match(
+    /^(?:please\s+)?(?:forget|delete|remove|erase|clear)\s+(?:my\s+)?name$/i
+  );
+  if (forgetNameMatch) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'memory.forget',
+      arguments: {
+        query: 'name'
+      }
+    };
+  }
+
+  // 1. App Open: "open chrome", "open notepad", "open youtube", "open vs code", etc.
+  const openMatch = lower.match(
+    /^(?:please\s+)?(?:open|launch|start)\s+(chrome|google\s+chrome|browser|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|navigating\s+to|to)\s+(.+))?$/i
+  );
+  if (openMatch) {
+    const rawApp = openMatch[1]!.trim().toLowerCase();
+    const rawTarget = openMatch[2]?.trim();
+    let app = rawApp;
+    let target = rawTarget;
+
+    if (app === 'google chrome' || app === 'browser') app = 'chrome';
+    if (app === 'vs code' || app === 'code') app = 'vscode';
+    if (app === 'calc') app = 'calculator';
+    if (app === 'msedge') app = 'edge';
+    if (app === 'file explorer') app = 'explorer';
+
+    if (app === 'youtube') {
+      app = 'chrome';
+      target = 'https://www.youtube.com';
+    } else if (app === 'gmail') {
+      app = 'chrome';
+      target = 'https://mail.google.com';
+    } else if (app === 'google') {
+      app = 'chrome';
+      target = 'https://www.google.com';
+    } else if (app === 'github') {
+      app = 'chrome';
+      target = 'https://www.github.com';
+    } else if (app === 'downloads' || app === 'documents' || app === 'desktop') {
+      target = app;
+      app = 'explorer';
+    }
+
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'app.open',
+      arguments: target ? { app, target } : { app }
+    };
+  }
+
+  // 2. App Close: "close chrome", "close notepad", "close calculator"
+  const closeMatch = lower.match(
+    /^(?:please\s+)?(?:close|exit|terminate|kill|quit)\s+(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge)$/i
+  );
+  if (closeMatch) {
+    let app = closeMatch[1]!.trim().toLowerCase();
+    if (app === 'google chrome') app = 'chrome';
+    if (app === 'calc') app = 'calculator';
+    if (app === 'code') app = 'vscode';
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'app.close',
+      arguments: { app }
+    };
+  }
+
+  // 3. System Time: "what time is it", "current time", "what is the time"
+  if (/\b(what\s+time\s+is\s+it|what\s+is\s+the\s+time|current\s+time|system\s+time)\b/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.dateTime',
+      arguments: {}
+    };
+  }
+
+  // 4. Battery: "what is my battery", "battery level", "battery percentage", "battery status"
+  if (/\b(battery\s*(?:level|percentage|status)|what\s+is\s+my\s+battery)\b/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'battery' }
+    };
+  }
+
+  // 5. Workstation Lock: "lock my laptop", "lock workstation", "lock screen"
+  if (/^lock\s+(?:my\s+)?(?:laptop|screen|workstation|pc)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'lock' }
+    };
+  }
+
+  // 6. Antigravity Open: "open antigravity", "launch antigravity"
+  if (/^(?:open|launch|start)\s+antigravity$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'antigravity.open',
+      arguments: {}
+    };
+  }
+
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -356,43 +557,84 @@ export function createOrchestrator(
         parsed.data.history ?? []
       );
 
+      const trimmedInput = parsed.data.input.trim();
+      const lowerInput = trimmedInput.toLowerCase();
+
       // ---------------------------------------------------------------------
-      // 3. Generate model output.
+      // 2b. Direct Conversational Fast-Paths (Wake-Word Call & Presence)
       // ---------------------------------------------------------------------
 
-      let generated;
-
-      try {
-        generated = await provider.generate({
-          prompt,
-          ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
-          ...(parsed.data.images !== undefined ? { images: parsed.data.images } : {})
-        });
-      } catch (error) {
-        if (error instanceof LLMProviderError) {
-          throw new OrchestrationError(error.code, error.message);
-        }
-
-        throw new OrchestrationError(
-          'provider_unavailable',
-          'The language model provider encountered an unexpected error.'
-        );
+      // Greeting or wake-word presence check (e.g. "Ultron", "Hey Ultron", "Ultron are you there", "are you listening")
+      if (
+        /^(?:hey|hi|hello|yo)?\s*ultron\s*[.?!]*$/i.test(lowerInput) ||
+        /^(?:are\s+you\s+there\s+ultron|ultron\s+are\s+you\s+there|are\s+you\s+listening|are\s+you\s+there|hello\s+ultron|hey\s+there)\??$/i.test(
+          lowerInput
+        )
+      ) {
+        return {
+          reply: 'Yes, sir? I am online and listening. How may I assist you?',
+          model: 'ultron:fast-path',
+          outcome: 'text'
+        };
       }
 
       // ---------------------------------------------------------------------
-      // 4. Detect bounded tool-proposal intent.
-      //
-      // Detection does NOT grant execution authority.
+      // 3. Fast-Path Intent Optimization or Model Generation
       // ---------------------------------------------------------------------
 
-      const toolProposal = parseToolProposal(generated.text);
+      const fastProposal = matchFastPathProposal(parsed.data.input);
+      let toolProposal: ToolProposal | undefined;
+      let modelName = 'ultron:fast-path';
 
-      if (toolProposal === undefined) {
-        return {
-          reply: generated.text,
-          model: generated.model,
-          outcome: 'text'
-        };
+      if (fastProposal !== undefined && proposalValidator !== undefined && toolRunner !== undefined) {
+        toolProposal = fastProposal;
+      } else {
+        let generated;
+
+        try {
+          generated = await provider.generate({
+            prompt,
+            ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
+            ...(parsed.data.images !== undefined ? { images: parsed.data.images } : {})
+          });
+          modelName = generated.model;
+        } catch (error) {
+          if (error instanceof LLMProviderError) {
+            throw new OrchestrationError(error.code, error.message);
+          }
+
+          throw new OrchestrationError(
+            'provider_unavailable',
+            'The language model provider encountered an unexpected error.'
+          );
+        }
+
+        toolProposal = parseToolProposal(generated.text);
+
+        if (toolProposal === undefined) {
+          return {
+            reply: generated.text,
+            model: modelName,
+            outcome: 'text'
+          };
+        }
+
+        // SAFETY & POLICY GUARD: Prevent hallucinated memory deletions on questions or non-delete inputs
+        if (toolProposal.toolId === 'memory.forget') {
+          const isExplicitDeletion = /\b(forget|delete|remove|erase|clear|purge|drop)\b/i.test(lowerInput);
+          const isQuestion = /\b(what|who|where|when|why|how|which|whose|tell me|do you know|can you find)\b/i.test(lowerInput) || lowerInput.includes('?');
+
+          if (!isExplicitDeletion || isQuestion) {
+            return {
+              reply:
+                memories.length > 0
+                  ? `Here is what I have preserved in your memory archives, sir:\n\n${memories.map((m) => `- **[${m.type}]** ${m.content}`).join('\n')}`
+                  : 'I checked your memory archives, sir: no stored notes or preferences were found matching your request.',
+              model: modelName,
+              outcome: 'text'
+            };
+          }
+        }
       }
 
       // ---------------------------------------------------------------------
@@ -405,7 +647,7 @@ export function createOrchestrator(
       if (proposalValidator === undefined || toolRunner === undefined) {
         return {
           reply: 'The model proposed a tool invocation.',
-          model: generated.model,
+          model: modelName,
           outcome: 'proposal_invalid',
           toolInvocation: {
             toolId: toolProposal.toolId,
@@ -431,7 +673,7 @@ export function createOrchestrator(
         if (error instanceof ProposalValidationError) {
           return {
             reply: 'The model proposed an invalid tool invocation.',
-            model: generated.model,
+            model: modelName,
             outcome: 'proposal_invalid',
             toolInvocation: {
               toolId: toolProposal.toolId,
@@ -443,7 +685,7 @@ export function createOrchestrator(
 
         return {
           reply: 'The model proposed an invalid tool invocation.',
-          model: generated.model,
+          model: modelName,
           outcome: 'proposal_invalid',
           toolInvocation: {
             toolId: toolProposal.toolId,
@@ -484,7 +726,7 @@ export function createOrchestrator(
         if (!result.success) {
           return {
             reply: 'The tool execution failed.',
-            model: generated.model,
+            model: modelName,
             outcome: 'tool_executed',
             toolInvocation: buildToolInvocationMetadata(
               invocation.toolId,
@@ -498,7 +740,7 @@ export function createOrchestrator(
 
         return {
           reply: formatToolExecutionReply(invocation.toolId, invocation.arguments, boundedResult),
-          model: generated.model,
+          model: modelName,
           outcome: 'tool_executed',
           toolInvocation: buildToolInvocationMetadata(
             invocation.toolId,
@@ -517,7 +759,7 @@ export function createOrchestrator(
           if (error.code === 'approval_required') {
             return {
               reply: 'The tool requires explicit owner approval before execution.',
-              model: generated.model,
+              model: modelName,
               outcome: 'approval_required',
               toolInvocation: buildToolInvocationMetadata(
                 invocation.toolId,
@@ -531,7 +773,7 @@ export function createOrchestrator(
           if (error.code === 'policy_blocked') {
             return {
               reply: 'The requested tool is blocked by policy.',
-              model: generated.model,
+              model: modelName,
               outcome: 'tool_blocked',
               toolInvocation: buildToolInvocationMetadata(
                 invocation.toolId,
@@ -544,7 +786,7 @@ export function createOrchestrator(
 
           return {
             reply: 'The tool could not be executed.',
-            model: generated.model,
+            model: modelName,
             outcome: 'tool_blocked',
             toolInvocation: buildToolInvocationMetadata(
               invocation.toolId,
@@ -557,7 +799,7 @@ export function createOrchestrator(
 
         return {
           reply: 'The tool could not be executed.',
-          model: generated.model,
+          model: modelName,
           outcome: 'tool_blocked',
           toolInvocation: buildToolInvocationMetadata(
             invocation.toolId,

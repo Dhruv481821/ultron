@@ -164,6 +164,17 @@ import {
   createAntigravityOpenImplementation,
   createAntigravityCommandImplementation
 } from './antigravity.js';
+import {
+  APP_OPEN_TOOL_ID,
+  APP_CLOSE_TOOL_ID,
+  SYSTEM_CONTROL_TOOL_ID,
+  createAppOpenToolDefinition,
+  createAppCloseToolDefinition,
+  createSystemControlToolDefinition,
+  createAppOpenImplementation,
+  createAppCloseImplementation,
+  createSystemControlImplementation
+} from './app-tools.js';
 
 export { type AuditService } from './audit.js';
 export { type PermissionGateway } from './approval.js';
@@ -238,6 +249,17 @@ export {
   createAntigravityOpenImplementation,
   createAntigravityCommandImplementation
 } from './antigravity.js';
+export {
+  APP_OPEN_TOOL_ID,
+  APP_CLOSE_TOOL_ID,
+  SYSTEM_CONTROL_TOOL_ID,
+  createAppOpenToolDefinition,
+  createAppCloseToolDefinition,
+  createSystemControlToolDefinition,
+  createAppOpenImplementation,
+  createAppCloseImplementation,
+  createSystemControlImplementation
+} from './app-tools.js';
 export {
   BROWSER_TOOL_ID,
   browserOpenToolDefinition,
@@ -346,6 +368,9 @@ export function createToolSystem(
   registry.register(createCrmMassOutreachToolDefinition());
   registry.register(createAntigravityOpenToolDefinition());
   registry.register(createAntigravityCommandToolDefinition());
+  registry.register(createAppOpenToolDefinition());
+  registry.register(createAppCloseToolDefinition());
+  registry.register(createSystemControlToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -481,6 +506,9 @@ export function createToolSystem(
     ANTIGRAVITY_COMMAND_TOOL_ID,
     createAntigravityCommandImplementation()
   );
+  runner.registerImplementation(APP_OPEN_TOOL_ID, createAppOpenImplementation());
+  runner.registerImplementation(APP_CLOSE_TOOL_ID, createAppCloseImplementation());
+  runner.registerImplementation(SYSTEM_CONTROL_TOOL_ID, createSystemControlImplementation());
 
   if (options.tasks) {
     runner.registerImplementation(
