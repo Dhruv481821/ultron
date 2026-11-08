@@ -25,13 +25,127 @@ import {
   financeTransferToolDefinition
 } from './echo.js';
 import {
+  FILE_DELETE_TOOL_ID,
   FILE_LIST_DIRECTORY_TOOL_ID,
   FILE_READ_TOOL_ID,
+  FILE_WRITE_TOOL_ID,
+  createFileDeleteImplementation,
+  createFileDeleteToolDefinition,
   createFileReadImplementation,
   createFileReadToolDefinition,
+  createFileWriteImplementation,
+  createFileWriteToolDefinition,
   createListDirectoryImplementation,
   createListDirectoryToolDefinition
 } from './filesystem.js';
+import {
+  TASK_CREATE_TOOL_ID,
+  TASK_DELETE_TOOL_ID,
+  TASK_LIST_TOOL_ID,
+  TASK_UPDATE_TOOL_ID,
+  createTaskCreateImplementation,
+  createTaskCreateToolDefinition,
+  createTaskDeleteImplementation,
+  createTaskDeleteToolDefinition,
+  createTaskListImplementation,
+  createTaskListToolDefinition,
+  createTaskUpdateImplementation,
+  createTaskUpdateToolDefinition
+} from './task-tools.js';
+import {
+  MEMORY_FORGET_TOOL_ID,
+  MEMORY_LIST_TOOL_ID,
+  MEMORY_REMEMBER_TOOL_ID,
+  createMemoryForgetImplementation,
+  createMemoryForgetToolDefinition,
+  createMemoryListImplementation,
+  createMemoryListToolDefinition,
+  createMemoryRememberImplementation,
+  createMemoryRememberToolDefinition,
+  type MemoryLister,
+  type MemoryRemover,
+  type MemoryWriter
+} from './memory-tools.js';
+import {
+  BROWSER_TOOL_ID,
+  browserOpenToolDefinition,
+  createBrowserOpenImplementation,
+  createBrowserUrlValidator,
+  type BrowserToolDependencies
+} from './browser-tool.js';
+import {
+  EMAIL_DRAFT_CREATE_TOOL_ID,
+  EMAIL_READ_TOOL_ID,
+  EMAIL_SEARCH_TOOL_ID,
+  EMAIL_SEND_TOOL_ID,
+  createEmailDraftCreateImplementation,
+  createEmailDraftCreateToolDefinition,
+  createEmailReadImplementation,
+  createEmailReadToolDefinition,
+  createEmailSearchImplementation,
+  createEmailSearchToolDefinition,
+  createEmailSendToolDefinition,
+  emailSendImplementation,
+  type EmailProvider
+} from './email.js';
+import {
+  CALENDAR_LIST_TOOL_ID,
+  CALENDAR_GET_TOOL_ID,
+  CALENDAR_CREATE_TOOL_ID,
+  CALENDAR_UPDATE_TOOL_ID,
+  CALENDAR_DELETE_TOOL_ID,
+  CALENDAR_PURGE_TOOL_ID,
+  createCalendarListToolDefinition,
+  createCalendarGetToolDefinition,
+  createCalendarCreateToolDefinition,
+  createCalendarUpdateToolDefinition,
+  createCalendarDeleteToolDefinition,
+  createCalendarPurgeToolDefinition,
+  createCalendarListImplementation,
+  createCalendarGetImplementation,
+  createCalendarCreateImplementation,
+  createCalendarUpdateImplementation,
+  createCalendarDeleteImplementation,
+  calendarPurgeImplementation,
+  type CalendarProvider
+} from './calendar.js';
+import {
+  SHELL_EXECUTE_TOOL_ID,
+  createShellExecuteToolDefinition,
+  createShellExecuteImplementation
+} from './shell.js';
+import {
+  CONTENT_DRAFT_TOOL_ID,
+  CONTENT_PREVIEW_TOOL_ID,
+  CONTENT_PUBLISH_TOOL_ID,
+  createContentDraftToolDefinition,
+  createContentPreviewToolDefinition,
+  createContentPublishToolDefinition,
+  createContentBulkPublishToolDefinition,
+  createContentAutopostToolDefinition,
+  createContentDraftImplementation,
+  createContentPreviewImplementation,
+  createContentPublishImplementation,
+  MockContentPublishProvider,
+  type ContentPublishProvider
+} from './content.js';
+import {
+  CRM_LOOKUP_TOOL_ID,
+  CRM_INTERACTION_LOG_TOOL_ID,
+  CRM_GENERATE_REPORT_TOOL_ID,
+  CRM_CLIENT_UPDATE_TOOL_ID,
+  createCrmLookupToolDefinition,
+  createCrmInteractionLogToolDefinition,
+  createCrmGenerateReportToolDefinition,
+  createCrmClientUpdateToolDefinition,
+  createCrmExportContactsToolDefinition,
+  createCrmMassOutreachToolDefinition,
+  createCrmLookupToolImplementation,
+  createCrmInteractionLogToolImplementation,
+  createCrmGenerateReportToolImplementation,
+  createCrmClientUpdateToolImplementation
+} from './crm.js';
+import type { TaskRepository } from '../tasks.js';
 import { createPendingInvocationStore, type PendingInvocationStore } from './pending-store.js';
 import { createPolicyGateway, type PolicyGateway } from './policy.js';
 import { createProposalValidator, type ProposalValidator } from './proposal.js';
@@ -49,7 +163,70 @@ export { type ToolCapabilityView } from './capability.js';
 export { type CapabilityService, type ExecutionCapabilityToken } from './capability-token.js';
 export { type PolicyGateway } from './policy.js';
 export { type EmergencyStopService, type EmergencyStopTransition } from './emergency-stop.js';
-export { resolveWorkspacePath } from './filesystem.js';
+export {
+  resolveWorkspacePath,
+  FILE_READ_TOOL_ID,
+  FILE_LIST_DIRECTORY_TOOL_ID,
+  FILE_WRITE_TOOL_ID,
+  FILE_DELETE_TOOL_ID
+} from './filesystem.js';
+export {
+  EMAIL_SEARCH_TOOL_ID,
+  EMAIL_READ_TOOL_ID,
+  EMAIL_DRAFT_CREATE_TOOL_ID,
+  EMAIL_SEND_TOOL_ID,
+  MockEmailProvider,
+  type EmailProvider
+} from './email.js';
+export {
+  CALENDAR_LIST_TOOL_ID,
+  CALENDAR_GET_TOOL_ID,
+  CALENDAR_CREATE_TOOL_ID,
+  CALENDAR_UPDATE_TOOL_ID,
+  CALENDAR_DELETE_TOOL_ID,
+  CALENDAR_PURGE_TOOL_ID,
+  MockCalendarProvider,
+  type CalendarProvider
+} from './calendar.js';
+export { SHELL_EXECUTE_TOOL_ID } from './shell.js';
+export {
+  CONTENT_DRAFT_TOOL_ID,
+  CONTENT_PREVIEW_TOOL_ID,
+  CONTENT_PUBLISH_TOOL_ID,
+  CONTENT_BULK_PUBLISH_TOOL_ID,
+  CONTENT_AUTOPOST_TOOL_ID,
+  MockContentPublishProvider,
+  type ContentPublishProvider
+} from './content.js';
+export {
+  CRM_LOOKUP_TOOL_ID,
+  CRM_INTERACTION_LOG_TOOL_ID,
+  CRM_GENERATE_REPORT_TOOL_ID,
+  CRM_CLIENT_UPDATE_TOOL_ID,
+  CRM_EXPORT_CONTACTS_TOOL_ID,
+  CRM_MASS_OUTREACH_TOOL_ID
+} from './crm.js';
+export {
+  TASK_CREATE_TOOL_ID,
+  TASK_LIST_TOOL_ID,
+  TASK_UPDATE_TOOL_ID,
+  TASK_DELETE_TOOL_ID
+} from './task-tools.js';
+export {
+  MEMORY_REMEMBER_TOOL_ID,
+  MEMORY_FORGET_TOOL_ID,
+  MEMORY_LIST_TOOL_ID,
+  type MemoryWriter,
+  type MemoryRemover,
+  type MemoryLister
+} from './memory-tools.js';
+export {
+  BROWSER_TOOL_ID,
+  browserOpenToolDefinition,
+  createBrowserOpenImplementation,
+  createBrowserUrlValidator,
+  type BrowserToolDependencies
+} from './browser-tool.js';
 export { ApprovalError, type ApprovalService } from './approval-service.js';
 export { type PendingInvocationRecord, type PendingInvocationStore } from './pending-store.js';
 
@@ -61,7 +238,12 @@ export {
   type ToolRegistry
 } from './registry.js';
 
-export { ToolRunnerError, type ToolRunner } from './runner.js';
+export {
+  ToolRunnerError,
+  type ToolRunner,
+  type ArgumentValidator,
+  type ArgumentValidationOutcome
+} from './runner.js';
 
 export interface ToolSystem {
   registry: ToolRegistry;
@@ -91,6 +273,22 @@ export interface ToolSystemOptions {
    * authenticated (the hash chain and append-only triggers still apply).
    */
   auditKey?: AuditKeyMaterial | undefined;
+  /** Optional task repository for task tools. */
+  tasks?: TaskRepository | undefined;
+  /** Optional memory writer for memory.remember tool. */
+  memoryWriter?: MemoryWriter | undefined;
+  /** Optional memory remover for memory.forget tool. */
+  memoryRemover?: MemoryRemover | undefined;
+  /** Optional memory lister for memory.list tool. */
+  memoryLister?: MemoryLister | undefined;
+  /** Optional browser configuration to enable `browser.open`. Gated and unconstructed by default. */
+  browser?: BrowserToolDependencies | undefined;
+  /** Optional email provider for Phase 6 email tools (email.search, email.read, email.draft_create). */
+  emailProvider?: EmailProvider | undefined;
+  /** Optional calendar provider for Phase 7 calendar tools (calendar.list, calendar.create, etc.). */
+  calendarProvider?: CalendarProvider | undefined;
+  /** Optional content publishing provider for Phase 10 content tools (content.publish). */
+  contentPublishProvider?: ContentPublishProvider | undefined;
 }
 
 /** Used only when no workspaceDir is supplied (tests, or callers that never touch file tools). */
@@ -98,43 +296,6 @@ const DEFAULT_WORKSPACE_DIR = resolve(process.cwd(), 'workspace');
 
 /**
  * Creates the application-owned tool security system.
- *
- * Built-in tool definitions are registered by trusted application startup
- * code. The LLM never controls registration, definitions, risk classification,
- * or executable implementations.
- *
- * Execution path:
- *
- *   LLM proposal
- *        |
- *   ProposalValidator
- *        |
- *   Trusted ToolRegistry
- *        |
- *   ToolRunner
- *        |
- *   Policy
- *        |
- *   Permission
- *        |
- *   Capability token (mint -> validate -> consume; ADR-013)
- *        |
- *   Audit
- *        |
- *   Application-owned implementation
- *
- * If a `database` is supplied, the audit trail persists to SQLite
- * (tool_audit_events / approval_audit_events - see database.ts migration
- * 003-audit) and survives a restart. Without one, the audit trail is
- * in-memory only and is lost when the process exits - this is the default
- * so that tests and other callers that don't need persistence don't have
- * to open a database.
- *
- * If a `workspaceDir` is supplied, file.read and file.listDirectory
- * (ADR-016) are sandboxed to it - see filesystem.ts's resolveWorkspacePath().
- * Without one, a default under process.cwd() is used; this only matters to
- * callers that actually invoke those two tools, since registering a
- * ToolDefinition does not require the directory to exist.
  */
 export function createToolSystem(
   database?: DatabaseSync,
@@ -144,27 +305,66 @@ export function createToolSystem(
   const registry = createToolRegistry();
   const resolvedWorkspaceDir = workspaceDir ?? DEFAULT_WORKSPACE_DIR;
 
-  /*
-   * Register trusted application-owned tool definitions.
-   *
-   * system.echo: GREEN + executable implementation.
-   * finance.transfer: BLOCKED + deliberately no implementation.
-   * file.read: YELLOW, sandboxed to resolvedWorkspaceDir.
-   * file.listDirectory: GREEN, sandboxed to resolvedWorkspaceDir.
-   * math.calculate: GREEN, no eval - see calculator.ts.
-   * system.dateTime: GREEN, trivial.
-   * system.info: GREEN, redacted - see sysinfo.ts.
-   *
-   * Registering the blocked definition allows the proposal to reach the
-   * policy layer, where the BLOCKED classification prevents execution.
-   */
   registry.register(echoToolDefinition);
   registry.register(financeTransferToolDefinition);
   registry.register(createFileReadToolDefinition());
   registry.register(createListDirectoryToolDefinition());
+  registry.register(createFileWriteToolDefinition());
+  registry.register(createFileDeleteToolDefinition());
   registry.register(createCalculatorToolDefinition());
   registry.register(createDateTimeToolDefinition());
   registry.register(createSystemInfoToolDefinition());
+  registry.register(createShellExecuteToolDefinition());
+  registry.register(createContentDraftToolDefinition());
+  registry.register(createContentPreviewToolDefinition());
+  registry.register(createContentPublishToolDefinition());
+  registry.register(createContentBulkPublishToolDefinition());
+  registry.register(createContentAutopostToolDefinition());
+  registry.register(createCrmLookupToolDefinition());
+  registry.register(createCrmInteractionLogToolDefinition());
+  registry.register(createCrmGenerateReportToolDefinition());
+  registry.register(createCrmClientUpdateToolDefinition());
+  registry.register(createCrmExportContactsToolDefinition());
+  registry.register(createCrmMassOutreachToolDefinition());
+
+  if (options.tasks) {
+    registry.register(createTaskCreateToolDefinition());
+    registry.register(createTaskListToolDefinition());
+    registry.register(createTaskUpdateToolDefinition());
+    registry.register(createTaskDeleteToolDefinition());
+  }
+
+  if (options.memoryWriter) {
+    registry.register(createMemoryRememberToolDefinition());
+  }
+
+  if (options.memoryRemover) {
+    registry.register(createMemoryForgetToolDefinition());
+  }
+
+  if (options.memoryLister) {
+    registry.register(createMemoryListToolDefinition());
+  }
+
+  if (options.browser) {
+    registry.register(browserOpenToolDefinition);
+  }
+
+  if (options.emailProvider) {
+    registry.register(createEmailSearchToolDefinition());
+    registry.register(createEmailReadToolDefinition());
+    registry.register(createEmailDraftCreateToolDefinition());
+    registry.register(createEmailSendToolDefinition());
+  }
+
+  if (options.calendarProvider) {
+    registry.register(createCalendarListToolDefinition());
+    registry.register(createCalendarGetToolDefinition());
+    registry.register(createCalendarCreateToolDefinition());
+    registry.register(createCalendarUpdateToolDefinition());
+    registry.register(createCalendarDeleteToolDefinition());
+    registry.register(createCalendarPurgeToolDefinition());
+  }
 
   const policy = createPolicyGateway();
   const permissions = createPermissionGateway();
@@ -173,11 +373,6 @@ export function createToolSystem(
     ? createSqliteAuditService(database, { auditKey: options.auditKey })
     : createAuditService();
 
-  /*
-   * Pending invocations persist alongside the audit trail when a database is
-   * supplied. Without one they live in a private in-memory database that has
-   * the same schema, so the approval lifecycle behaves identically.
-   */
   let pendingDatabase = database;
 
   if (pendingDatabase === undefined) {
@@ -186,8 +381,6 @@ export function createToolSystem(
     pendingDatabase.exec(EMERGENCY_STOP_SCHEMA_SQL);
   }
 
-  // Persistent with the database when there is one (STOPPED survives a
-  // restart); otherwise it lives in the same private in-memory database.
   const emergencyStop = createEmergencyStopService(pendingDatabase);
 
   const pendingInvocations = createPendingInvocationStore(pendingDatabase, {
@@ -205,10 +398,6 @@ export function createToolSystem(
     emergencyStop
   );
 
-  /*
-   * Only trusted application startup code can register executable
-   * implementations. finance.transfer intentionally has no implementation.
-   */
   runner.registerImplementation(echoToolDefinition.id, echoToolImplementation);
   runner.registerImplementation(
     FILE_READ_TOOL_ID,
@@ -218,15 +407,141 @@ export function createToolSystem(
     FILE_LIST_DIRECTORY_TOOL_ID,
     createListDirectoryImplementation(resolvedWorkspaceDir)
   );
+  runner.registerImplementation(
+    FILE_WRITE_TOOL_ID,
+    createFileWriteImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    FILE_DELETE_TOOL_ID,
+    createFileDeleteImplementation(resolvedWorkspaceDir)
+  );
   runner.registerImplementation(CALCULATOR_TOOL_ID, calculatorToolImplementation);
   runner.registerImplementation(DATE_TIME_TOOL_ID, dateTimeToolImplementation);
   runner.registerImplementation(SYSTEM_INFO_TOOL_ID, systemInfoToolImplementation);
+  runner.registerImplementation(
+    SHELL_EXECUTE_TOOL_ID,
+    createShellExecuteImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    CONTENT_DRAFT_TOOL_ID,
+    createContentDraftImplementation(pendingDatabase)
+  );
+  runner.registerImplementation(
+    CONTENT_PREVIEW_TOOL_ID,
+    createContentPreviewImplementation(pendingDatabase)
+  );
+  runner.registerImplementation(
+    CONTENT_PUBLISH_TOOL_ID,
+    createContentPublishImplementation(
+      pendingDatabase,
+      options.contentPublishProvider ?? new MockContentPublishProvider()
+    )
+  );
+  runner.registerImplementation(
+    CRM_LOOKUP_TOOL_ID,
+    createCrmLookupToolImplementation(pendingDatabase)
+  );
+  runner.registerImplementation(
+    CRM_INTERACTION_LOG_TOOL_ID,
+    createCrmInteractionLogToolImplementation(pendingDatabase)
+  );
+  runner.registerImplementation(
+    CRM_GENERATE_REPORT_TOOL_ID,
+    createCrmGenerateReportToolImplementation(pendingDatabase)
+  );
+  runner.registerImplementation(
+    CRM_CLIENT_UPDATE_TOOL_ID,
+    createCrmClientUpdateToolImplementation(pendingDatabase)
+  );
+
+  if (options.tasks) {
+    runner.registerImplementation(
+      TASK_CREATE_TOOL_ID,
+      createTaskCreateImplementation(options.tasks)
+    );
+    runner.registerImplementation(TASK_LIST_TOOL_ID, createTaskListImplementation(options.tasks));
+    runner.registerImplementation(
+      TASK_UPDATE_TOOL_ID,
+      createTaskUpdateImplementation(options.tasks)
+    );
+    runner.registerImplementation(
+      TASK_DELETE_TOOL_ID,
+      createTaskDeleteImplementation(options.tasks)
+    );
+  }
+
+  if (options.memoryWriter) {
+    runner.registerImplementation(
+      MEMORY_REMEMBER_TOOL_ID,
+      createMemoryRememberImplementation(options.memoryWriter)
+    );
+  }
+
+  if (options.memoryRemover) {
+    runner.registerImplementation(
+      MEMORY_FORGET_TOOL_ID,
+      createMemoryForgetImplementation(options.memoryRemover)
+    );
+  }
+
+  if (options.memoryLister) {
+    runner.registerImplementation(
+      MEMORY_LIST_TOOL_ID,
+      createMemoryListImplementation(options.memoryLister)
+    );
+  }
+
+  if (options.browser) {
+    runner.registerArgumentValidator(BROWSER_TOOL_ID, createBrowserUrlValidator(), 4096);
+    runner.registerImplementation(
+      BROWSER_TOOL_ID,
+      createBrowserOpenImplementation(options.browser)
+    );
+  }
+
+  if (options.emailProvider) {
+    runner.registerImplementation(
+      EMAIL_SEARCH_TOOL_ID,
+      createEmailSearchImplementation(options.emailProvider)
+    );
+    runner.registerImplementation(
+      EMAIL_READ_TOOL_ID,
+      createEmailReadImplementation(options.emailProvider)
+    );
+    runner.registerImplementation(
+      EMAIL_DRAFT_CREATE_TOOL_ID,
+      createEmailDraftCreateImplementation(options.emailProvider)
+    );
+    runner.registerImplementation(EMAIL_SEND_TOOL_ID, emailSendImplementation);
+  }
+
+  if (options.calendarProvider) {
+    runner.registerImplementation(
+      CALENDAR_LIST_TOOL_ID,
+      createCalendarListImplementation(options.calendarProvider)
+    );
+    runner.registerImplementation(
+      CALENDAR_GET_TOOL_ID,
+      createCalendarGetImplementation(options.calendarProvider)
+    );
+    runner.registerImplementation(
+      CALENDAR_CREATE_TOOL_ID,
+      createCalendarCreateImplementation(options.calendarProvider)
+    );
+    runner.registerImplementation(
+      CALENDAR_UPDATE_TOOL_ID,
+      createCalendarUpdateImplementation(options.calendarProvider)
+    );
+    runner.registerImplementation(
+      CALENDAR_DELETE_TOOL_ID,
+      createCalendarDeleteImplementation(options.calendarProvider)
+    );
+    runner.registerImplementation(CALENDAR_PURGE_TOOL_ID, calendarPurgeImplementation);
+  }
 
   const capability = createCapabilityView(registry);
   const proposalValidator = createProposalValidator(registry);
 
-  // Approval decisions are recorded with a fixed, trusted actor and the
-  // policy version in force (ADR-022); the runner stamps its own events.
   const approvals = createApprovalService({
     store: pendingInvocations,
     registry,

@@ -330,4 +330,162 @@ describe('ULTRON API foundation', () => {
       });
     });
   });
+
+  describe('emergency stop endpoints', () => {
+    it('queries, triggers and clears the emergency stop state via HTTP', async () => {
+      const app = start(fileReadProposal);
+
+      // Initially running
+      const initial = await app.app.inject({ method: 'GET', url: '/v1/emergency-stop' });
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json()).toEqual({ state: 'running', stopped: false, generation: 0 });
+
+      // Propose while running -> creates pending invocation
+      const id = await proposeFileRead(app);
+
+      // Trigger stop
+      const stopped = await app.app.inject({ method: 'POST', url: '/v1/emergency-stop' });
+      expect(stopped.statusCode).toBe(200);
+      expect(stopped.json()).toEqual({ state: 'stopped', stopped: true, generation: 1 });
+
+      // Approval attempts while stopped must fail with HTTP 423
+      const approveAttempt = await app.app.inject({
+        method: 'POST',
+        url: '/v1/approvals',
+        payload: { invocationId: id }
+      });
+      expect(approveAttempt.statusCode).toBe(423);
+      expect(approveAttempt.json().error.code).toBe('emergency_stopped');
+
+      // Clear stop
+      const cleared = await app.app.inject({ method: 'DELETE', url: '/v1/emergency-stop' });
+      expect(cleared.statusCode).toBe(200);
+      expect(cleared.json()).toEqual({ state: 'running', stopped: false, generation: 1 });
+
+      // Can approve now that stop is cleared
+      const approveSuccess = await app.app.inject({
+        method: 'POST',
+        url: '/v1/approvals',
+        payload: { invocationId: id }
+      });
+      expect(approveSuccess.statusCode).toBe(200);
+      expect(approveSuccess.json().status).toBe('granted');
+    });
+  });
+
+  describe('memory endpoints', () => {
+    it('creates, reads, lists, corrects, exports and forgets memory items', async () => {
+      const app = start();
+
+      // Create a memory item
+      const createRes = await app.app.inject({
+        method: 'POST',
+        url: '/v1/memories',
+        payload: {
+          type: 'preference',
+          content: 'User prefers concise TypeScript answers',
+          confidence: 0.9,
+          source: { kind: 'user', reference: null },
+          pinned: true
+        }
+      });
+      expect(createRes.statusCode).toBe(201);
+      const created = createRes.json();
+      expect(created.type).toBe('preference');
+      expect(created.content).toBe('User prefers concise TypeScript answers');
+      expect(created.pinned).toBe(true);
+
+      // Rejects duplicate
+      const dupRes = await app.app.inject({
+        method: 'POST',
+        url: '/v1/memories',
+        payload: {
+          type: 'preference',
+          content: 'User prefers concise TypeScript answers',
+          confidence: 0.9,
+          source: { kind: 'user', reference: null }
+        }
+      });
+      expect(dupRes.statusCode).toBe(409);
+      expect(dupRes.json().error.code).toBe('duplicate_memory');
+
+      // Rejects invalid input
+      const invalidRes = await app.app.inject({
+        method: 'POST',
+        url: '/v1/memories',
+        payload: { type: 'invalid_type', content: '' }
+      });
+      expect(invalidRes.statusCode).toBe(400);
+
+      // Read by ID
+      const getRes = await app.app.inject({
+        method: 'GET',
+        url: `/v1/memories/${created.id}`
+      });
+      expect(getRes.statusCode).toBe(200);
+      expect(getRes.json().id).toBe(created.id);
+
+      // Read missing ID
+      const missingRes = await app.app.inject({
+        method: 'GET',
+        url: '/v1/memories/00000000-0000-4000-8000-000000000000'
+      });
+      expect(missingRes.statusCode).toBe(404);
+
+      // List memories with filter
+      const listRes = await app.app.inject({
+        method: 'GET',
+        url: '/v1/memories?type=preference&text=TypeScript'
+      });
+      expect(listRes.statusCode).toBe(200);
+      expect(listRes.json().items.length).toBe(1);
+      expect(listRes.json().items[0].id).toBe(created.id);
+
+      // Correct the memory
+      const correctRes = await app.app.inject({
+        method: 'POST',
+        url: '/v1/memories/correct',
+        payload: {
+          id: created.id,
+          correction: {
+            type: 'preference',
+            content: 'User prefers ultra-concise TypeScript code examples',
+            confidence: 0.95,
+            source: { kind: 'user', reference: null }
+          }
+        }
+      });
+      expect(correctRes.statusCode).toBe(201);
+      const corrected = correctRes.json();
+      expect(corrected.supersedesId).toBe(created.id);
+      expect(corrected.content).toBe('User prefers ultra-concise TypeScript code examples');
+
+      // Export memories snapshot
+      const exportRes = await app.app.inject({
+        method: 'GET',
+        url: '/v1/memories/export'
+      });
+      expect(exportRes.statusCode).toBe(200);
+      const snapshot = exportRes.json();
+      expect(snapshot.format).toBe('ultron.memory.export');
+      expect(snapshot.counts.total).toBe(2);
+      expect(snapshot.counts.active).toBe(1);
+      expect(snapshot.counts.superseded).toBe(1);
+
+      // Forget memory lineage
+      const forgetRes = await app.app.inject({
+        method: 'DELETE',
+        url: `/v1/memories/${created.id}`
+      });
+      expect(forgetRes.statusCode).toBe(200);
+      expect(forgetRes.json().deleted).toBe(2); // deletes both original and correction
+
+      // After forgetting, list is empty
+      const afterForgetList = await app.app.inject({
+        method: 'GET',
+        url: '/v1/memories'
+      });
+      expect(afterForgetList.json().items.length).toBe(0);
+    });
+  });
 });

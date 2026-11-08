@@ -25,7 +25,7 @@
  * (policy, approval, capability token, audit) before anything executes.
  */
 
-import type { MemoryRetrievalHit, ToolCapability } from '@ultron/contracts';
+import type { ChatMessage, MemoryRetrievalHit, ToolCapability } from '@ultron/contracts';
 
 /** At most this many memory records are included in a prompt. */
 export const MAX_PROMPT_MEMORY_ITEMS = 5;
@@ -74,6 +74,12 @@ function buildToolsPreamble(tools: ReadonlyArray<ToolCapability>): string {
     'You have access to the following tools. Use one ONLY when it is genuinely ' +
     "necessary to fulfil the user's request; otherwise respond normally in plain text.\n\n" +
     `${toolDescriptions}\n\n` +
+    'Guidelines for tool proposals and conversational interactions:\n' +
+    '- Memory: If the user states personal identity, preferences, or facts to remember (e.g., "My name is X", "Remember that Y"), propose memory.remember. If the user asks to "change name" without giving a new name, ask what they want to change it to. If the user asks to forget or remove a memory, propose memory.forget. When the user asks a question about their identity or facts (e.g. "What is my name?"), simply answer in plain text using retrieved context; do not invoke memory tools for questions.\n' +
+    '- Dialogue Context: Maintain conversational continuity. If the user provides an answer to a question you previously asked (such as a birth year, date, number, or clarification), interpret their response directly within that conversational dialogue.\n' +
+    '- Tasks: When the user asks to create, list, or update tasks (e.g., "create a task...", "what tasks are open?", "mark task X as done"), propose the appropriate task tool (task.create, task.list, task.update).\n' +
+    '- Files: When the user asks to inspect, read, write, or delete workspace files, propose file.listDirectory, file.read, file.write, or file.delete.\n' +
+    '- Math and System: Propose math.calculate for calculations, system.dateTime for current time, and system.info for system specifications.\n\n' +
     'To invoke a tool, respond with ONLY a single JSON object in exactly this shape, ' +
     'and nothing else - no explanation, no markdown code fence, no extra text before or after it:\n' +
     '{"proposalId": "<a short unique id you invent>", "toolId": "<the exact tool id above>", "arguments": { ... }}\n\n' +
@@ -202,12 +208,37 @@ function buildMemorySection(memories: ReadonlyArray<PromptMemoryItem>): string {
 export function buildPrompt(
   input: string,
   tools: ReadonlyArray<ToolCapability> = [],
-  memories: ReadonlyArray<PromptMemoryItem> = []
+  memories: ReadonlyArray<PromptMemoryItem> = [],
+  history: ReadonlyArray<ChatMessage> = []
 ): string {
   const preamble = buildToolsPreamble(tools);
   const memorySection = buildMemorySection(memories);
 
-  return memorySection === ''
-    ? `${preamble}\n\nUser: ${input}\n\nAssistant:`
-    : `${preamble}\n\n${memorySection}\n\nUser: ${input}\n\nAssistant:`;
+  let conversationTurns = '';
+  if (history && history.length > 0) {
+    const validTurns = history
+      .slice(-10)
+      .filter((turn) => typeof turn.content === 'string' && turn.content.trim().length > 0)
+      .map((turn) => {
+        const roleLabel = turn.role === 'user' ? 'User' : 'Assistant';
+        const cleanContent = turn.content.replace(/\r\n|\r/g, '\n').trim();
+        return `${roleLabel}: ${cleanContent}`;
+      });
+
+    if (validTurns.length > 0) {
+      conversationTurns = `Conversation history:\n${validTurns.join('\n\n')}\n\n`;
+    }
+  }
+
+  const userTurn = `User: ${input}\n\nAssistant:`;
+
+  if (memorySection === '') {
+    return conversationTurns === ''
+      ? `${preamble}\n\n${userTurn}`
+      : `${preamble}\n\n${conversationTurns}${userTurn}`;
+  }
+
+  return conversationTurns === ''
+    ? `${preamble}\n\n${memorySection}\n\n${userTurn}`
+    : `${preamble}\n\n${memorySection}\n\n${conversationTurns}${userTurn}`;
 }

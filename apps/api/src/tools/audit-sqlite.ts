@@ -59,6 +59,9 @@ interface ToolAuditEventRow {
   actor: string | null;
   target: string | null;
   policy_version: string | null;
+  origin: string | null;
+  origin_withheld: number | null;
+  detail_code: string | null;
   payload_hash: string;
   previous_event_hash: string;
   event_hash: string;
@@ -75,6 +78,9 @@ interface ApprovalAuditEventRow {
   actor: string | null;
   target: string | null;
   policy_version: string | null;
+  origin: string | null;
+  origin_withheld: number | null;
+  detail_code: string | null;
   payload_hash: string;
   previous_event_hash: string;
   event_hash: string;
@@ -93,12 +99,18 @@ function storedVersionFields(row: {
   actor: string | null;
   target: string | null;
   policy_version: string | null;
+  origin?: string | null;
+  origin_withheld?: number | null;
+  detail_code?: string | null;
 }): {
   payloadVersion: AuditPayloadVersion;
   argumentsFingerprint?: string;
   actor?: AuditActor;
   target?: string;
   policyVersion?: string;
+  origin?: string | null;
+  originWithheld?: 0 | 1;
+  detailCode?: string;
 } {
   return {
     payloadVersion: row.payload_version as AuditPayloadVersion,
@@ -107,15 +119,31 @@ function storedVersionFields(row: {
       : { argumentsFingerprint: row.arguments_fingerprint }),
     ...(row.actor === null ? {} : { actor: row.actor as AuditActor }),
     ...(row.target === null ? {} : { target: row.target }),
-    ...(row.policy_version === null ? {} : { policyVersion: row.policy_version })
+    ...(row.policy_version === null ? {} : { policyVersion: row.policy_version }),
+    ...(row.payload_version >= 4
+      ? {
+          origin: row.origin ?? null,
+          originWithheld: (row.origin_withheld ?? 0) as 0 | 1,
+          ...(row.detail_code === null || row.detail_code === undefined
+            ? {}
+            : { detailCode: row.detail_code })
+        }
+      : {})
   };
 }
 
 /** The actor, target and policy_version column values for a new event. */
 function metadataColumns(version: VersionFields): [string | null, string | null, string | null] {
-  return version.payloadVersion === 3
+  return version.payloadVersion === 3 || version.payloadVersion === 4
     ? [version.actor, version.target, version.policyVersion]
     : [null, null, null];
+}
+
+/** The origin, origin_withheld and detail_code column values for a new event. */
+function v4Columns(version: VersionFields): [string | null, number, string | null] {
+  return version.payloadVersion === 4
+    ? [version.origin ?? null, version.originWithheld ?? 0, version.detailCode ?? null]
+    : [null, 0, null];
 }
 
 type Chain = 'tool' | 'approval';
@@ -281,16 +309,16 @@ export function createSqliteAuditService(
        event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
        policy_decision, approval_state, execution_state, result_classification,
        correlation_id, payload_version, arguments_fingerprint,
-       actor, target, policy_version,
+       actor, target, policy_version, origin, origin_withheld, detail_code,
        payload_hash, previous_event_hash, event_hash
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const selectAllToolEvents = database.prepare(
     `SELECT event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
             policy_decision, approval_state, execution_state, result_classification,
             correlation_id, payload_version, arguments_fingerprint,
-            actor, target, policy_version,
+            actor, target, policy_version, origin, origin_withheld, detail_code,
             payload_hash, previous_event_hash, event_hash
      FROM tool_audit_events
      ORDER BY id ASC`
@@ -304,15 +332,15 @@ export function createSqliteAuditService(
     `INSERT INTO approval_audit_events (
        event_id, timestamp_utc, invocation_id, tool_id, decision,
        payload_version, arguments_fingerprint,
-       actor, target, policy_version,
+       actor, target, policy_version, origin, origin_withheld, detail_code,
        payload_hash, previous_event_hash, event_hash
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const selectAllApprovalEvents = database.prepare(
     `SELECT event_id, timestamp_utc, invocation_id, tool_id, decision,
             payload_version, arguments_fingerprint,
-            actor, target, policy_version,
+            actor, target, policy_version, origin, origin_withheld, detail_code,
             payload_hash, previous_event_hash, event_hash
      FROM approval_audit_events
      ORDER BY id ASC`
@@ -562,7 +590,11 @@ export function createSqliteAuditService(
 
   return withIntentRecording({
     record(entry): ToolAuditEvent {
-      const version = versionFields(entry.argumentsFingerprint, entry.metadata);
+      const version = versionFields(entry.argumentsFingerprint, entry.metadata, {
+        origin: entry.origin,
+        originWithheld: entry.originWithheld,
+        detailCode: entry.detailCode
+      });
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
 
@@ -597,6 +629,7 @@ export function createSqliteAuditService(
           version.payloadVersion,
           fingerprintOf(version),
           ...metadataColumns(version),
+          ...v4Columns(version),
           payloadHash,
           previousEventHash,
           eventHash
@@ -638,7 +671,11 @@ export function createSqliteAuditService(
     },
 
     recordApproval(entry): ApprovalAuditEvent {
-      const version = versionFields(entry.argumentsFingerprint, entry.metadata);
+      const version = versionFields(entry.argumentsFingerprint, entry.metadata, {
+        origin: entry.origin,
+        originWithheld: entry.originWithheld,
+        detailCode: entry.detailCode
+      });
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
 
@@ -663,6 +700,7 @@ export function createSqliteAuditService(
           version.payloadVersion,
           fingerprintOf(version),
           ...metadataColumns(version),
+          ...v4Columns(version),
           payloadHash,
           previousEventHash,
           eventHash

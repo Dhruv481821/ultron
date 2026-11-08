@@ -81,7 +81,8 @@ function mac(key: AuditKeyMaterial, chain: string, count: number, head: string):
 
 function copyRows(from: DatabaseSync, to: DatabaseSync, table: string): void {
   for (const row of from.prepare(`SELECT * FROM ${table} ORDER BY id`).all()) {
-    const { id: _id, ...columns } = row as Record<string, string | number | null>;
+    const columns = { ...(row as Record<string, string | number | null>) };
+    delete columns.id;
     const names = Object.keys(columns);
 
     to.prepare(

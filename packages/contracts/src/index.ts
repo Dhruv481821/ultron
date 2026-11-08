@@ -24,6 +24,12 @@ export interface CreateTaskRequest {
   description?: string;
 }
 
+export interface UpdateTaskRequest {
+  title?: string | undefined;
+  description?: string | undefined;
+  status?: TaskStatus | undefined;
+}
+
 // ---------------------------------------------------------------------------
 // LLM provider contracts
 // ---------------------------------------------------------------------------
@@ -42,7 +48,7 @@ export interface GenerateRequest {
    * Optional model identifier override. When omitted the provider uses the
    * model configured for the current deployment.
    */
-  model?: string;
+  model?: string | undefined;
 }
 
 /**
@@ -55,6 +61,25 @@ export interface GenerateResponse {
 
   /** The model identifier that produced this response. */
   model: string;
+}
+
+/**
+ * Supported LLM provider types (ADR-010, ADR-038).
+ */
+export type LLMProviderType = 'ollama' | 'gemini' | 'anthropic' | 'openai' | 'multi' | 'none';
+
+export interface ActiveModelOption {
+  provider: LLMProviderType;
+  model: string;
+  label: string;
+  default?: boolean;
+}
+
+export interface LLMProvidersStatusResponse {
+  configuredProviders: LLMProviderType[];
+  defaultProvider: LLMProviderType;
+  availableModels: ActiveModelOption[];
+  allowRemoteLlm: boolean;
 }
 
 /**
@@ -77,16 +102,27 @@ export type LLMErrorCode =
 // Orchestration contracts
 // ---------------------------------------------------------------------------
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 /**
  * A bounded request to the orchestrator.
  *
- * Contains only the validated user input. The orchestrator is responsible for
- * constructing the full prompt; no credentials, filesystem content, database
- * state, or environment values may be included here.
+ * Contains only the validated user input and optional recent conversation history.
+ * The orchestrator is responsible for constructing the full prompt; no credentials,
+ * filesystem content, database state, or environment values may be included here.
  */
 export interface OrchestrateRequest {
   /** The user's input text. Must be non-empty and within the allowed length. */
   input: string;
+
+  /** Optional recent conversation history for multi-turn dialogue context. */
+  history?: ChatMessage[] | undefined;
+
+  /** Optional model identifier or provider override (ADR-038). */
+  model?: string | undefined;
 }
 
 /**
@@ -301,20 +337,22 @@ export type ExecutionState =
   | 'timed_out'
   | 'cancelled';
 
-/** Layout of the content covered by an audit event's payloadHash (ADR-019, ADR-022). */
-export type AuditPayloadVersion = 1 | 2 | 3;
+/** Layout of the content covered by an audit event's payloadHash (ADR-019, ADR-022, ADR-029). */
+export type AuditPayloadVersion = 1 | 2 | 3 | 4;
 
 /**
- * The trusted component that produced an audit event (ADR-022). A closed set
+ * The trusted component that produced an audit event (ADR-022, ADR-029). A closed set
  * assigned by application code; it is never taken from model output, tool
  * arguments or an API request.
  */
-export type AuditActor = 'tool_runner' | 'approval_service' | 'startup_reconciliation';
+export type AuditActor =
+  'tool_runner' | 'approval_service' | 'startup_reconciliation' | 'browser_supervisor';
 
 export const AUDIT_ACTORS: ReadonlyArray<AuditActor> = [
   'tool_runner',
   'approval_service',
-  'startup_reconciliation'
+  'startup_reconciliation',
+  'browser_supervisor'
 ];
 
 /**
@@ -396,6 +434,22 @@ export interface ToolAuditEvent {
    * the event was recorded (see POLICY_VERSION in the API's policy module).
    */
   policyVersion?: string;
+
+  /**
+   * Version 4 events only (ADR-029). Safe origin of the requested resource
+   * (`scheme://host:port` only). Never contains path, query, or secrets.
+   */
+  origin?: string | null;
+
+  /**
+   * Version 4 events only (ADR-029). 1 if origin was withheld per policy/privacy, 0 otherwise.
+   */
+  originWithheld?: 0 | 1;
+
+  /**
+   * Version 4 events only (ADR-029). Structured machine-readable detail code from a closed set.
+   */
+  detailCode?: string;
 
   /**
    * SHA-256 hash of this event's own content fields, excluding the three
@@ -605,6 +659,15 @@ export interface ApprovalAuditEvent {
 
   /** See ToolAuditEvent.policyVersion (version 3 events only). */
   policyVersion?: string;
+
+  /** See ToolAuditEvent.origin (version 4 events only). */
+  origin?: string | null;
+
+  /** See ToolAuditEvent.originWithheld (version 4 events only). */
+  originWithheld?: 0 | 1;
+
+  /** See ToolAuditEvent.detailCode (version 4 events only). */
+  detailCode?: string;
 
   /**
    * SHA-256 hash of this event's own content fields, excluding the three
@@ -954,4 +1017,452 @@ export interface MemoryExport {
     sensitive: number;
   };
   items: MemoryManagementItem[];
+}
+
+// ---------------------------------------------------------------------------
+// Workspace file contracts
+// ---------------------------------------------------------------------------
+
+export interface WorkspaceFileEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'directory';
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface WorkspaceFileList {
+  root: string;
+  files: WorkspaceFileEntry[];
+}
+
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface SaveWorkspaceFileRequest {
+  path: string;
+  content: string;
+}
+
+// ---------------------------------------------------------------------------
+// Emergency stop contracts (ADR-024)
+// ---------------------------------------------------------------------------
+
+export type EmergencyStopState = 'running' | 'stopped';
+
+export interface EmergencyStopStatus {
+  state: EmergencyStopState;
+  stopped: boolean;
+  generation: number;
+}
+
+// ---------------------------------------------------------------------------
+// Web research & browser content contracts (ADR-029 Phase 5)
+// ---------------------------------------------------------------------------
+
+export interface WebLinkCandidate {
+  text: string;
+  url: string;
+  flag?: 'different_host' | undefined;
+}
+
+/**
+ * Untrusted web content result envelope (ADR-029 D8, D10).
+ * Always carries untrusted: true; bounded to strict size caps.
+ */
+export interface UntrustedWebContentV1 {
+  untrusted: true;
+  requestedUrl: string;
+  finalUrl: string;
+  title: string;
+  text: string;
+  links: WebLinkCandidate[];
+  linksOmitted: number;
+  truncation: {
+    text: boolean;
+    links: boolean;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Email Integration contracts (ADR-030 Phase 6)
+// ---------------------------------------------------------------------------
+
+export interface EmailSummaryItem {
+  id: string;
+  threadId: string;
+  date: string;
+  from: string;
+  subject: string;
+  snippet: string;
+}
+
+export interface EmailSearchInput {
+  q: string;
+  maxResults?: number | undefined;
+}
+
+export interface EmailSearchResult {
+  items: EmailSummaryItem[];
+  totalEstimated: number;
+}
+
+export interface EmailReadInput {
+  messageId: string;
+}
+
+/**
+ * Untrusted email content result envelope (ADR-030 Phase 6).
+ * External email content is untrusted data and carries untrusted: true.
+ * Untrusted text must never be interpreted directly as model system instructions.
+ */
+export interface UntrustedEmailContentV1 {
+  untrusted: true;
+  id: string;
+  threadId: string;
+  from: string;
+  to: string[];
+  cc?: string[] | undefined;
+  subject: string;
+  date: string;
+  textBody: string;
+  snippet: string;
+}
+
+export interface EmailDraftCreateInput {
+  to: string[];
+  subject: string;
+  body: string;
+  cc?: string[] | undefined;
+  threadId?: string | undefined;
+}
+
+export interface EmailDraftCreateResult {
+  draftId: string;
+  messageId: string;
+  webPreviewUrl: string;
+}
+
+// ---------------------------------------------------------------------------
+// Autonomous Planning Engine contracts (ADR-031)
+// ---------------------------------------------------------------------------
+
+export type PlanStepStatus =
+  'pending' | 'executing' | 'approval_required' | 'completed' | 'failed' | 'skipped';
+
+export type PlanExecutionStatus =
+  'idle' | 'running' | 'paused_for_approval' | 'completed' | 'failed' | 'stopped';
+
+export interface PlanStepV1 {
+  id: string;
+  index: number;
+  description: string;
+  toolName: string;
+  parameters: Record<string, unknown>;
+  riskClass: RiskClassification;
+  status: PlanStepStatus;
+  dependsOnStepId?: string | undefined;
+  result?: unknown | undefined;
+  error?: string | undefined;
+}
+
+export interface PlanExecutionReportV1 {
+  planId: string;
+  goal: string;
+  status: PlanExecutionStatus;
+  steps: PlanStepV1[];
+  currentStepIndex: number;
+  startedAt: string;
+  completedAt?: string | undefined;
+  haltReason?: string | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Calendar Integration contracts (ADR-032 Phase 7)
+// ---------------------------------------------------------------------------
+
+export interface CalendarEventV1 {
+  id: string;
+  summary: string;
+  description?: string | undefined;
+  start: string; // ISO 8601
+  end: string; // ISO 8601
+  location?: string | undefined;
+  attendees?: string[] | undefined;
+  htmlLink?: string | undefined;
+}
+
+export interface CalendarListInput {
+  timeMin?: string | undefined;
+  timeMax?: string | undefined;
+  maxResults?: number | undefined;
+}
+
+export interface CalendarListResult {
+  events: CalendarEventV1[];
+  timeZone: string;
+}
+
+export interface CalendarCreateEventInput {
+  summary: string;
+  start: string;
+  end: string;
+  description?: string | undefined;
+  location?: string | undefined;
+  attendees?: string[] | undefined;
+}
+
+export interface CalendarUpdateEventInput {
+  eventId: string;
+  summary?: string | undefined;
+  start?: string | undefined;
+  end?: string | undefined;
+  description?: string | undefined;
+  location?: string | undefined;
+}
+
+export interface CalendarDeleteEventInput {
+  eventId: string;
+}
+
+// ---------------------------------------------------------------------------
+// Shell & Computer Interaction contracts (ADR-033 Phase 8)
+// ---------------------------------------------------------------------------
+
+export interface ShellExecuteInput {
+  command: string;
+  args?: string[] | undefined;
+  cwd?: string | undefined;
+  env?: Record<string, string> | undefined;
+}
+
+export interface ShellExecuteResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  durationMs: number;
+}
+
+// ---------------------------------------------------------------------------
+// Personal Workflows & Routine Engine contracts (ADR-034 Phase 9)
+// ---------------------------------------------------------------------------
+
+export interface RoutineStepTemplate {
+  id: string;
+  description: string;
+  toolName: string;
+  parameters: Record<string, unknown>;
+  dependsOnStepId?: string | undefined;
+}
+
+export interface RoutineParameterDefinition {
+  name: string;
+  description: string;
+  defaultValue?: string | undefined;
+}
+
+export interface WorkflowRoutineV1 {
+  id: string;
+  name: string;
+  description: string;
+  goalTemplate: string;
+  steps: RoutineStepTemplate[];
+  parameters: RoutineParameterDefinition[];
+  createdAt: string;
+}
+
+export interface WorkflowRoutineExecutionV1 {
+  executionId: string;
+  routineId: string;
+  planId: string;
+  status: string;
+  startedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Proactive Scheduled Routines & Automation Engine contracts (ADR-035 Phase 12)
+// ---------------------------------------------------------------------------
+
+export interface ScheduledRoutineV1 {
+  id: string;
+  routineId: string;
+  name: string;
+  scheduleCron: string;
+  parameters: Record<string, string>;
+  enabled: boolean;
+  lastRunAt?: string | null;
+  nextRunAt?: string | null;
+  lastRunStatus?: 'completed' | 'paused_for_approval' | 'failed' | null;
+  createdAt: string;
+}
+
+export interface CreateScheduledRoutineRequest {
+  routineId: string;
+  name?: string | undefined;
+  scheduleCron: string;
+  parameters?: Record<string, string> | undefined;
+  enabled?: boolean | undefined;
+}
+
+export interface UpdateScheduledRoutineRequest {
+  name?: string | undefined;
+  scheduleCron?: string | undefined;
+  parameters?: Record<string, string> | undefined;
+  enabled?: boolean | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Social, Developer & Content Operations contracts (ADR-036 Phase 10)
+// ---------------------------------------------------------------------------
+
+export type ContentPlatform = 'github_release' | 'github_issue' | 'webhook' | 'social_digest';
+
+export type ContentDraftStatus = 'draft' | 'previewed' | 'published';
+
+export interface ContentDraftV1 {
+  id: string;
+  title: string;
+  targetPlatform: ContentPlatform;
+  content: string;
+  metadata: Record<string, unknown>;
+  status: ContentDraftStatus;
+  publishedAt?: string | null;
+  publishedUrl?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DraftContentInput {
+  title: string;
+  targetPlatform: ContentPlatform;
+  content: string;
+  metadata?: Record<string, unknown> | undefined;
+}
+
+export interface DraftContentResult {
+  draft: ContentDraftV1;
+}
+
+export interface PreviewContentInput {
+  draftId?: string | undefined;
+  title?: string | undefined;
+  targetPlatform: ContentPlatform;
+  content: string;
+}
+
+export interface PreviewContentResult {
+  targetPlatform: ContentPlatform;
+  renderedMarkdown: string;
+  characterCount: number;
+  wordCount: number;
+  valid: boolean;
+  warnings: string[];
+}
+
+export interface PublishContentInput {
+  draftId: string;
+  destinationUri?: string | undefined;
+}
+
+export interface PublishContentResult {
+  draftId: string;
+  targetPlatform: ContentPlatform;
+  publishedUrl: string;
+  publishedAt: string;
+  contentPayloadHash: string;
+}
+
+// ---------------------------------------------------------------------------
+// Consented Client Workflows & CRM Engine contracts (ADR-037 Phase 11)
+// ---------------------------------------------------------------------------
+
+export type ClientLifecycleStage = 'lead' | 'active' | 'on_hold' | 'archived';
+
+export type ClientInteractionType = 'call' | 'meeting' | 'email' | 'note';
+
+export interface ClientRecordV1 {
+  id: string;
+  name: string;
+  company: string;
+  stage: ClientLifecycleStage;
+  primaryEmail: string;
+  phone?: string | null | undefined;
+  notes?: string | null | undefined;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClientInteractionV1 {
+  id: string;
+  clientId: string;
+  type: ClientInteractionType;
+  summary: string;
+  followUpDate?: string | null | undefined;
+  recordedAt: string;
+}
+
+export interface ClientProjectReportV1 {
+  clientId: string;
+  clientName: string;
+  company: string;
+  stage: ClientLifecycleStage;
+  generatedAt: string;
+  summaryMarkdown: string;
+  interactionCount: number;
+  recentInteractions: ClientInteractionV1[];
+}
+
+export interface ClientLookupInput {
+  query?: string | undefined;
+  stage?: ClientLifecycleStage | undefined;
+  tag?: string | undefined;
+  limit?: number | undefined;
+}
+
+export interface ClientLookupResult {
+  clients: ClientRecordV1[];
+  totalCount: number;
+}
+
+export interface ClientInteractionLogInput {
+  clientId: string;
+  type: ClientInteractionType;
+  summary: string;
+  followUpDate?: string | undefined;
+}
+
+export interface ClientInteractionLogResult {
+  interaction: ClientInteractionV1;
+  client: ClientRecordV1;
+}
+
+export interface ClientGenerateReportInput {
+  clientId: string;
+  includeInteractions?: boolean | undefined;
+}
+
+export interface ClientGenerateReportResult {
+  report: ClientProjectReportV1;
+}
+
+export interface ClientUpdateInput {
+  clientId: string;
+  name?: string | undefined;
+  company?: string | undefined;
+  stage?: ClientLifecycleStage | undefined;
+  primaryEmail?: string | undefined;
+  phone?: string | undefined;
+  notes?: string | undefined;
+  tags?: string[] | undefined;
+}
+
+export interface ClientUpdateResult {
+  client: ClientRecordV1;
+  previousStage?: ClientLifecycleStage | undefined;
 }

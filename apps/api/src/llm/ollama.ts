@@ -176,10 +176,20 @@ export function createOllamaProvider(config: AppConfig): LLMProvider {
         }
 
         if (!response.ok) {
-          await response.body?.cancel().catch(() => undefined);
+          let detail = '';
+          try {
+            const errText = await readBoundedText(response, 1024);
+            const parsed = JSON.parse(errText) as { error?: string };
+            if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+              detail = `: ${parsed.error.trim()}`;
+            }
+          } catch {
+            await response.body?.cancel().catch(() => undefined);
+          }
+
           throw new LLMProviderError(
             'provider_error',
-            `Ollama returned HTTP ${response.status.toString()}`
+            `Ollama returned HTTP ${response.status.toString()}${detail}`
           );
         }
 

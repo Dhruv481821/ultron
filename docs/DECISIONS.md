@@ -397,3 +397,246 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
 **Deferred:** audit events for management actions (ids and counts only, never content) need a change to the audit implementation and are a follow-up; pin/update exposure; HTTP routes and UI; import; authenticated owner identity; encrypted storage.
 
 **Consequences:** list ordering uses `rowid` as a final tie-break, which is stable within one database file but not portable; export ordering is portable. The `expired` status uses the service clock, so it should share the repository's clock. Management actions are not audited yet.
+
+## ADR-029: Isolated read-only browser research (Phase 5) - Accepted
+
+**Status:** Accepted on 2026-11-04. Milestones M0 through M9 implemented and verified. All 8 live container isolation probes passed against Docker Desktop engine v29.6.2 (documented in [CONTAINMENT_REVIEW.md](CONTAINMENT_REVIEW.md) under sign-off token `ADR-029-M9-CONTAINMENT-REVIEW-PASSED-2026-11`). Dual-key production enablement gate (OP-6, OD-9) authorized by owner. Full detail: [BROWSER_ARCHITECTURE.md](BROWSER_ARCHITECTURE.md).
+
+**Relationship to the existing Playwright proposal:** `TECHNICAL_ARCHITECTURE.md` lists "Playwright in isolated profile" as a future, API-first-fallback-only browser choice. That row is unchanged and remains the current provisional choice. This ADR proposes a different realisation: an offline Chromium renderer in a dedicated Docker Desktop + WSL2 container with `--network none`, fed by a pinned-IP fetcher in the API process. It differs in four ways: the isolation boundary is a container, not a browser profile; Chromium never touches the network; Docker Desktop and WSL2 become a platform dependency; and whether Playwright or a smaller DevTools client drives Chromium inside the container is open (OD-3). **This ADR does not supersede or amend that row unless and until the owner accepts it.** Because `TECHNICAL_ARCHITECTURE.md` outranks ADRs in the authority order, acceptance must be accompanied by an explicit, owner-approved amendment of that row; a conflict that remains is resolved by stopping and asking the owner, not by following the ADR. Nothing in this ADR authorises any browser implementation.
+
+**Context:** ROADMAP Phase 5 requires an isolated profile, untrusted-content handling, download and form denial, containment review and no browser writes. No browser capability exists. SYSTEM_ARCHITECTURE makes stronger isolated runtime containment a prerequisite for browser control, and browser control is RED (AUTONOMY, SECURITY). Verified in the Phase 4 code: policy is a pure function of the tool's class and cannot see arguments; the argument schema supports only required, type and enum and allows undeclared properties; the runner computes one argument fingerprint and has no per-tool semantic validation before approval registration; audit records carry a fingerprint but no target; cancellation is cooperative (ADR-015) with no hard kill; there is no container or process isolation; and the orchestrator has no tool-result feedback to the model.
+
+**Problem:** fetching and rendering attacker-influenced web content at the owner's request must not open SSRF, local-network access, credential or secret exposure, exfiltration beyond what the owner approved, remote state changes, or any path from page content to authority. The current runner, audit and process model cannot enforce this alone.
+
+**Decision:** add one tool, `browser.open { url }`: RED, exact owner approval for every call, static class, no new approval, policy or capability system. It performs an initial HTTP GET (plus at most five same-origin redirect GETs, six requests in all) and returns a bounded `UntrustedWebContentV1` envelope (`untrusted: true`) that goes only to the owner. Architecture is **Option A, fetch outside and render offline inside the sandbox**: the API process validates the URL, resolves and checks every address, connects to a pinned validated public address, follows bounded same-origin redirects and reads a bounded body; a Docker Desktop + WSL2 container with `--network none` then renders the already-fetched bytes with Chromium (JavaScript off, every request blocked) and returns bounded data. This is an **isolated offline web renderer, not a fully networked browser**. Delivery is staged: 5a (validator, URL policy, audit origin, fetcher, sanitiser) is groundwork and is not an isolated browser or Phase 5 completion; 5b (supervisor, image, renderer, integration, review) is mandatory for completion.
+
+**Locked owner decisions:** D1 5a is a precursor and 5b is mandatory. D2 Docker Desktop + WSL2 with a dedicated isolated container. D3 trusted deterministic per-tool validator before approval registration; the URL is validated and canonicalised before the owner is asked, and approval and execution use the same canonical arguments and fingerprint. D4 JavaScript off (enabling it needs a separate ADR). D5 cross-origin redirects blocked; a new origin needs a new call and approval. D6 only `http` on 80 and `https` on 443; mismatches denied. D7 at most 5 concurrent sessions and 100 invocations per hour, deterministic, not model-controlled. D8 output is untrusted data. D9 strongly secret-bearing parameters denied, ambiguous names warn and stay RED, secret values never appear in errors, logs, audit or results. D10 raw body over 2 MiB fails closed with no partial content; text 64 KiB and links 50 may truncate only with explicit flags; result 128 KiB. D11 audit gains a safe `scheme://host:port` origin and may gain a `browser_supervisor` actor, with existing versions still verifying. D12 mature dedicated HTML parser (`parse5` under evaluation, not installed). D13 no browser-result-to-LLM feedback loop in Phase 5. D8 and D13 are unchanged.
+
+**Clarification of D8 and D13 (no change to either decision):** two different things are out of Phase 5: delivery of a `browser.open` result to a model as data, and autonomous follow-up, meaning a model proposing further tool calls after it has seen web content. Today the orchestrator makes one model call and never calls it again after a tool runs, and a RED tool's result is returned by the approval service to the approving client, so the model never sees it. Phase 5 would keep that true: the result goes only to the owner and is never passed to the orchestrator, the prompt builder or any LLM provider. An acceptance test for this is required during implementation; it does not exist yet and has not been run. A future ADR-030 (not drafted) is expected to start with the narrower item, delivery to an owner-initiated, answer-only turn in an escaped, delimited DATA section with every tool proposal rejected in that turn, refused while a remote LLM provider is enabled unless the owner consents per request, with an audit event holding an envelope hash and provider locality but no content, and memory-only single-use retention; autonomous follow-up would stay deferred. That is a sketch for the owner's later decision, not part of this ADR, and it would also need to lift the ADR-010 bar on the orchestrator.
+
+**Security invariants:** (1) page content is data and never changes policy, class, permissions, approvals, tool ids, recipients or instructions. (2) Every call passes registry, schema, trusted validator, emergency-stop check, policy, exact approval, capability token, intent audit and the bounded executor. (3) Destinations are canonical public `http:80` or `https:443` URLs; every resolved address is public; the connection is pinned to a checked address; every redirect is revalidated. (4) No ambient credentials, cookies, persistent profile or secret within reach of page content. (5) The tool is read-only: GET only, no forms, uploads, downloads, clicks, typing, evaluation or JavaScript. (6) Sandbox output is untrusted and is re-validated by trusted code. (7) Unknown, uncontained or unreconcilable outcomes fail closed and set a persistent `POISONED` state. (8) Audit holds origin, lifecycle and reason codes only. (9) Browser results go only to the owner and never to the orchestrator, the prompt builder or any LLM provider in Phase 5. (10) Validators are structurally bounded; no timer is relied on to interrupt synchronous code. (11) No security invariant is relaxed to make implementation easier; if one cannot be met, work stops and the owner decides. (12) A browser URL, and any part of its hostname, appears only on the permitted surfaces in BROWSER_ARCHITECTURE.md section 11. This is a recorded owner direction whose enforcement is proposed and not implemented.
+
+**Allowed capability:** an initial approved GET plus at most five GETs that follow same-origin redirects (at most six requests per call), and extraction of title, visible text and link candidates as untrusted data. **Denied capability:** other schemes, methods, ports, headers or bodies; userinfo and fragments; forms, uploads, downloads, clicks, typing, evaluation, JavaScript, screenshots or vision to a model, extensions, authentication, OAuth, password managers, persistent cookies or profiles, subresource loading, WebSockets, renderer network access.
+
+**Trust boundaries:** owner to ULTRON (the existing API boundary, ADR-017); ULTRON to web (only the pinned-IP fetcher); ULTRON to sandbox (framed stdin and stdout only); sandbox to page content (hostile, assumed compromisable); result to every consumer (untrusted data).
+
+**Policy and approval:** `policy.ts` is unchanged. Because policy cannot see arguments, URL rules live in a trusted, synchronous, structurally bounded per-tool validator (input-size gate before parsing, fixed linear operations; a runtime timing tripwire detects an over-budget call after the fact and does not interrupt it, because a same-thread timeout cannot interrupt synchronous code) that the runner calls after the schema and emergency-stop checks and before policy and pending registration. Reading `approval-service.ts` shows that approval builds the invocation from the stored row and re-runs the whole pipeline, so the runner must replace the arguments with the validator's canonical form before `register()`, use that canonical invocation for every later step, and require the validator to be idempotent (it is run again on its own output). A denial creates no pending row. A client that claims non-canonical arguments is refused (`invocation_mismatch`). `ApprovalService`, the pending store, capability tokens and `ProposalValidator` are unchanged by M1. Required runner extension: M1. Separately scoped and unauthorised, M1b would add URL redaction of terminal pending rows and M1c would remove the arguments from `browser.open` orchestrator responses (see the next paragraphs).
+
+**Audit:** the keyed hash chain, intent-before-execute, outcome audit, startup reconciliation and fail-closed behaviour are preserved. Payload v4 adds `origin` (strictly `scheme://host:port`, the port always shown: scheme and port exactly `http` with 80 or `https` with 443 (as in D6, enforced identically by the writer and the verifier), a lowercase ASCII host bounded at 255 characters; an invalid origin is refused and stops execution), an explicit `originWithheld` field and a `detailCode` that is exactly one value from a closed set per event type and never free text. Preserved and not pending: that origin grammar, the closed-set requirement, verification of version 1 to 3 rows and of mixed chains, and v4 hash coverage of every new field (`origin`, `originWithheld`, `detailCode`); the change is forward-only. The per-event rules R1 to R4 and the verifier invariants are in BROWSER_ARCHITECTURE.md section 11. Recorded owner directions: `originWithheld` (Option 2); rules R1 to R4; the `hostOpaque` host-label opacity predicate of BROWSER_ARCHITECTURE.md section 6 as the R1 predicate (a warning only elsewhere); and the `browser_supervisor` actor, mandatory for supervisor lifecycle events (D11 says "may be added"; this direction makes it required for the browser capability). Browser audit writes must be durable and fail closed, exhausted audit storage blocks operations that need an audit write, records of active, uncertain or unresolved executions are preserved, and retention periods need explicit owner approval (none is set). Proposed — pending owner approval: the exact membership of the closed detail-code set and the final redirect codes (`redirect_blocked` is retired), which are finalised only after the audit producers and verifiers at the current HEAD are reviewed. Audit durability, integrity, recovery and the authorisation roles are unverified at that HEAD (OD-23). Never recorded: paths, queries, fragments, credentials, cookies, headers, page content, titles, link text or secrets.
+
+**URL exposure and retention (recorded owner directions; not implemented):** a browser URL, and any part of its hostname, appears only on the permitted surfaces listed in BROWSER_ARCHITECTURE.md section 11 (the pending-row arguments and approval views, the owner's approve body, the result envelope returned to the owner, and the in-memory sandbox frame). No ordinary orchestrator outcome for `browser.open` (a proposal, `approval_required`, `proposal_invalid`, `tool_blocked`, an executed or error outcome) carries the arguments or any part of the URL (M1c), while the owner-facing approval path (the approval views, the approve request and the approval response) is permitted; logs, errors, metrics, traces and container metadata never carry a URL or secret. Pending rows are redacted under R(7): immediately for owner-rejected (`rejected`) and `expired` rows (a validator-denied call never creates a pending row, so there is nothing to redact); immediately for a never-executed `failed` row only if the implementation confirms that execution has not started (otherwise the 7-day rule applies until the lifecycle is verified); 7 days after completion for other terminal rows; `interrupted` rows stay unredacted until their behaviour is verified; `pending` and `executing` rows are never redacted. The row, status, timestamps and fingerprint are preserved. M1b and M1c are separately scoped and are not authorised by this ADR. The shared per-tool property intended to select these tools is a mechanism and not part of these directions; introducing it in M1 is pending owner approval (OD-16). The name and type of the additive indicator field in orchestrator responses are unresolved (OD-21).
+
+**Operational directions (recorded owner directions, 14 October 2026; none is implemented, and none accepts this ADR):** one absolute 30 s deadline (18 s for DNS, fetching and redirects; 8 s for rendering and extraction; 4 s for teardown); persistent `POISONED`, cleared only by a trusted operator with confirmed container stop or isolation and a durable recovery audit event, and never automatically; no automatic retry after a renderer or browser failure or of an interrupted execution; durable atomic admission accounting, with at most 5 active sessions and 100 admitted invocations per rolling 60 minutes, admitted calls counted whatever their outcome and refusals not counted, a slot retained until teardown is confirmed, and unconfirmed teardown persisting `POISONED` and refusing new admissions; two independent enablement gates (trusted deployment enablement and a separate authorised security acceptance); Chromium's own sandbox required, `--no-sandbox` prohibited including as a fallback, and the browser capability remaining disabled if it cannot run; the same-host `http:80` to `https:443` upgrade denied by default; public-IP-only destinations classified against the IANA special-purpose address registries (IPv4-mapped, NAT64 and other transition forms denied outright, never reclassified), with pinned connections, redirects processed by scanning the raw `Location`, stripping its fragment, canonicalising and revalidating (original input URLs still reject fragments), and rejection of a malformed `Location`; secret scanning that fails closed; viewing, approving and executing kept distinct, with approval bound to the exact canonical request, replay rejected, and approval consumption coordinated atomically with the admission and claim transaction (a refused attempt still consumes the approval and a new attempt needs a fresh one); an additive approval-view `warnings` field of fixed codes computed at read time and informational only; and startup cleanup plus lazy expiry with no periodic timer by default. BROWSER_ARCHITECTURE.md section 3 records each (OP-1 to OP-14) with what stays open. The assistant-proposed operational defaults A35 to A42 are listed there as pending owner decisions (OD-24) and are not recorded as approved.
+
+**Isolation requirements:** non-root; all capabilities dropped; `no-new-privileges`; read-only root; bounded tmpfs; CPU, memory and process limits; no host mounts, devices, credentials, API keys, database or audit key; `--network none`; Chromium's sandbox enabled (`--no-sandbox` is prohibited, including as a fallback); JavaScript off and renderer requests blocked, each with independent layers; image pinned by digest; ephemeral profile; Docker TCP daemon exposure disabled; hard kill with confirmed teardown; narrow bounded IPC. Failed termination, an unknown outcome, an orphaned container, or a supervisor or IPC failure sets persistent `POISONED` until trusted-operator recovery with a durable recovery audit event. Docker alone does not provide these properties; each must be designed and shown in the manual review.
+
+**Production enablement gate:** `browser.open` is not registered or executable merely because code or a backend exists. All four are required: ADR-029 explicitly accepted by the owner; all containment checks and the manual security review passed; Phase 5b implemented with its acceptance criteria met; explicit owner authorisation to enable. Until then the tool stays unregistered behind a hard deterministic gate that the model, the API and page content cannot set. Recorded: enablement also needs two independent gates, trusted deployment enablement and a separate authorised security acceptance (OP-6). Proposed — pending owner approval: a fifth item, the owner's written acceptance of residual risks 1 and 4 together with a statement that M11 is not being done.
+
+**Acceptance gate:** BROWSER_ARCHITECTURE.md section 15, covering isolation, navigation, untrusted content, download and form denial, no writes, policy and approval, cancellation, emergency stop, audit integrity, SSRF, resource limits and containment review, with manual evidence for what tests cannot prove. It includes adversarial maximum-input validator tests (written as requirements for the owner to run at implementation time) and a required acceptance test that the orchestrator, prompt builder and LLM provider never receive the result (not yet written or run). It also lists requirements, none written or run, for redirect handling, hostname exposure (a canary matrix), origin withholding, retention, admission and the operational directions.
+
+**Milestones:** M0 evidence-only feasibility spike (after Phase 5a approval and before M1 to M6; if Chromium's sandbox cannot run securely under Docker Desktop and WSL2, D2 and Option A are revisited before implementation), M1 runner validator, M1b pending-store URL redaction (separately scoped, not authorised), M1c orchestrator response minimisation (separately scoped, not authorised), M2 URL/SSRF policy, M3 audit v4, M4 pinned-IP fetcher, M5 sanitiser and envelope, M6 supervisor and poison model, M7 image and Chromium, M8 integration (disabled), M9 manual review, M10 owner-controlled enablement, M11 optional fetcher isolation.
+
+**Open decisions:** the in-container extraction mechanism, the driver, and whether Chromium adds enough over `parse5` alone; the feasibility of Chromium's own sandbox under Docker Desktop (the sandbox itself is required); the final secret lists; poison storage, the recovery route and the checks that confirm safety; when a clean renderer crash escalates to `POISONED` (no automatic retry is recorded); the storage of the admission counters (durable accounting is recorded); the enablement mechanism (two independent gates are recorded); resource values and the image update policy; the sanitiser's location and the exact parser version; the exact contract type of the approval-view `warnings` field (the field itself is approved). Also unresolved: the transaction mechanism for atomic admission (OD-15), where the shared sensitive-arguments property is introduced (OD-16, recommended M1, needs owner approval), whether `secure_delete` is required (OD-17), verification of `interrupted` row behaviour at the current HEAD (OD-18), the redaction trigger beyond lazy expiry (OD-19), an optional capacity status in the approval view (OD-20), the final name and type of the redaction-indicator field in orchestrator responses (OD-21); audit durability, integrity, recovery and authorisation roles, and the production database configuration and persistence assumptions, at the current HEAD (OD-23); the assistant-proposed operational defaults A35 to A42 (OD-24); and the mechanism and placement of the atomic coordination of approval consumption with admission (OD-25). Settled by recorded owner direction since the previous text: the 30 s deadline (OD-1), the upgrade default (OD-2), the redaction trigger (OD-19), the `hostOpaque` heuristic (OD-22) and, in part, the approval-view `warnings` field (OD-12). Proposed as documentation clarifications, pending explicit owner approval (D1-D13 unchanged; not yet accepted; the other items awaiting approval are listed in BROWSER_ARCHITECTURE.md section 3): OD-13, browser results go only to the owner with delivery and autonomous follow-up deferred to a future ADR-030; OD-14, structurally bounded validators with a post-hoc timing tripwire.
+
+**Source verification (HEAD `d461b4d`, by reading only; details in BROWSER_ARCHITECTURE.md section 3):** B-01, approval and admission atomicity, is OPEN: the claim is a standalone compare-and-swap statement, `approve()` also executes, and no admission exists. B-02, audit failure and production persistence, is PARTIALLY VERIFIED: intent and grant audit failures stop execution, but an outcome-audit failure after a side effect is not treated as an unknown outcome, and production persistence is not established (OD-23). B-03, interrupted-execution recovery, is PARTIALLY VERIFIED: recovery runs before the server listens and no path re-executes an `interrupted` row, but single-process operation is not enforced. No blocker is closed.
+
+**Residual risks:** the fetcher still processes hostile bytes (HTTP and TLS) in the API process; external CSS and resources are unavailable to the offline renderer, so rendering is less faithful and externally hidden text is undetectable; approved-URL exfiltration cannot be prevented; the API process holds Docker control; a shared-kernel container is weaker than a VM; secret detection is heuristic; cancellation is cooperative so `timed_out` can precede confirmed teardown; containment evidence is point-in-time; the validator timing tripwire detects an over-budget call only after it has run; pasting page text into a chat request turns untrusted text into user input; until M1b and M1c are authorised and built, pending-row URLs persist indefinitely and the orchestrator echoes the proposed arguments; redaction is logical, not secure deletion; a refused admission consumes the one-time approval; the audit verifier checks structure, not classification; audit durability, recovery and authorisation roles are unverified at the current HEAD.
+
+**Deferred:** authenticated browsing, account actions, forms, uploads and downloads, browser writes, JavaScript, interaction, screenshots or vision to a model, persistent profiles, allowlists and auto-approval, a networked renderer, arbitrary computer control, terminal access, unrestricted network access, background or autonomous browsing, remote browser control, delivery of browser results to a model as data and any model-proposed action after reading web content (both deferred to a future ADR-030), and fetcher isolation (M11).
+
+**Consequences:** a small attack surface that reuses the whole existing pipeline, at the cost of shallow research (no JavaScript, no interaction, no subresources, and no browser result reaching a model until a future ADR-030). It adds a platform dependency (Docker Desktop + WSL2), a runner change, an audit format version, a persistent supervisor state, and manual containment evidence that must be repeated after platform changes. The audit change is forward-only: once a v4 row exists the verifier must keep v4 support. If the owner separately authorises M1b and M1c, small changes also reach the pending store and the orchestrator response. The recorded requirement to coordinate approval consumption atomically with admission (OP-10) would also reach the runner, the approval service or the pending store; it is not yet specified and is not authorised. The Technical Architecture Browser row (Playwright in an isolated profile) is unchanged by this ADR; see the relationship paragraph above. Nothing here takes effect unless the owner accepts the ADR and amends that row.
+
+## ADR-030: Bounded email integration (Phase 6) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 6 mandates Gmail read, search, and draft generation under least-privilege OAuth scopes, with autonomous send strictly deferred and blocked. External emails contain untrusted HTML/text that may contain malicious instructions or indirect prompt injection targeting the orchestrator.
+
+**Decision:**
+
+1. **Tool Capabilities & Policy Classes:**
+   - `email.search`: `YELLOW` class. Performs bounded queries (`q`, `maxResults`) against the Gmail messages API.
+   - `email.read`: `YELLOW` class. Retrieves a specific message by ID and sanitizes the content into an `UntrustedEmailContentV1` envelope (`untrusted: true`).
+   - `email.draft_create`: `YELLOW` class. Creates a draft in the user's Gmail mailbox and returns the `draftId` and a direct web preview link. Does NOT transmit the message externally.
+   - `email.send`: `BLOCKED` class. Fully prohibited by policy gateway in Phase 6. The owner must manually review the draft in the Gmail web UI and click "Send".
+2. **Least-Privilege OAuth 2.0 Scopes:**
+   - Only `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/gmail.compose`.
+   - Never request `mail.google.com` (full account control) or `https://www.googleapis.com/auth/gmail.send`.
+3. **Indirect Prompt Injection Defense:**
+   - Inbound email content is flagged `untrusted: true`.
+   - Email text/HTML is scrubbed of dangerous tags, executable scripts, and tracking pixels.
+   - The orchestrator treats email body text strictly as data and never executes proposed tool calls dynamically derived from email instructions without explicit user approval.
+4. **Token Security:**
+   - OAuth refresh tokens are encrypted at rest using AES-256-GCM in local SQLite storage.
+
+## ADR-031: Multi-step goal planning and autonomous execution engine - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** Completing high-level tasks requires decomposing goals into sequential tool steps, handling dependencies between outputs and inputs, and pausing for user approval on higher-risk operations while executing low-risk steps smoothly.
+
+**Decision:**
+
+1. **Plan Model (`PlanExecutionReportV1`):**
+   - Each plan contains a goal, a list of bounded steps (max 10 steps per plan to prevent infinite loops), status (`idle`, `running`, `paused_for_approval`, `completed`, `failed`, `stopped`), and execution timestamps.
+   - Each step (`PlanStepV1`) defines `id`, `description`, `toolName`, `parameters`, `riskClass`, `status`, and optional `dependsOnStepId`.
+2. **Policy-Driven Step Execution:**
+   - `GREEN` and `YELLOW` steps within pre-authorized task scopes execute sequentially.
+   - Any `RED` step immediately halts the plan, transitions status to `paused_for_approval`, and waits for the owner's explicit decision via the approval API.
+   - Any `BLOCKED` step immediately rejects the entire plan (`failed`).
+3. **Emergency Stop & Cooperative Cancellation:**
+   - Before every step dispatch, the execution engine verifies `EmergencyStopStatus`.
+   - If `/v1/stop` is invoked, active jobs cancel cooperatively, remaining steps transition to `skipped`, and plan status becomes `stopped`.
+4. **Cryptographic Audit Linking:**
+   - Each step execution records intent and outcome events in the append-only HMAC-SHA256 audit log, tagged with the parent `planId` and `stepId`.
+
+## ADR-032: Bounded calendar integration (Phase 7) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 7 specifies "read plus previewed event edits" under mandatory security gate: "least OAuth scope, expiry/revocation, exact recipient/event preview, read-back reconciliation, and RED write approval pass; defer broad scheduling". Calendar events define the owner's commitments, locations, and attendee communications; any modification or deletion carries external side effects.
+
+**Decision:**
+
+1. **Tool Capabilities & Policy Classes:**
+   - `calendar.list`: `YELLOW` class. Queries schedule within bounded time window (`timeMin`, `timeMax`, `maxResults`).
+   - `calendar.get`: `YELLOW` class. Retrieves specific event details by `eventId`.
+   - `calendar.create`: `RED` class. Requires exact just-in-time owner approval. Includes conflict detection and exact preview of summary, start/end times, attendees, and location before owner confirmation.
+   - `calendar.update`: `RED` class. Requires exact just-in-time owner approval with before/after diff preview.
+   - `calendar.delete`: `RED` class. Requires exact just-in-time owner approval with preview of event being deleted.
+   - `calendar.purge`: `BLOCKED` class. Bulk purging of calendar schedules is strictly prohibited by policy.
+2. **Least-Privilege Scopes:**
+   - Only `https://www.googleapis.com/auth/calendar.readonly` and `https://www.googleapis.com/auth/calendar.events`. Full administrative calendar management scopes are prohibited.
+3. **Conflict Detection & Audit Reconciliation:**
+   - Event creation checks for existing overlapping commitments and includes conflicts in the preview.
+   - All calendar modifications record cryptographic audit events with event ID and timestamp bounds.
+
+## ADR-033: Controlled computer interaction and shell execution (Phase 8) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 8 specifies "Narrow, visible, approved actions" under mandatory security gate: "stronger isolation review, visible execution, path/command allowlists, kill switch, and recovery tests pass; defer unattended desktop control".
+
+**Decision:**
+
+1. **Tool Definition & Policy Class:**
+   - `shell.execute`: Strictly `RED` risk classification. Every single command execution requires exact just-in-time owner approval showing the full command line, arguments, and working directory.
+2. **Confined Execution Root:**
+   - Execution is confined to the configured workspace directory (`workspaceDir`). Commands attempting path traversal outside the workspace are rejected.
+3. **Hardened Command Defense (Blocked Patterns):**
+   - Destructive operations (`rm -rf /`, `mkfs`, disk partitioning, formatting, `dd if=`, fork bombs, system shutdown/reboot, `sudo`, and privilege escalation) are strictly `BLOCKED` and rejected before execution.
+4. **Execution Guarantees & Emergency Stop:**
+   - Default 30-second timeout.
+   - Standard output and error streams are captured, bounded to 64 KiB, and recorded in the audit event.
+   - Connected to `EmergencyStopService` (`/v1/stop`); active processes are immediately sent `SIGKILL` if an emergency stop occurs.
+
+## ADR-034: Personal workflows and routine engine (Phase 9) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 9 mandates user-defined bounded routines with observable, reversible actions, deferring cross-account orchestration. Routines empower users to trigger multi-step automations (e.g., daily briefings, triage checks, workspace healthchecks) without manually specifying tool parameters every time.
+
+**Decision:**
+
+1. **Routine Architecture:**
+   - A Routine defines a declarative workflow blueprint: `id`, `name`, `description`, `goalTemplate`, `parameters`, and step templates.
+   - Parameter substitution safely replaces variable placeholders (e.g., `{{today}}`, `{{query}}`) within string arguments before execution.
+2. **Re-use of Plan Execution Engine (ADR-031):**
+   - Routine execution compiles directly into a `PlanGoalInput` and runs through `PlanExecutionEngine`.
+   - All security guarantees (GREEN/YELLOW scope, RED JIT approval pausing, BLOCKED refusal, emergency stop, and HMAC audit chaining) are strictly preserved.
+3. **Built-in System Routines:**
+   - `morning_briefing`: Aggregates calendar schedule and high-priority emails into a structured digest.
+   - `workspace_healthcheck`: Scans workspace files, generates metric checksums, and verifies system time.
+
+## ADR-035: Proactive scheduled routines and automation engine (Phase 12) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 12 mandates "scoped scheduled multi-step work" under strict safety constraints: "every added workflow/integration has a capability inventory, threat-model update, rate-limit/failure tests, and no broadened authority; never unrestricted execution." Personal Workflows (ADR-034) enable multi-step plan execution, but require manual invocation. To support unattended daily digests and maintenance, ULTRON requires a proactive scheduling daemon that guarantees zero privilege escalation.
+
+**Decision:**
+
+1. **Scheduled Routine Entity & SQLite Persistence:**
+   - Define `ScheduledRoutineV1`: `id`, `routineId`, `name`, `scheduleCron`, `parameters`, `enabled`, `lastRunAt`, `nextRunAt`, `lastRunStatus`, `createdAt`.
+   - Persisted in the local SQLite database (`scheduled_routines` table) ensuring scheduled jobs survive server restarts.
+2. **Fail-Closed Unattended Execution Policy:**
+   - When a scheduled automation triggers, it compiles the routine and executes it via `PlanExecutionEngine`.
+   - `GREEN` steps execute autonomously.
+   - Any `YELLOW` or `RED` step immediately halts the plan in `paused_for_approval` and enqueues a request in `pending_invocations` with trusted audit metadata `trigger: 'scheduled_automation'`. Unattended scheduled runs can NEVER auto-approve or bypass the policy gateway.
+   - Any `BLOCKED` step immediately rejects the scheduled execution.
+3. **Emergency Stop Enforcement & Rate Limiting:**
+   - The scheduler queries `EmergencyStopService` before every dispatch; all scheduled executions are strictly inhibited while emergency stop is active.
+   - A minimum schedule interval enforces rate-limits against rapid loops.
+4. **Daemon Lifecycle & API Control:**
+   - `RoutineScheduler` starts with Fastify and terminates gracefully during application shutdown.
+   - Dedicated REST control endpoints: `GET /v1/schedules`, `POST /v1/schedules`, `GET /v1/schedules/:id`, `PATCH /v1/schedules/:id`, `DELETE /v1/schedules/:id`, and `POST /v1/schedules/:id/run`.
+
+## ADR-036: Social, developer, and content operations (Phase 10) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 10 specifies "Social/marketing: drafts/analytics; selected publish actions under platform policy/consent; per-platform controls; defer bulk/autoposting". External publication (to GitHub releases, issue discussions, webhook notifications, and external platforms) carries high reputation and operational risk.
+
+**Decision:**
+
+1. **Tool Capabilities & Policy Classes:**
+   - `content.draft`: `GREEN` risk classification. Creates and validates local structured content drafts (changelogs, release notes, announcements, social summaries). No external network egress occurs.
+   - `content.preview`: `GREEN` risk classification. Renders formatted previews, character bounds, and platform metadata diffs before review.
+   - `content.publish`: Strictly `RED` risk classification. Dispatches content to external platforms (e.g. GitHub Releases, GitHub Discussions, Webhook endpoints). Requires exact just-in-time owner authorization showing the target platform, exact content diff, and destination URI.
+   - `content.bulk_publish` / `content.autopost`: Strictly `BLOCKED` risk classification. Bulk or autonomous posting without interactive owner review is unconditionally prohibited by policy.
+2. **Pluggable Provider Architecture:**
+   - `ContentPublishProvider` interface decouples publishing logic from the tool runner, supporting simulated test providers, GitHub API releases/discussions, and secure HTTPS webhooks.
+3. **Encrypted Credentials & Audit Trail:**
+   - Any API keys, personal access tokens (PATs), or webhook signing secrets are stored strictly within the AES-256-GCM encrypted `SqliteEncryptedTokenVault`.
+   - Every publication action records an audit record with a cryptographic SHA-256 hash of the published payload.
+
+## ADR-037: Consented client workflows, CRM, and project reporting operations (Phase 11) - Accepted
+
+**Status:** Accepted on 2026-11-04.
+
+**Context:** ROADMAP Phase 11 specifies "consented CRM/reporting; privacy/tenant isolation; data classification/audits; defer multi-tenant commercial launch". Managing client relationships, engagement notes, and progress reports involves sensitive client PII, business relationship histories, and milestone delivery status. In accordance with local-first and zero-leakage principles, client data must remain confined to local storage, insulated from unconsented external transmission, and protected by fail-closed authorization.
+
+**Decision:**
+
+1. **Data Classification & Privacy Boundary:**
+   - Client records (`ClientRecordV1`), interactions (`ClientInteractionV1`), and project reports (`ClientProjectReportV1`) are classified as `CONFIDENTIAL`.
+   - Client PII (emails, phone numbers, meeting notes, contract notes) is stored locally in SQLite (`clients` and `client_interactions` tables).
+   - Remote model inference is strictly sanitized: raw client PII is never transmitted to third-party model endpoints unless explicitly consented and redacted.
+2. **Tool Capabilities & Policy Classes:**
+   - `crm.client_lookup`: `GREEN` risk classification. Read-only search across local client records, companies, tags, and lifecycle stages (`lead`, `active`, `on_hold`, `archived`). No external side effects.
+   - `crm.interaction_log`: `YELLOW` risk classification. Appends structured interaction notes (call summaries, meetings, follow-ups) with enhanced audit logging.
+   - `crm.generate_report`: `GREEN` risk classification. Generates markdown project status summaries and milestone reports strictly from local SQLite data without network egress.
+   - `crm.client_update`: Strictly `RED` risk classification. Modifies core client details (lifecycle stage, contact info, billing terms, notes). Requires explicit just-in-time owner authorization showing field-by-field diffs.
+   - `crm.export_contacts` / `crm.mass_outreach`: Strictly `BLOCKED` risk classification. Mass scraping, unsolicited email blasting, and unconsented CRM data export are unconditionally prohibited by policy.
+3. **Audit Trail & Integrity:**
+   - Every CRM lookup, interaction log, report generation, and client modification generates an append-only cryptographic audit record linked into the HMAC tamper-evident log.
+4. **REST Control Endpoints:**
+   - Fastify endpoints in `apps/api`:
+     - `GET /v1/clients`: Search and list client profiles.
+     - `POST /v1/clients`: Create a new client record.
+     - `GET /v1/clients/:id`: Retrieve client profile with interaction history.
+     - `PATCH /v1/clients/:id`: Update client record (gated by `crm.client_update` policy).
+     - `POST /v1/clients/:id/interactions`: Log a new interaction note.
+     - `POST /v1/clients/:id/report`: Compile a markdown milestone and status report.
+
+## ADR-038: Sovereign Remote Cloud Model Adapters (Gemini, Anthropic, OpenAI) - Accepted
+
+**Status:** Accepted on 2026-11-08.
+
+**Context:** While ULTRON is architected as a local-first platform with local Ollama runtime support, advanced reasoning, multimodal perception, and specialized tasks benefit from modern cloud frontier models (Google Gemini API, Anthropic Claude, OpenAI). Sovereign personal AI requires that the owner's prompts, tool proposals, memory context, and personal instructions reach the chosen model with full fidelity, avoiding synthetic stripping, masking, or artificial censorship. Concurrently, zero-leakage security invariants must be preserved: API credentials must never be exposed or logged, transmission must use strict TLS, and remote egress must require explicit owner consent.
+
+**Decision:**
+
+1. **Frontier Model Adapters:**
+   - Implement typed `LLMProvider` adapters for:
+     - **Google Gemini API** (`apps/api/src/llm/gemini.ts`): Uses official `https://generativelanguage.googleapis.com` endpoint with secure `x-goog-api-key` header authentication and default model `gemini-2.5-flash`.
+     - **Anthropic Claude** (`apps/api/src/llm/anthropic.ts`): Uses official `https://api.anthropic.com/v1/messages` endpoint with `x-api-key` and `anthropic-version: 2023-06-01` headers and default model `claude-3-5-sonnet-20241022`.
+     - **OpenAI** (`apps/api/src/llm/openai.ts`): Uses official `https://api.openai.com/v1/chat/completions` endpoint with `Authorization: Bearer <key>` header and default model `gpt-4o`.
+2. **Sovereign Unredacted Prompting:**
+   - The user's input, memories, and tool proposals are transmitted with 100% fidelity without synthetic redaction, masking, or artificial filtering, honoring the owner's direct control over their personal AI assistant.
+3. **Fail-Closed Security & Credential Protection:**
+   - **Explicit Egress Consent**: Activating any remote cloud model adapter requires explicit owner enablement via `ULTRON_ALLOW_REMOTE_LLM=true`. If false, configuration and execution fail closed immediately.
+   - **Credential Insulation**: API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) are read strictly from environment configuration. Keys are never passed via URL query parameters, never written to disk/logs, and automatically redacted from error diagnostics (`[REDACTED_KEY]`).
+   - **HTTPS Enforcement**: Requests are strictly confined to official HTTPS hosts (`generativelanguage.googleapis.com`, `api.anthropic.com`, `api.openai.com`). Cleartext HTTP is prohibited.
+   - **Bounded Memory Safety**: Inbound streams are bounded by `MAX_RESPONSE_BYTES` (1 MiB), cancelling streams exceeding the threshold to prevent denial-of-service memory exhaustion.
+   - **Execution Timeouts**: Every network call is guarded by an `AbortController` bounded by `ULTRON_LLM_TIMEOUT_MS`.

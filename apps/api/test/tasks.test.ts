@@ -185,4 +185,51 @@ describe('GET /v1/tasks', () => {
     expect(task).toHaveProperty('createdAt');
     expect(task).toHaveProperty('updatedAt');
   });
+
+  it('updates task status, title, description, and deletes task', async () => {
+    ultron = makeApp();
+    const createRes = await ultron.app.inject({
+      method: 'POST',
+      url: '/v1/tasks',
+      payload: { title: 'Initial task', description: 'desc' }
+    });
+    const task = createRes.json();
+
+    // Get by id
+    const getRes = await ultron.app.inject({ method: 'GET', url: `/v1/tasks/${task.id}` });
+    expect(getRes.statusCode).toBe(200);
+    expect(getRes.json().id).toBe(task.id);
+
+    // Update status to in_progress
+    const updateRes = await ultron.app.inject({
+      method: 'PATCH',
+      url: `/v1/tasks/${task.id}`,
+      payload: { status: 'in_progress', title: 'Updated task' }
+    });
+    expect(updateRes.statusCode).toBe(200);
+    expect(updateRes.json().status).toBe('in_progress');
+    expect(updateRes.json().title).toBe('Updated task');
+
+    // Filter by status
+    const filterRes = await ultron.app.inject({
+      method: 'GET',
+      url: '/v1/tasks?status=in_progress'
+    });
+    expect(filterRes.json().tasks).toHaveLength(1);
+
+    const filterOther = await ultron.app.inject({
+      method: 'GET',
+      url: '/v1/tasks?status=completed'
+    });
+    expect(filterOther.json().tasks).toHaveLength(0);
+
+    // Delete task
+    const delRes = await ultron.app.inject({ method: 'DELETE', url: `/v1/tasks/${task.id}` });
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.json().deleted).toBe(true);
+
+    // Missing returns 404
+    const missingRes = await ultron.app.inject({ method: 'GET', url: `/v1/tasks/${task.id}` });
+    expect(missingRes.statusCode).toBe(404);
+  });
 });

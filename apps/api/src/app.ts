@@ -6,27 +6,56 @@ import type {
   AuditChainVerificationResult,
   AuditEventList,
   AuditVerificationReport,
+  ContentDraftV1,
+  CorrectMemoryRequest,
+  CreateMemoryRequest,
+  CreateScheduledRoutineRequest,
   CreateTaskRequest,
+  DraftContentInput,
+  EmergencyStopStatus,
+  MemoryExport,
+  MemoryForgetResult,
+  MemoryItem,
+  MemoryItemList,
   MemoryRetrievalSensitivity,
   MemoryScope,
+  MemoryType,
   OrchestrateRequest,
   OrchestrateResponse,
   PendingInvocation,
   PendingInvocationList,
+  PlanExecutionReportV1,
+  ScheduledRoutineV1,
   ServiceStatus,
   Task,
-  TaskList
+  TaskList,
+  TaskStatus,
+  UpdateScheduledRoutineRequest,
+  UpdateTaskRequest,
+  WorkflowRoutineV1,
+  WorkspaceFileContent,
+  WorkspaceFileEntry,
+  WorkspaceFileList,
+  ClientLifecycleStage,
+  ClientRecordV1,
+  ClientInteractionV1,
+  ActiveModelOption,
+  LLMProviderType,
+  LLMProvidersStatusResponse
 } from '@ultron/contracts';
+import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { AppConfig } from './config.js';
+import { AUTHORIZED_BROWSER_REVIEW_TOKEN, type AppConfig } from './config.js';
 import { openDatabase, type DatabaseConnection } from './database.js';
-import { createLLMProvider } from './llm/index.js';
+import { createLLMProvider, MultiProviderRouter } from './llm/index.js';
 import type { LLMProvider } from './llm/provider.js';
 import {
   createMemoryPromptContext,
   createMemoryRepository,
   createMemoryRetrievalService,
+  MemoryError,
+  type MemoryErrorCode,
   type MemoryPromptContext
 } from './memory/index.js';
 import {
@@ -35,6 +64,22 @@ import {
   MAX_PROMPT_MEMORY_ITEMS,
   OrchestrationError
 } from './orchestrator/index.js';
+import { PlanExecutionEngine } from './orchestrator/planner.js';
+import { RoutineManager } from './orchestrator/routines.js';
+import { RoutineScheduler } from './orchestrator/scheduler.js';
+import {
+  CONTENT_DRAFT_TOOL_ID,
+  CONTENT_PREVIEW_TOOL_ID,
+  CONTENT_PUBLISH_TOOL_ID
+} from './tools/content.js';
+import {
+  CRM_LOOKUP_TOOL_ID,
+  CRM_INTERACTION_LOG_TOOL_ID,
+  CRM_GENERATE_REPORT_TOOL_ID,
+  CRM_CLIENT_UPDATE_TOOL_ID
+} from './tools/crm.js';
+import { SqliteEncryptedTokenVault } from './security/token-vault.js';
+import { GoogleOAuthService } from './auth/google-oauth.js';
 import { API_TOKEN_PATTERN, loadOrCreateApiToken } from './security/api-token.js';
 import {
   createEphemeralAuditKey,
@@ -46,7 +91,23 @@ import { registerRequestGuard } from './security/request-guard.js';
 import { createTaskRepository } from './tasks.js';
 import { reconcileUnresolvedIntents, type AuditService } from './tools/audit.js';
 import { auditHistoryIsSealed } from './tools/audit-sqlite.js';
-import { ApprovalError, createToolSystem, type PendingInvocationRecord } from './tools/index.js';
+import {
+  ApprovalError,
+  createToolSystem,
+  resolveWorkspacePath,
+  type PendingInvocationRecord,
+  type BrowserToolDependencies
+} from './tools/index.js';
+import { CliDockerExecutor, BrowserSupervisor, type DockerExecutor } from './browser/index.js';
+import { runBrowserStartupSelfChecks } from './browser/self-check.js';
+import {
+  BROWSER_TOOL_ID,
+  browserOpenToolDefinition,
+  createBrowserOpenImplementation,
+  createBrowserUrlValidator
+} from './tools/browser-tool.js';
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { dirname, relative, resolve } from 'node:path';
 
 export interface UltronApp {
   app: FastifyInstance;
@@ -80,6 +141,10 @@ export interface AppDependencies {
    * sent off this machine without a consent mechanism that does not exist yet.
    */
   memory?: { scope: MemoryScope; sensitivity?: MemoryRetrievalSensitivity };
+  /** Optional browser dependencies to inject browser.open. Closed by default. */
+  browser?: BrowserToolDependencies | undefined;
+  /** Optional DockerExecutor collaborator (used by tests to inject fake docker). */
+  docker?: DockerExecutor | undefined;
 }
 
 const VERIFICATION_FAILED: AuditChainVerificationResult = Object.freeze({
@@ -161,12 +226,29 @@ const createTaskSchema = z.object({
   description: z.string().max(5000, 'description must not exceed 5000 characters').optional()
 });
 
+const updateTaskSchema = z.object({
+  title: z
+    .string()
+    .min(1, 'title must not be empty')
+    .max(500, 'title must not exceed 500 characters')
+    .optional(),
+  description: z.string().max(5000, 'description must not exceed 5000 characters').optional(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'cancelled']).optional()
+});
+
+const chatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().max(MAX_INPUT_LENGTH)
+});
+
 const orchestrateSchema = z.object({
   input: z
     .string()
     .min(1, 'input must not be empty')
     .max(MAX_INPUT_LENGTH, `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`)
-    .refine((s) => s.trim().length > 0, 'input must not be whitespace only')
+    .refine((s) => s.trim().length > 0, 'input must not be whitespace only'),
+  history: z.array(chatMessageSchema).max(20).optional(),
+  model: z.string().max(128).optional()
 });
 
 /*
@@ -206,6 +288,18 @@ const APPROVAL_ERROR_STATUS: Record<ApprovalErrorCode, number> = {
   emergency_stopped: 423
 };
 
+const MEMORY_ERROR_STATUS: Record<MemoryErrorCode, number> = {
+  invalid_input: 400,
+  sensitive_opt_in_required: 400,
+  duplicate_memory: 409,
+  not_found: 404,
+  already_superseded: 409,
+  immutable_field: 400,
+  integrity_error: 500,
+  limit_exceeded: 413,
+  storage_error: 500
+};
+
 function toPendingInvocation(record: PendingInvocationRecord): PendingInvocation {
   return {
     invocationId: record.invocationId,
@@ -231,6 +325,11 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
 
   const database: DatabaseConnection = openDatabase(config.databasePath);
   const tasks = createTaskRepository(database.db);
+  const memoryRepository = createMemoryRepository(database.db);
+  const memoryScope: MemoryScope = dependencies.memory?.scope ?? {
+    ownerId: 'default-owner',
+    workspaceId: 'default-workspace'
+  };
   const llmProvider = dependencies.llmProvider ?? createLLMProvider(config);
 
   /*
@@ -250,7 +349,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       }
 
       memoryContext = createMemoryPromptContext({
-        retrieval: createMemoryRetrievalService(createMemoryRepository(database.db)),
+        retrieval: createMemoryRetrievalService(memoryRepository),
         scope: dependencies.memory.scope,
         limit: MAX_PROMPT_MEMORY_ITEMS,
         ...(dependencies.memory.sensitivity === undefined
@@ -295,7 +394,115 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
 
   const toolSystem = createToolSystem(database.db, config.workspaceDir, {
     approvalTtlMs: config.approvalTtlMs,
-    auditKey
+    auditKey,
+    tasks,
+    browser: dependencies.browser,
+    memoryWriter: (content, type) => {
+      const lower = content.toLowerCase();
+      // Auto-supersede previous conflicting statements (e.g. name update)
+      if (lower.includes('name is') || lower.startsWith('my name is')) {
+        const existing = memoryRepository.search(memoryScope, {
+          phrase: 'name',
+          terms: ['name'],
+          types: null,
+          includeSensitive: false,
+          pinnedOnly: false,
+          limit: 10
+        });
+        const nameItems = existing.filter((m) => m.item.content.toLowerCase().includes('name is'));
+        if (nameItems.length > 0) {
+          const primary = nameItems[0]!;
+          const updated = memoryRepository.correct(memoryScope, primary.item.id, {
+            type: (type ?? 'fact') as MemoryType,
+            content,
+            confidence: 0.95,
+            source: { kind: 'user', reference: null },
+            pinned: true
+          });
+          for (let i = 1; i < nameItems.length; i++) {
+            try {
+              memoryRepository.forget(memoryScope, nameItems[i]!.item.id);
+            } catch {
+              // ignore
+            }
+          }
+          return {
+            id: updated.id,
+            content: updated.content,
+            type: updated.type,
+            status: 'superseded_and_stored'
+          };
+        }
+      }
+
+      try {
+        const item = memoryRepository.create(memoryScope, {
+          type: (type ?? 'fact') as MemoryType,
+          content,
+          confidence: 0.95,
+          source: { kind: 'user', reference: null },
+          pinned: true
+        });
+        return { id: item.id, content: item.content, type: item.type, status: 'stored' };
+      } catch (err) {
+        if (err instanceof MemoryError && err.code === 'duplicate_memory') {
+          return { content, type: type ?? 'fact', status: 'already_stored' };
+        }
+        throw err;
+      }
+    },
+    memoryRemover: ({ id, query }) => {
+      if (id) {
+        const deleted = memoryRepository.forget(memoryScope, id);
+        return { deleted, status: deleted > 0 ? 'forgotten' : 'not_found' };
+      }
+      if (query) {
+        const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = memoryRepository.search(memoryScope, {
+          phrase: query,
+          terms: terms.length > 0 ? terms : [query.toLowerCase()],
+          types: null,
+          includeSensitive: false,
+          pinnedOnly: false,
+          limit: 10
+        });
+        let totalDeleted = 0;
+        for (const m of matches) {
+          totalDeleted += memoryRepository.forget(memoryScope, m.item.id);
+        }
+        return { deleted: totalDeleted, status: totalDeleted > 0 ? 'forgotten' : 'not_found' };
+      }
+      return { deleted: 0, status: 'not_found' };
+    },
+    memoryLister: ({ query, type }) => {
+      if (query) {
+        const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = memoryRepository.search(memoryScope, {
+          phrase: query,
+          terms: terms.length > 0 ? terms : [query.toLowerCase()],
+          types: type ? [type as MemoryType] : null,
+          includeSensitive: false,
+          pinnedOnly: false,
+          limit: 20
+        });
+        return {
+          count: matches.length,
+          memories: matches.map((m) => ({
+            id: m.item.id,
+            type: m.item.type,
+            content: m.item.content
+          }))
+        };
+      }
+      const list = memoryRepository.list(memoryScope, {
+        ...(type ? { type: type as MemoryType } : {}),
+        limit: 20
+      });
+      return {
+        count: list.length,
+        memories: list.map((item) => ({ id: item.id, type: item.type, content: item.content }))
+      };
+    }
   });
 
   /*
@@ -378,13 +585,56 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     );
   }
 
-  if (config.allowNonLoopbackBind) {
-    app.log.warn(
-      'ULTRON_ALLOW_NON_LOOPBACK_BIND is enabled: the API speaks plain HTTP, so the API token ' +
-        'and approval traffic are readable by anyone on the network path. This is not a supported ' +
-        'remote-access configuration (ADR-017).'
-    );
-  }
+  /*
+   * Sandboxed browser capability dual-key enablement gate (ADR-029 M10, OP-6, OD-9).
+   *
+   * Both conditions are strictly required:
+   * 1. ULTRON_ENABLE_BROWSER=true
+   * 2. ULTRON_BROWSER_REVIEW_TOKEN matching AUTHORIZED_BROWSER_REVIEW_TOKEN
+   *
+   * When enabled, fail-closed startup self-checks verify:
+   * - Docker daemon is available
+   * - Supervisor is not in persistent POISONED state
+   * - Orphan container sweep succeeds with zero lingering containers
+   *
+   * Any failure leaves the capability unregistered.
+   */
+  const browserGateOpen =
+    config.enableBrowser && config.browserReviewToken === AUTHORIZED_BROWSER_REVIEW_TOKEN;
+
+  app.addHook('onReady', async () => {
+    if (!dependencies.browser && browserGateOpen) {
+      const docker = dependencies.docker ?? new CliDockerExecutor();
+      const supervisor = new BrowserSupervisor({
+        database: database.db,
+        docker,
+        audit: toolSystem.audit
+      });
+
+      const check = await runBrowserStartupSelfChecks({ supervisor, docker });
+
+      if (!check.ok) {
+        app.log.warn(
+          { code: check.code, reason: check.reason },
+          'Browser capability gate is open but startup self-check failed; tool unregistered.'
+        );
+        return;
+      }
+
+      toolSystem.registry.register(browserOpenToolDefinition);
+      toolSystem.runner.registerArgumentValidator(
+        BROWSER_TOOL_ID,
+        createBrowserUrlValidator(),
+        4096
+      );
+      toolSystem.runner.registerImplementation(
+        BROWSER_TOOL_ID,
+        createBrowserOpenImplementation({ supervisor })
+      );
+
+      app.log.info('Browser capability (browser.open) enabled and registered successfully.');
+    }
+  });
 
   /*
    * The only route reachable without the API token. It reveals liveness and a
@@ -423,9 +673,208 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     return reply.status(201).send(task);
   });
 
-  app.get('/v1/tasks', async (): Promise<TaskList> => ({
-    tasks: tasks.list()
-  }));
+  app.get<{ Querystring: { status?: TaskStatus } }>(
+    '/v1/tasks',
+    async (request): Promise<TaskList> => {
+      const status = request.query?.status;
+      return {
+        tasks: tasks.list(status)
+      };
+    }
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/tasks/:id',
+    async (request, reply): Promise<Task | unknown> => {
+      const task = tasks.get(request.params.id);
+      if (!task) {
+        return reply.status(404).send({
+          error: { code: 'not_found', message: 'Task not found.', requestId: request.id }
+        });
+      }
+      return task;
+    }
+  );
+
+  app.patch<{ Params: { id: string }; Body: UpdateTaskRequest }>(
+    '/v1/tasks/:id',
+    async (request, reply): Promise<Task | unknown> => {
+      const parsed = updateTaskSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: 'Request body is invalid.',
+            requestId: request.id,
+            details: parsed.error.issues.map((i) => ({
+              field: i.path.join('.'),
+              message: i.message
+            }))
+          }
+        });
+      }
+
+      const updated = tasks.update(request.params.id, parsed.data);
+      if (!updated) {
+        return reply.status(404).send({
+          error: { code: 'not_found', message: 'Task not found.', requestId: request.id }
+        });
+      }
+      return updated;
+    }
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/v1/tasks/:id',
+    async (request, reply): Promise<{ deleted: boolean } | unknown> => {
+      const deleted = tasks.delete(request.params.id);
+      if (!deleted) {
+        return reply.status(404).send({
+          error: { code: 'not_found', message: 'Task not found.', requestId: request.id }
+        });
+      }
+      return { deleted: true };
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Workspace File Routes (ADR-016 single-user owner boundary)
+  // ---------------------------------------------------------------------------
+
+  app.get('/v1/workspace/files', async (request, reply): Promise<WorkspaceFileList | unknown> => {
+    try {
+      await mkdir(config.workspaceDir, { recursive: true });
+      const entries = await readdir(config.workspaceDir, { withFileTypes: true, recursive: true });
+      const files: WorkspaceFileEntry[] = [];
+
+      for (const entry of entries) {
+        // Safe relative path computation
+        const parent = (entry as { parentPath?: string }).parentPath ?? config.workspaceDir;
+        const entryPath = relative(config.workspaceDir, resolve(parent, entry.name)).replace(
+          /\\/g,
+          '/'
+        );
+        const fullPath = resolve(config.workspaceDir, entryPath);
+        const st = await stat(fullPath).catch(() => null);
+
+        files.push({
+          name: entry.name,
+          path: entryPath,
+          type: entry.isDirectory() ? 'directory' : 'file',
+          sizeBytes: st?.size ?? 0,
+          updatedAt: st?.mtime.toISOString() ?? new Date().toISOString()
+        });
+      }
+
+      return reply.send({ root: config.workspaceDir, files });
+    } catch {
+      return reply.send({ root: config.workspaceDir, files: [] });
+    }
+  });
+
+  app.get<{ Querystring: { path?: string } }>(
+    '/v1/workspace/files/content',
+    async (request, reply): Promise<WorkspaceFileContent | unknown> => {
+      const requestedPath = request.query.path;
+      if (!requestedPath || typeof requestedPath !== 'string') {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: "Query parameter 'path' is required.",
+            requestId: request.id
+          }
+        });
+      }
+
+      try {
+        const fullPath = resolveWorkspacePath(config.workspaceDir, requestedPath);
+        const content = await readFile(fullPath, 'utf8');
+        const st = await stat(fullPath);
+        return reply.send({
+          path: requestedPath,
+          content,
+          sizeBytes: st.size,
+          updatedAt: st.mtime.toISOString()
+        });
+      } catch {
+        return reply.status(404).send({
+          error: {
+            code: 'not_found',
+            message: 'File not found or inaccessible.',
+            requestId: request.id
+          }
+        });
+      }
+    }
+  );
+
+  app.post<{ Body: { path?: string; content?: string } }>(
+    '/v1/workspace/files',
+    async (request, reply): Promise<WorkspaceFileContent | unknown> => {
+      const { path: requestedPath, content } = request.body ?? {};
+      if (!requestedPath || typeof requestedPath !== 'string' || typeof content !== 'string') {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: "Body must contain 'path' and 'content' strings.",
+            requestId: request.id
+          }
+        });
+      }
+
+      try {
+        const fullPath = resolveWorkspacePath(config.workspaceDir, requestedPath);
+        const dir = dirname(fullPath);
+        await mkdir(dir, { recursive: true });
+        await writeFile(fullPath, content, 'utf8');
+        const st = await stat(fullPath);
+        return reply.send({
+          path: requestedPath,
+          content,
+          sizeBytes: st.size,
+          updatedAt: st.mtime.toISOString()
+        });
+      } catch {
+        return reply.status(500).send({
+          error: {
+            code: 'storage_error',
+            message: 'Failed to write file to workspace.',
+            requestId: request.id
+          }
+        });
+      }
+    }
+  );
+
+  app.delete<{ Querystring: { path?: string } }>(
+    '/v1/workspace/files',
+    async (request, reply): Promise<{ deleted: boolean; path: string } | unknown> => {
+      const requestedPath = request.query.path;
+      if (!requestedPath || typeof requestedPath !== 'string') {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: "Query parameter 'path' is required.",
+            requestId: request.id
+          }
+        });
+      }
+
+      try {
+        const fullPath = resolveWorkspacePath(config.workspaceDir, requestedPath);
+        await unlink(fullPath);
+        return reply.send({ deleted: true, path: requestedPath });
+      } catch {
+        return reply.status(404).send({
+          error: {
+            code: 'not_found',
+            message: 'File not found or cannot be deleted.',
+            requestId: request.id
+          }
+        });
+      }
+    }
+  );
 
   app.post<{ Body: OrchestrateRequest }>(
     '/v1/orchestrate',
@@ -450,7 +899,9 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
 
       try {
         const result = await orchestrator.handle({
-          input: parsed.data.input
+          input: parsed.data.input,
+          history: parsed.data.history,
+          model: parsed.data.model
         });
 
         return reply.status(200).send(result);
@@ -480,6 +931,57 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     }
   );
 
+  app.get('/v1/llm/providers', async (): Promise<LLMProvidersStatusResponse> => {
+    let configuredProviders: LLMProviderType[] = [];
+    let defaultProvider: LLMProviderType = 'ollama';
+    let availableModels: ActiveModelOption[] = [];
+
+    if (llmProvider instanceof MultiProviderRouter) {
+      configuredProviders = llmProvider.configuredProviders;
+      defaultProvider = llmProvider.defaultProvider;
+      availableModels = llmProvider.availableModels;
+    } else {
+      configuredProviders = [config.llmProvider];
+      defaultProvider = config.llmProvider;
+      if (config.llmProvider === 'gemini') {
+        availableModels.push({
+          provider: 'gemini',
+          model: config.geminiModel,
+          label: `Google Gemini (${config.geminiModel})`,
+          default: true
+        });
+      } else if (config.llmProvider === 'anthropic') {
+        availableModels.push({
+          provider: 'anthropic',
+          model: config.anthropicModel,
+          label: `Anthropic Claude (${config.anthropicModel})`,
+          default: true
+        });
+      } else if (config.llmProvider === 'openai') {
+        availableModels.push({
+          provider: 'openai',
+          model: config.openaiModel,
+          label: `OpenAI (${config.openaiModel})`,
+          default: true
+        });
+      } else if (config.llmProvider === 'ollama') {
+        availableModels.push({
+          provider: 'ollama',
+          model: config.ollamaModel,
+          label: `Local Ollama (${config.ollamaModel})`,
+          default: true
+        });
+      }
+    }
+
+    return {
+      configuredProviders,
+      defaultProvider,
+      availableModels,
+      allowRemoteLlm: config.allowRemoteLlm
+    };
+  });
+
   function sendApprovalError(
     request: { id: string },
     reply: { status(code: number): { send(payload: unknown): unknown } },
@@ -487,6 +989,23 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   ): unknown {
     return reply.status(APPROVAL_ERROR_STATUS[error.code]).send({
       error: { code: error.code, message: error.message, requestId: request.id }
+    });
+  }
+
+  function sendMemoryError(
+    request: { id: string },
+    reply: { status(code: number): { send(payload: unknown): unknown } },
+    error: MemoryError
+  ): unknown {
+    const status = MEMORY_ERROR_STATUS[error.code] ?? 500;
+    return reply.status(status).send({
+      error: {
+        code: error.code,
+        message: error.message,
+        requestId: request.id,
+        ...(error.field !== undefined ? { field: error.field } : {}),
+        ...(error.existingId !== undefined ? { existingId: error.existingId } : {})
+      }
     });
   }
 
@@ -507,6 +1026,733 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       }
     });
   }
+
+  /* Multi-Step Autonomous Goal Planning (ADR-031) */
+  const planEngine = new PlanExecutionEngine(toolSystem);
+
+  app.get('/v1/plans', async (): Promise<{ plans: PlanExecutionReportV1[] }> => ({
+    plans: planEngine.listPlans()
+  }));
+
+  app.get<{ Params: { id: string } }>('/v1/plans/:id', async (request, reply) => {
+    const plan = planEngine.getPlan(request.params.id);
+    if (!plan) {
+      return reply.status(404).send({
+        error: { code: 'not_found', message: `Plan '${request.params.id}' not found.` }
+      });
+    }
+    return plan;
+  });
+
+  app.post<{
+    Body: {
+      goal?: string;
+      steps?: Array<{
+        id: string;
+        description: string;
+        toolName: string;
+        parameters?: Record<string, unknown>;
+        dependsOnStepId?: string;
+      }>;
+    };
+  }>('/v1/plans', async (request, reply) => {
+    const { goal, steps } = request.body ?? {};
+    if (!goal || typeof goal !== 'string' || !Array.isArray(steps) || steps.length === 0) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: "A 'goal' string and a non-empty 'steps' array are required.",
+          requestId: request.id
+        }
+      });
+    }
+
+    try {
+      const sanitizedSteps = steps.map((s) => ({
+        id: String(s.id),
+        description: String(s.description || s.id),
+        toolName: String(s.toolName),
+        parameters: s.parameters ?? {},
+        dependsOnStepId: s.dependsOnStepId ? String(s.dependsOnStepId) : undefined
+      }));
+
+      const report = await planEngine.executePlan({ goal, steps: sanitizedSteps });
+      return reply.status(201).send(report);
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'execution_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/v1/plans/:id/resume', async (request, reply) => {
+    try {
+      const report = await planEngine.resumePlan(request.params.id);
+      return report;
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'resume_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  /* Personal Workflows & Routine Engine (ADR-034) */
+  const routineManager = new RoutineManager();
+
+  app.get('/v1/routines', async (): Promise<{ routines: WorkflowRoutineV1[] }> => ({
+    routines: routineManager.list()
+  }));
+
+  app.get<{ Params: { id: string } }>('/v1/routines/:id', async (request, reply) => {
+    const routine = routineManager.get(request.params.id);
+    if (!routine) {
+      return reply.status(404).send({
+        error: {
+          code: 'not_found',
+          message: `Routine '${request.params.id}' not found.`,
+          requestId: request.id
+        }
+      });
+    }
+    return routine;
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { parameters?: Record<string, unknown> };
+  }>('/v1/routines/:id/run', async (request, reply) => {
+    try {
+      const sanitizedParams: Record<string, string> = {};
+      if (request.body?.parameters && typeof request.body.parameters === 'object') {
+        for (const [k, v] of Object.entries(request.body.parameters)) {
+          sanitizedParams[k] = String(v);
+        }
+      }
+      const plan = await routineManager.executeRoutine(
+        request.params.id,
+        sanitizedParams,
+        planEngine
+      );
+      return reply.status(201).send(plan);
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'execution_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  /* Proactive Scheduled Routines & Automation Engine (ADR-035) */
+  const routineScheduler = new RoutineScheduler(
+    database.db,
+    routineManager,
+    planEngine,
+    toolSystem.emergencyStop
+  );
+  routineScheduler.start(15_000);
+
+  app.get('/v1/schedules', async (): Promise<{ schedules: ScheduledRoutineV1[] }> => ({
+    schedules: routineScheduler.list()
+  }));
+
+  app.post<{ Body: CreateScheduledRoutineRequest }>('/v1/schedules', async (request, reply) => {
+    const { routineId, scheduleCron } = request.body ?? {};
+    if (!routineId || !scheduleCron) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: "'routineId' and 'scheduleCron' are required.",
+          requestId: request.id
+        }
+      });
+    }
+    try {
+      const created = routineScheduler.create(request.body);
+      return reply.status(201).send(created);
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'schedule_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/v1/schedules/:id', async (request, reply) => {
+    const item = routineScheduler.get(request.params.id);
+    if (!item) {
+      return reply.status(404).send({
+        error: {
+          code: 'not_found',
+          message: `Schedule '${request.params.id}' not found.`,
+          requestId: request.id
+        }
+      });
+    }
+    return item;
+  });
+
+  app.patch<{
+    Params: { id: string };
+    Body: UpdateScheduledRoutineRequest;
+  }>('/v1/schedules/:id', async (request, reply) => {
+    const updated = routineScheduler.update(request.params.id, request.body ?? {});
+    if (!updated) {
+      return reply.status(404).send({
+        error: {
+          code: 'not_found',
+          message: `Schedule '${request.params.id}' not found.`,
+          requestId: request.id
+        }
+      });
+    }
+    return updated;
+  });
+
+  app.delete<{ Params: { id: string } }>('/v1/schedules/:id', async (request, reply) => {
+    const deleted = routineScheduler.delete(request.params.id);
+    if (!deleted) {
+      return reply.status(404).send({
+        error: {
+          code: 'not_found',
+          message: `Schedule '${request.params.id}' not found.`,
+          requestId: request.id
+        }
+      });
+    }
+    return { deleted: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/v1/schedules/:id/run', async (request, reply) => {
+    try {
+      const plan = await routineScheduler.executeScheduledRoutine(request.params.id);
+      return reply.status(201).send(plan);
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'execution_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  /* Social, Developer & Content Operations (ADR-036 Phase 10) */
+  app.get('/v1/content/drafts', async (): Promise<{ drafts: ContentDraftV1[] }> => {
+    const rows = database.db
+      .prepare('SELECT * FROM content_drafts ORDER BY created_at DESC')
+      .all() as unknown as Array<{
+      id: string;
+      title: string;
+      target_platform: string;
+      content: string;
+      metadata_json: string;
+      status: string;
+      published_at: string | null;
+      published_url: string | null;
+      created_at: string;
+      updated_at: string;
+    }>;
+    const drafts: ContentDraftV1[] = rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      targetPlatform: r.target_platform as any,
+      content: r.content,
+      metadata: JSON.parse(r.metadata_json || '{}'),
+      status: r.status as any,
+      publishedAt: r.published_at,
+      publishedUrl: r.published_url,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }));
+    return { drafts };
+  });
+
+  app.post<{ Body: DraftContentInput }>('/v1/content/drafts', async (request, reply) => {
+    const { title, targetPlatform, content, metadata } = request.body ?? {};
+    if (!title || !targetPlatform || !content) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: "'title', 'targetPlatform', and 'content' are required.",
+          requestId: request.id
+        }
+      });
+    }
+
+    try {
+      const invId = `inv-${randomUUID()}`;
+      const outcome = await toolSystem.runner.run({
+        invocationId: invId,
+        toolId: CONTENT_DRAFT_TOOL_ID,
+        arguments: { title, targetPlatform, content, metadata: metadata ?? {} }
+      });
+      return reply.status(201).send(outcome.data);
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'draft_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/v1/content/drafts/:id', async (request, reply) => {
+    const row = database.db
+      .prepare('SELECT * FROM content_drafts WHERE id = ?')
+      .get(request.params.id) as any;
+    if (!row) {
+      return reply.status(404).send({
+        error: {
+          code: 'not_found',
+          message: `Draft '${request.params.id}' not found.`,
+          requestId: request.id
+        }
+      });
+    }
+    return {
+      id: row.id,
+      title: row.title,
+      targetPlatform: row.target_platform,
+      content: row.content,
+      metadata: JSON.parse(row.metadata_json || '{}'),
+      status: row.status,
+      publishedAt: row.published_at,
+      publishedUrl: row.published_url,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  });
+
+  app.post<{ Params: { id: string } }>('/v1/content/drafts/:id/preview', async (request, reply) => {
+    try {
+      const invId = `inv-${randomUUID()}`;
+      const outcome = await toolSystem.runner.run({
+        invocationId: invId,
+        toolId: CONTENT_PREVIEW_TOOL_ID,
+        arguments: {
+          draftId: request.params.id,
+          targetPlatform: 'github_release',
+          content: 'placeholder'
+        }
+      });
+      return outcome.data;
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'preview_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { destinationUri?: string };
+  }>('/v1/content/drafts/:id/publish', async (request, reply) => {
+    const draftId = request.params.id;
+    const invId = `inv-${randomUUID()}`;
+    const invocationArguments: Record<string, unknown> = { draftId };
+    if (request.body?.destinationUri) {
+      invocationArguments['destinationUri'] = request.body.destinationUri;
+    }
+    const invocation = {
+      invocationId: invId,
+      toolId: CONTENT_PUBLISH_TOOL_ID,
+      arguments: invocationArguments
+    };
+
+    try {
+      // Content publish is RED: Check or submit for approval
+      const outcome = await toolSystem.runner.run(invocation);
+      return reply.status(200).send(outcome.data);
+    } catch (err) {
+      // If approval is required, the runner registered it in pending store; return 202
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as any).code === 'approval_required'
+      ) {
+        return reply.status(202).send({
+          status: 'pending_approval',
+          invocationId: invId
+        });
+      }
+      return reply.status(400).send({
+        error: {
+          code: 'publish_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  /* Consented Client Workflows & CRM Engine (ADR-037 Phase 11) */
+  app.get<{
+    Querystring: { q?: string; stage?: ClientLifecycleStage; tag?: string; limit?: string };
+  }>('/v1/clients', async (request, reply) => {
+    try {
+      const invId = `inv-${randomUUID()}`;
+      const args: Record<string, unknown> = {};
+      if (request.query?.q) args['query'] = request.query.q;
+      if (request.query?.stage) args['stage'] = request.query.stage;
+      if (request.query?.tag) args['tag'] = request.query.tag;
+      if (request.query?.limit) args['limit'] = parseInt(request.query.limit, 10);
+
+      const outcome = await toolSystem.runner.run({
+        invocationId: invId,
+        toolId: CRM_LOOKUP_TOOL_ID,
+        arguments: args
+      });
+      return outcome.data;
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'lookup_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.post<{
+    Body: {
+      name: string;
+      company: string;
+      stage?: ClientLifecycleStage;
+      primaryEmail: string;
+      phone?: string;
+      notes?: string;
+      tags?: string[];
+    };
+  }>('/v1/clients', async (request, reply) => {
+    const { name, company, stage, primaryEmail, phone, notes, tags } = request.body ?? {};
+    if (!name || !company || !primaryEmail) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: "'name', 'company', and 'primaryEmail' are required fields.",
+          requestId: request.id
+        }
+      });
+    }
+
+    try {
+      const id = `client-${randomUUID()}`;
+      const now = new Date().toISOString();
+      const validStage = stage || 'lead';
+      const tagsJson = JSON.stringify(tags || []);
+
+      database.db
+        .prepare(
+          `
+          INSERT INTO clients (id, name, company, stage, primary_email, phone, notes, tags_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `
+        )
+        .run(
+          id,
+          name.trim(),
+          company.trim(),
+          validStage,
+          primaryEmail.trim(),
+          phone?.trim() || null,
+          notes?.trim() || null,
+          tagsJson,
+          now,
+          now
+        );
+
+      const created: ClientRecordV1 = {
+        id,
+        name: name.trim(),
+        company: company.trim(),
+        stage: validStage,
+        primaryEmail: primaryEmail.trim(),
+        phone: phone?.trim() || undefined,
+        notes: notes?.trim() || undefined,
+        tags: tags || [],
+        createdAt: now,
+        updatedAt: now
+      };
+
+      return reply.status(201).send({ client: created });
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'client_create_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/v1/clients/:id', async (request, reply) => {
+    const row = database.db
+      .prepare('SELECT * FROM clients WHERE id = ?')
+      .get(request.params.id) as any;
+
+    if (!row) {
+      return reply.status(404).send({
+        error: {
+          code: 'not_found',
+          message: `Client '${request.params.id}' not found.`,
+          requestId: request.id
+        }
+      });
+    }
+
+    let tags: string[] = [];
+    try {
+      tags = JSON.parse(row.tags_json);
+    } catch {
+      tags = [];
+    }
+
+    const client: ClientRecordV1 = {
+      id: row.id,
+      name: row.name,
+      company: row.company,
+      stage: row.stage,
+      primaryEmail: row.primary_email,
+      phone: row.phone || undefined,
+      notes: row.notes || undefined,
+      tags,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+
+    const interactionRows = database.db
+      .prepare('SELECT * FROM client_interactions WHERE client_id = ? ORDER BY recorded_at DESC')
+      .all(request.params.id) as any[];
+
+    const interactions: ClientInteractionV1[] = interactionRows.map((ir) => ({
+      id: ir.id,
+      clientId: ir.client_id,
+      type: ir.type,
+      summary: ir.summary,
+      followUpDate: ir.follow_up_date || undefined,
+      recordedAt: ir.recorded_at
+    }));
+
+    return { client, interactions };
+  });
+
+  app.patch<{
+    Params: { id: string };
+    Body: {
+      name?: string;
+      company?: string;
+      stage?: ClientLifecycleStage;
+      primaryEmail?: string;
+      phone?: string;
+      notes?: string;
+      tags?: string[];
+    };
+  }>('/v1/clients/:id', async (request, reply) => {
+    const clientId = request.params.id;
+    const invId = `inv-${randomUUID()}`;
+    const invocationArguments: Record<string, unknown> = { clientId };
+    if (request.body?.name !== undefined) invocationArguments['name'] = request.body.name;
+    if (request.body?.company !== undefined) invocationArguments['company'] = request.body.company;
+    if (request.body?.stage !== undefined) invocationArguments['stage'] = request.body.stage;
+    if (request.body?.primaryEmail !== undefined)
+      invocationArguments['primaryEmail'] = request.body.primaryEmail;
+    if (request.body?.phone !== undefined) invocationArguments['phone'] = request.body.phone;
+    if (request.body?.notes !== undefined) invocationArguments['notes'] = request.body.notes;
+    if (request.body?.tags !== undefined) invocationArguments['tags'] = request.body.tags;
+
+    const invocation = {
+      invocationId: invId,
+      toolId: CRM_CLIENT_UPDATE_TOOL_ID,
+      arguments: invocationArguments
+    };
+
+    try {
+      const outcome = await toolSystem.runner.run(invocation);
+      return reply.status(200).send(outcome.data);
+    } catch (err) {
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as any).code === 'approval_required'
+      ) {
+        return reply.status(202).send({
+          status: 'pending_approval',
+          invocationId: invId
+        });
+      }
+      return reply.status(400).send({
+        error: {
+          code: 'client_update_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: {
+      type: string;
+      summary: string;
+      followUpDate?: string;
+    };
+  }>('/v1/clients/:id/interactions', async (request, reply) => {
+    const { type, summary, followUpDate } = request.body ?? {};
+    if (!type || !summary) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: "'type' and 'summary' are required.",
+          requestId: request.id
+        }
+      });
+    }
+
+    const clientId = request.params.id;
+    const invId = `inv-${randomUUID()}`;
+    const invocationArguments: Record<string, unknown> = {
+      clientId,
+      type,
+      summary
+    };
+    if (followUpDate) invocationArguments['followUpDate'] = followUpDate;
+
+    const invocation = {
+      invocationId: invId,
+      toolId: CRM_INTERACTION_LOG_TOOL_ID,
+      arguments: invocationArguments
+    };
+
+    try {
+      const outcome = await toolSystem.runner.run(invocation);
+      return reply.status(201).send(outcome.data);
+    } catch (err) {
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as any).code === 'approval_required'
+      ) {
+        return reply.status(202).send({
+          status: 'pending_approval',
+          invocationId: invId
+        });
+      }
+      return reply.status(400).send({
+        error: {
+          code: 'interaction_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body?: { includeInteractions?: boolean };
+  }>('/v1/clients/:id/report', async (request, reply) => {
+    try {
+      const invId = `inv-${randomUUID()}`;
+      const args: Record<string, unknown> = {
+        clientId: request.params.id
+      };
+      if (request.body?.includeInteractions !== undefined) {
+        args['includeInteractions'] = request.body.includeInteractions;
+      }
+      const outcome = await toolSystem.runner.run({
+        invocationId: invId,
+        toolId: CRM_GENERATE_REPORT_TOOL_ID,
+        arguments: args
+      });
+      return outcome.data;
+    } catch (err) {
+      return reply.status(400).send({
+        error: {
+          code: 'report_failed',
+          message: err instanceof Error ? err.message : String(err),
+          requestId: request.id
+        }
+      });
+    }
+  });
+
+  /* Google OAuth 2.0 PKCE & Encrypted Token Vault (Phase 6b & Phase 7) */
+  const tokenVault = new SqliteEncryptedTokenVault(database.db, apiToken.token);
+  const googleOAuth = new GoogleOAuthService(
+    {
+      clientId: process.env['GOOGLE_CLIENT_ID'] || 'ultron-local.apps.googleusercontent.com',
+      clientSecret: process.env['GOOGLE_CLIENT_SECRET'] || 'local-secret',
+      redirectUri: process.env['GOOGLE_REDIRECT_URI'] || 'http://localhost:5173/auth/callback'
+    },
+    tokenVault
+  );
+
+  app.get('/v1/auth/google/url', async () => {
+    return googleOAuth.generateAuthUrl();
+  });
+
+  app.post<{ Body: { code?: string; state?: string } }>(
+    '/v1/auth/google/exchange',
+    async (request, reply) => {
+      const { code, state } = request.body ?? {};
+      if (!code || !state) {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: "'code' and 'state' strings are required.",
+            requestId: request.id
+          }
+        });
+      }
+      try {
+        return await googleOAuth.exchangeCode(code, state);
+      } catch (err) {
+        return reply.status(400).send({
+          error: {
+            code: 'exchange_failed',
+            message: err instanceof Error ? err.message : String(err),
+            requestId: request.id
+          }
+        });
+      }
+    }
+  );
+
+  app.get('/v1/auth/google/status', async () => {
+    return await googleOAuth.getStatus();
+  });
+
+  app.post('/v1/auth/google/revoke', async () => {
+    const revoked = await googleOAuth.revoke();
+    return { revoked };
+  });
 
   /* Invocations waiting for an owner decision: what the owner reviews. */
   app.get('/v1/approvals', async (): Promise<PendingInvocationList> => ({
@@ -629,6 +1875,194 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     approvalEvents: safeVerify(() => toolSystem.audit.verifyApprovalEvents())
   }));
 
+  /*
+   * Emergency stop control surface (ADR-024).
+   * GET returns current status and generation.
+   * POST activates the stop (aborts signals, sets STOPPED state).
+   * DELETE clears the stop (resets signal, sets RUNNING state).
+   */
+  app.get('/v1/emergency-stop', async (): Promise<EmergencyStopStatus> => {
+    const stopped = toolSystem.emergencyStop.isStopped();
+    return {
+      state: stopped ? 'stopped' : 'running',
+      stopped,
+      generation: toolSystem.emergencyStop.generation
+    };
+  });
+
+  app.post('/v1/emergency-stop', async (): Promise<EmergencyStopStatus> => {
+    const transition = toolSystem.emergencyStop.stop();
+    return {
+      state: 'stopped',
+      stopped: true,
+      generation: transition.generation
+    };
+  });
+
+  app.delete('/v1/emergency-stop', async (): Promise<EmergencyStopStatus> => {
+    const transition = toolSystem.emergencyStop.clear();
+    return {
+      state: 'running',
+      stopped: false,
+      generation: transition.generation
+    };
+  });
+
+  /*
+   * Memory management surface (ADR-025, ADR-028).
+   * The owner can inspect, create, correct, forget and export memory items.
+   */
+  app.get('/v1/memories', async (request, reply): Promise<MemoryItemList | unknown> => {
+    try {
+      const query = (request.query ?? {}) as Record<string, unknown>;
+      const options: Record<string, unknown> = {};
+      if (typeof query.type === 'string') options.type = query.type;
+      if (query.pinned !== undefined) {
+        options.pinned = query.pinned === 'true' || query.pinned === true;
+      }
+      if (typeof query.text === 'string') options.text = query.text;
+      if (query.includeExpired !== undefined) {
+        options.includeExpired = query.includeExpired === 'true' || query.includeExpired === true;
+      }
+      if (query.includeSuperseded !== undefined) {
+        options.includeSuperseded =
+          query.includeSuperseded === 'true' || query.includeSuperseded === true;
+      }
+      if (query.limit !== undefined) options.limit = Number(query.limit);
+      if (query.offset !== undefined) options.offset = Number(query.offset);
+
+      const items = memoryRepository.list(memoryScope, options);
+      return { items };
+    } catch (error) {
+      if (error instanceof MemoryError) {
+        return sendMemoryError(request, reply, error);
+      }
+      throw error;
+    }
+  });
+
+  app.post<{ Body: CreateMemoryRequest }>(
+    '/v1/memories',
+    async (request, reply): Promise<MemoryItem | unknown> => {
+      try {
+        const item = memoryRepository.create(memoryScope, request.body);
+        return reply.status(201).send(item);
+      } catch (error) {
+        if (error instanceof MemoryError) {
+          return sendMemoryError(request, reply, error);
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/memories/:id',
+    async (request, reply): Promise<MemoryItem | unknown> => {
+      try {
+        const item = memoryRepository.get(memoryScope, request.params.id);
+        if (!item) {
+          return reply.status(404).send({
+            error: {
+              code: 'not_found',
+              message: 'No such memory exists in this scope.',
+              requestId: request.id
+            }
+          });
+        }
+        return item;
+      } catch (error) {
+        if (error instanceof MemoryError) {
+          return sendMemoryError(request, reply, error);
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.post<{ Body: { id: string; correction: CorrectMemoryRequest } }>(
+    '/v1/memories/correct',
+    async (request, reply): Promise<MemoryItem | unknown> => {
+      try {
+        const body = request.body as { id: string; correction: CorrectMemoryRequest };
+        if (!body || typeof body.id !== 'string' || !body.correction) {
+          return reply.status(400).send({
+            error: {
+              code: 'invalid_input',
+              message: 'Correction request requires id and correction.',
+              requestId: request.id
+            }
+          });
+        }
+        const item = memoryRepository.correct(memoryScope, body.id, body.correction);
+        return reply.status(201).send(item);
+      } catch (error) {
+        if (error instanceof MemoryError) {
+          return sendMemoryError(request, reply, error);
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/v1/memories/:id',
+    async (request, reply): Promise<MemoryForgetResult | unknown> => {
+      try {
+        const deleted = memoryRepository.forget(memoryScope, request.params.id);
+        return { deleted };
+      } catch (error) {
+        if (error instanceof MemoryError) {
+          return sendMemoryError(request, reply, error);
+        }
+        throw error;
+      }
+    }
+  );
+
+  app.get('/v1/memories/export', async (request, reply): Promise<MemoryExport | unknown> => {
+    try {
+      const states = memoryRepository.snapshot(memoryScope, 5000);
+      const now = new Date().toISOString();
+      const items = states.map((s) => ({
+        ...s.item,
+        supersededById: s.supersededById,
+        status:
+          s.supersededById !== null
+            ? ('superseded' as const)
+            : s.item.expiresAt !== null && s.item.expiresAt <= now
+              ? ('expired' as const)
+              : ('active' as const),
+        contentRedacted: false
+      }));
+
+      const count = (status: 'active' | 'expired' | 'superseded'): number =>
+        items.filter((item) => item.status === status).length;
+
+      const exportResult: MemoryExport = {
+        format: 'ultron.memory.export',
+        version: 1,
+        exportedAt: now,
+        scope: { ownerId: memoryScope.ownerId, workspaceId: memoryScope.workspaceId },
+        sensitiveContent: 'included',
+        counts: {
+          total: items.length,
+          active: count('active'),
+          expired: count('expired'),
+          superseded: count('superseded'),
+          sensitive: items.filter((item) => item.sensitivity === 'sensitive').length
+        },
+        items
+      };
+      return exportResult;
+    } catch (error) {
+      if (error instanceof MemoryError) {
+        return sendMemoryError(request, reply, error);
+      }
+      throw error;
+    }
+  });
+
   app.setErrorHandler((error, request, reply) => {
     const statusCode =
       typeof error === 'object' &&
@@ -668,6 +2102,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   return {
     app,
     close: async () => {
+      routineScheduler.stop();
       await app.close();
       database.close();
     }

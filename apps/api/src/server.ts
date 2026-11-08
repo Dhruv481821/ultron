@@ -2,7 +2,16 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 
 const config = loadConfig();
-const ultron = buildApp(config);
+const ultron = buildApp(config, {
+  ...(!config.allowRemoteLlm
+    ? {
+        memory: {
+          scope: { ownerId: 'default-owner', workspaceId: 'default-workspace' },
+          sensitivity: 'normal_only'
+        }
+      }
+    : {})
+});
 
 try {
   await ultron.app.listen({ host: config.host, port: config.port });

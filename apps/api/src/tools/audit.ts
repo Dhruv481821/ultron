@@ -11,6 +11,79 @@ import type {
   ToolAuditEvent
 } from '@ultron/contracts';
 import { AUDIT_ACTORS, AUDIT_CHAIN_GENESIS_HASH } from '@ultron/contracts';
+import { isHostOpaque } from '../browser/url-policy.js';
+
+export const AUDIT_ORIGIN_PATTERN = /^(https?):\/\/([a-z0-9.-]+):(\d{1,5})$/;
+export const DETAIL_CODE_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
+
+/**
+ * Validate that an origin matches the strict grammar of ADR-029 D6/D11:
+ * `scheme://host:port` where scheme/port is strictly (`http`, 80) or (`https`, 443).
+ * Host must be lowercase ASCII (punycode), <= 255 chars, with no path, query,
+ * fragment, userinfo, whitespace, or control characters.
+ */
+export function isValidAuditOrigin(origin: string): boolean {
+  if (typeof origin !== 'string' || origin.length === 0 || origin.length > 270) {
+    return false;
+  }
+  const match = AUDIT_ORIGIN_PATTERN.exec(origin);
+  if (!match) {
+    return false;
+  }
+  const scheme = match[1];
+  const host = match[2];
+  const portStr = match[3];
+
+  if (!scheme || !host || !portStr) {
+    return false;
+  }
+
+  const port = Number(portStr);
+
+  if (scheme === 'http' && port !== 80) {
+    return false;
+  }
+  if (scheme === 'https' && port !== 443) {
+    return false;
+  }
+  if (host.length === 0 || host.length > 255) {
+    return false;
+  }
+  if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+    return false;
+  }
+  const labels = host.split('.');
+  for (const label of labels) {
+    if (label.length === 0 || label.startsWith('-') || label.endsWith('-')) {
+      return false;
+    }
+    if (!/^[a-z0-9-]+$/.test(label)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Derives the safe origin representation and withholding state for a canonical URL (OP-12).
+ * Recomputed each time; never stores full URLs in audit.
+ */
+export function auditOriginFor(canonicalUrl: string): {
+  origin: string | null;
+  originWithheld: 0 | 1;
+} {
+  const url = new URL(canonicalUrl);
+  if (isHostOpaque(url.hostname)) {
+    return { origin: null, originWithheld: 1 };
+  }
+  const scheme = url.protocol.replace(':', '');
+  const port = url.port ? url.port : scheme === 'https' ? '443' : '80';
+  const origin = `${scheme}://${url.hostname.toLowerCase()}:${port}`;
+  if (!isValidAuditOrigin(origin)) {
+    throw new Error('Audit origin failed validation: ' + origin);
+  }
+  return { origin, originWithheld: 0 };
+}
 
 /**
  * The audit service records security-relevant events at the tool boundary.
@@ -118,6 +191,12 @@ export interface AuditService {
     argumentsFingerprint?: string | undefined;
     /** When present the event is written as payload version 3 (ADR-022). */
     metadata?: AuditMetadata | undefined;
+    /** Safe origin (scheme://host:port) for Phase 5 (ADR-029). Triggers payload version 4. */
+    origin?: string | null | undefined;
+    /** 1 if origin was withheld per OP-12 heuristic / R1-R4, 0 otherwise. Triggers payload version 4. */
+    originWithheld?: 0 | 1 | undefined;
+    /** Machine-readable closed-set detail code (ADR-029). Triggers payload version 4. */
+    detailCode?: string | undefined;
   }): ToolAuditEvent;
 
   /**
@@ -180,6 +259,9 @@ export interface AuditService {
     /** As for record(): present means payload version 2. */
     argumentsFingerprint?: string | undefined;
     metadata?: AuditMetadata | undefined;
+    origin?: string | null | undefined;
+    originWithheld?: 0 | 1 | undefined;
+    detailCode?: string | undefined;
   }): ApprovalAuditEvent;
 
   /**
@@ -216,6 +298,9 @@ export function hashToolEventPayload(fields: {
   actor?: AuditActor | undefined;
   target?: string | undefined;
   policyVersion?: string | undefined;
+  origin?: string | null | undefined;
+  originWithheld?: 0 | 1 | undefined;
+  detailCode?: string | undefined;
 }): string {
   /*
    * Version 1 is the original layout and MUST NOT change: events already
@@ -236,6 +321,10 @@ export function hashToolEventPayload(fields: {
     fields.resultClassification,
     fields.correlationId
   ];
+
+  if (fields.payloadVersion === 4) {
+    return hashVersion4(base, fields);
+  }
 
   if (fields.payloadVersion === 3) {
     return hashVersion3(base, fields);
@@ -273,6 +362,36 @@ function hashVersion3(
   );
 }
 
+/**
+ * Version 4 (ADR-029): the v3 fields plus origin, originWithheld and detailCode,
+ * JSON-encoded with a `v4|` prefix so no field value can shift into another.
+ */
+function hashVersion4(
+  base: ReadonlyArray<string>,
+  fields: {
+    argumentsFingerprint?: string | undefined;
+    actor?: AuditActor | undefined;
+    target?: string | undefined;
+    policyVersion?: string | undefined;
+    origin?: string | null | undefined;
+    originWithheld?: 0 | 1 | undefined;
+    detailCode?: string | undefined;
+  }
+): string {
+  return sha256(
+    `v4|${JSON.stringify([
+      ...base,
+      fields.argumentsFingerprint ?? '',
+      fields.actor ?? '',
+      fields.target ?? '',
+      fields.policyVersion ?? '',
+      fields.origin ?? '',
+      fields.originWithheld ?? 0,
+      fields.detailCode ?? ''
+    ])}`
+  );
+}
+
 export function hashApprovalEventPayload(fields: {
   eventId: string;
   timestampUtc: string;
@@ -284,6 +403,9 @@ export function hashApprovalEventPayload(fields: {
   actor?: AuditActor | undefined;
   target?: string | undefined;
   policyVersion?: string | undefined;
+  origin?: string | null | undefined;
+  originWithheld?: 0 | 1 | undefined;
+  detailCode?: string | undefined;
 }): string {
   const base = [
     fields.eventId,
@@ -292,6 +414,10 @@ export function hashApprovalEventPayload(fields: {
     fields.toolId,
     fields.decision
   ];
+
+  if (fields.payloadVersion === 4) {
+    return hashVersion4(base, fields);
+  }
 
   if (fields.payloadVersion === 3) {
     return hashVersion3(base, fields);
@@ -314,18 +440,55 @@ export type VersionFields =
       actor: AuditActor;
       target: string;
       policyVersion: string;
+    }
+  | {
+      payloadVersion: 4;
+      argumentsFingerprint?: string;
+      actor: AuditActor;
+      target: string;
+      policyVersion: string;
+      origin?: string | null;
+      originWithheld?: 0 | 1;
+      detailCode?: string;
     };
 
 /**
- * The version fields for a new event: version 3 when trusted metadata is
- * supplied (ADR-022), version 2 with the fingerprint when only a fingerprint
- * is, otherwise a plain version 1 event. Shared by both stores so they cannot
- * disagree about which layout an event uses.
+ * The version fields for a new event: version 4 when safe origin/detailCode or browser_supervisor
+ * is supplied (ADR-029), version 3 when trusted metadata is supplied (ADR-022), version 2 with
+ * the fingerprint when only a fingerprint is, otherwise a plain version 1 event. Shared by both stores.
  */
 export function versionFields(
   argumentsFingerprint: string | undefined,
-  metadata?: AuditMetadata | undefined
+  metadata?: AuditMetadata | undefined,
+  extra?:
+    | {
+        origin?: string | null | undefined;
+        originWithheld?: 0 | 1 | undefined;
+        detailCode?: string | undefined;
+      }
+    | undefined
 ): VersionFields {
+  if (
+    metadata !== undefined &&
+    (metadata.actor === 'browser_supervisor' ||
+      extra?.origin !== undefined ||
+      extra?.originWithheld !== undefined ||
+      extra?.detailCode !== undefined)
+  ) {
+    assertAuditMetadata(metadata);
+
+    return {
+      payloadVersion: 4,
+      ...(argumentsFingerprint === undefined ? {} : { argumentsFingerprint }),
+      actor: metadata.actor,
+      target: metadata.target,
+      policyVersion: metadata.policyVersion,
+      origin: extra?.origin ?? null,
+      originWithheld: extra?.originWithheld ?? 0,
+      ...(extra?.detailCode === undefined ? {} : { detailCode: extra.detailCode })
+    };
+  }
+
   if (metadata !== undefined) {
     assertAuditMetadata(metadata);
 
@@ -617,7 +780,7 @@ function findMalformedCommonField(event: Record<string, unknown>): string | unde
 
   const version = event['payloadVersion'];
 
-  if (version !== undefined && version !== 1 && version !== 2 && version !== 3) {
+  if (version !== undefined && version !== 1 && version !== 2 && version !== 3 && version !== 4) {
     return 'payloadVersion';
   }
 
@@ -639,7 +802,7 @@ function findMalformedCommonField(event: Record<string, unknown>): string | unde
     return 'argumentsFingerprint';
   }
 
-  if (effectiveVersion === 3) {
+  if (effectiveVersion === 3 || effectiveVersion === 4) {
     const target = event['target'];
     const policyVersion = event['policyVersion'];
 
@@ -654,12 +817,47 @@ function findMalformedCommonField(event: Record<string, unknown>): string | unde
     if (typeof policyVersion !== 'string' || !AUDIT_POLICY_VERSION_PATTERN.test(policyVersion)) {
       return 'policyVersion';
     }
+
+    if (effectiveVersion === 4) {
+      const originWithheld = event['originWithheld'];
+      if (originWithheld !== undefined && originWithheld !== 0 && originWithheld !== 1) {
+        return 'originWithheld';
+      }
+
+      const origin = event['origin'];
+      if (originWithheld === 1 && origin !== null && origin !== undefined) {
+        return 'origin';
+      }
+      if (origin !== undefined && origin !== null) {
+        if (typeof origin !== 'string' || !isValidAuditOrigin(origin)) {
+          return 'origin';
+        }
+      }
+
+      const detailCode = event['detailCode'];
+      if (detailCode !== undefined && detailCode !== null) {
+        if (typeof detailCode !== 'string' || !DETAIL_CODE_PATTERN.test(detailCode)) {
+          return 'detailCode';
+        }
+      }
+    } else {
+      if (
+        event['origin'] !== undefined ||
+        event['originWithheld'] !== undefined ||
+        event['detailCode'] !== undefined
+      ) {
+        return 'origin';
+      }
+    }
   } else if (
     event['actor'] !== undefined ||
     event['target'] !== undefined ||
-    event['policyVersion'] !== undefined
+    event['policyVersion'] !== undefined ||
+    event['origin'] !== undefined ||
+    event['originWithheld'] !== undefined ||
+    event['detailCode'] !== undefined
   ) {
-    // Metadata outside a version 3 event is not covered by the hash.
+    // Metadata outside a version 3 or 4 event is not covered by the hash.
     return 'metadata';
   }
 
@@ -830,7 +1028,10 @@ export function verifyToolAuditChain(
         argumentsFingerprint: event.argumentsFingerprint,
         actor: event.actor,
         target: event.target,
-        policyVersion: event.policyVersion
+        policyVersion: event.policyVersion,
+        origin: event.origin,
+        originWithheld: event.originWithheld,
+        detailCode: event.detailCode
       }),
     findMalformedToolEvent
   );
@@ -856,7 +1057,10 @@ export function verifyApprovalAuditChain(
         argumentsFingerprint: event.argumentsFingerprint,
         actor: event.actor,
         target: event.target,
-        policyVersion: event.policyVersion
+        policyVersion: event.policyVersion,
+        origin: event.origin,
+        originWithheld: event.originWithheld,
+        detailCode: event.detailCode
       }),
     findMalformedApprovalEvent
   );
@@ -881,6 +1085,12 @@ export function createAuditService(): AuditService {
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
 
+      const version = versionFields(entry.argumentsFingerprint, entry.metadata, {
+        origin: entry.origin,
+        originWithheld: entry.originWithheld,
+        detailCode: entry.detailCode
+      });
+
       const payloadHash = hashToolEventPayload({
         eventId,
         timestampUtc,
@@ -892,7 +1102,7 @@ export function createAuditService(): AuditService {
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
         correlationId: entry.correlationId,
-        ...versionFields(entry.argumentsFingerprint, entry.metadata)
+        ...version
       });
 
       const previousEventHash = previousToolEventHash;
@@ -909,7 +1119,7 @@ export function createAuditService(): AuditService {
         executionState: entry.executionState,
         resultClassification: entry.resultClassification,
         correlationId: entry.correlationId,
-        ...versionFields(entry.argumentsFingerprint, entry.metadata),
+        ...version,
         payloadHash,
         previousEventHash,
         eventHash
@@ -932,13 +1142,19 @@ export function createAuditService(): AuditService {
       const eventId = randomUUID();
       const timestampUtc = new Date().toISOString();
 
+      const version = versionFields(entry.argumentsFingerprint, entry.metadata, {
+        origin: entry.origin,
+        originWithheld: entry.originWithheld,
+        detailCode: entry.detailCode
+      });
+
       const payloadHash = hashApprovalEventPayload({
         eventId,
         timestampUtc,
         invocationId: entry.invocationId,
         toolId: entry.toolId,
         decision: entry.decision,
-        ...versionFields(entry.argumentsFingerprint, entry.metadata)
+        ...version
       });
 
       const previousEventHash = previousApprovalEventHash;
@@ -950,7 +1166,7 @@ export function createAuditService(): AuditService {
         invocationId: entry.invocationId,
         toolId: entry.toolId,
         decision: entry.decision,
-        ...versionFields(entry.argumentsFingerprint, entry.metadata),
+        ...version,
         payloadHash,
         previousEventHash,
         eventHash

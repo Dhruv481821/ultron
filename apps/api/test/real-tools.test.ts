@@ -367,13 +367,56 @@ describe('real tools - registration and risk classification (ADR-016)', () => {
     expect(result.errorCode).toBe('execution_failed');
   });
 
-  it('all five real tools are visible via the capability view with correct risk classifications', () => {
+  it('all real tools are visible via the capability view with correct risk classifications', () => {
     const { toolSystem } = makeWorkspaceToolSystem();
 
     expect(toolSystem.capability.get('file.read')?.riskClassification).toBe('YELLOW');
+    expect(toolSystem.capability.get('file.write')?.riskClassification).toBe('YELLOW');
+    expect(toolSystem.capability.get('file.delete')?.riskClassification).toBe('YELLOW');
     expect(toolSystem.capability.get('file.listDirectory')?.riskClassification).toBe('GREEN');
     expect(toolSystem.capability.get('math.calculate')?.riskClassification).toBe('GREEN');
     expect(toolSystem.capability.get('system.dateTime')?.riskClassification).toBe('GREEN');
     expect(toolSystem.capability.get('system.info')?.riskClassification).toBe('GREEN');
+  });
+
+  it('file.write creates a file after approval and rejects escape attempts', async () => {
+    const { toolSystem } = makeWorkspaceToolSystem();
+
+    const invocation = makeInvocation('file.write', {
+      path: 'sub/hello.txt',
+      content: 'hello from tool runner'
+    });
+    toolSystem.permissions.grant(invocation);
+
+    const result = await toolSystem.runner.run(invocation);
+    expect(result.success).toBe(true);
+    expect(result.data?.['bytesWritten']).toBe(22);
+
+    // Escape attempt fails
+    const escapeInv = makeInvocation('file.write', { path: '../escape.txt', content: 'bad' });
+    toolSystem.permissions.grant(escapeInv);
+    const escapeResult = await toolSystem.runner.run(escapeInv);
+    expect(escapeResult.success).toBe(false);
+  });
+
+  it('file.delete deletes a file after approval and rejects escape attempts', async () => {
+    const { toolSystem } = makeWorkspaceToolSystem();
+
+    // First write a file
+    const writeInv = makeInvocation('file.write', { path: 'to_delete.txt', content: 'delete me' });
+    toolSystem.permissions.grant(writeInv);
+    await toolSystem.runner.run(writeInv);
+
+    // Now delete it
+    const deleteInv = makeInvocation('file.delete', { path: 'to_delete.txt' });
+    toolSystem.permissions.grant(deleteInv);
+    const deleteResult = await toolSystem.runner.run(deleteInv);
+    expect(deleteResult.success).toBe(true);
+
+    // Attempting to delete escaped path fails
+    const escapeInv = makeInvocation('file.delete', { path: '../../outside.txt' });
+    toolSystem.permissions.grant(escapeInv);
+    const escapeResult = await toolSystem.runner.run(escapeInv);
+    expect(escapeResult.success).toBe(false);
   });
 });

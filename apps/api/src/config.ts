@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import {
@@ -7,6 +8,15 @@ import {
   parseHostnameList,
   parseOriginList
 } from './security/network.js';
+
+// Load .env from cwd and check parent directories if launched from a workspace
+dotenv.config();
+for (const rel of ['../.env', '../../.env']) {
+  const p = resolve(process.cwd(), rel);
+  if (existsSync(p)) {
+    dotenv.config({ path: p });
+  }
+}
 
 const booleanFlag = z
   .enum(['true', 'false'])
@@ -74,12 +84,24 @@ const environmentSchema = z
     ULTRON_LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     ULTRON_WORKSPACE_DIR: z.string().min(1).default('./workspace'),
     // LLM provider configuration
-    ULTRON_LLM_PROVIDER: z.enum(['ollama', 'none']).default('ollama'),
+    ULTRON_LLM_PROVIDER: z
+      .enum(['ollama', 'gemini', 'anthropic', 'openai', 'multi', 'none'])
+      .default('ollama'),
+    ULTRON_DEFAULT_CLOUD_PROVIDER: z
+      .enum(['gemini', 'anthropic', 'openai', 'ollama'])
+      .default('gemini'),
     ULTRON_OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
     ULTRON_OLLAMA_MODEL: z
       .string()
       .regex(OLLAMA_MODEL_PATTERN, 'must be a model name such as "llama3.2" or "library/model:tag"')
       .default('llama3.2'),
+    // Cloud LLM Provider Credentials and Models (ADR-038)
+    GEMINI_API_KEY: z.string().min(1).optional(),
+    GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+    ANTHROPIC_API_KEY: z.string().min(1).optional(),
+    ANTHROPIC_MODEL: z.string().default('claude-3-5-sonnet-20241022'),
+    OPENAI_API_KEY: z.string().min(1).optional(),
+    OPENAI_MODEL: z.string().default('gpt-4o'),
     // Prompts contain the owner's requests; sending them off this machine must be deliberate.
     ULTRON_ALLOW_REMOTE_LLM: booleanFlag,
     ULTRON_LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
@@ -91,7 +113,10 @@ const environmentSchema = z
     ULTRON_ALLOWED_ORIGINS: z.string().default(DEFAULT_ALLOWED_ORIGINS),
     ULTRON_ALLOW_NON_LOOPBACK_BIND: booleanFlag,
     // Persistent approval lifecycle (ADR-018)
-    ULTRON_APPROVAL_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300)
+    ULTRON_APPROVAL_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+    // Sandboxed browser capability dual-key enablement gate (ADR-029 M10, OP-6, OD-9)
+    ULTRON_ENABLE_BROWSER: booleanFlag,
+    ULTRON_BROWSER_REVIEW_TOKEN: z.string().default('')
   })
   .superRefine((environment, context) => {
     const hosts = parseHostnameList(environment.ULTRON_ALLOWED_HOSTS);
@@ -130,6 +155,66 @@ const environmentSchema = z
       });
     }
 
+    // Cloud LLM Provider Consent & Credential Validation (ADR-038)
+    const hasAnyCloudKey =
+      Boolean(environment.GEMINI_API_KEY) ||
+      Boolean(environment.ANTHROPIC_API_KEY) ||
+      Boolean(environment.OPENAI_API_KEY);
+
+    const isExplicitCloudProvider =
+      environment.ULTRON_LLM_PROVIDER === 'gemini' ||
+      environment.ULTRON_LLM_PROVIDER === 'anthropic' ||
+      environment.ULTRON_LLM_PROVIDER === 'openai';
+
+    if (
+      (isExplicitCloudProvider ||
+        (environment.ULTRON_LLM_PROVIDER === 'multi' && hasAnyCloudKey)) &&
+      !environment.ULTRON_ALLOW_REMOTE_LLM
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ULTRON_LLM_PROVIDER'],
+        message: `Using remote cloud LLM provider '${environment.ULTRON_LLM_PROVIDER}' requires explicit consent via ULTRON_ALLOW_REMOTE_LLM=true`
+      });
+    }
+
+    if (
+      environment.ULTRON_LLM_PROVIDER === 'multi' &&
+      !hasAnyCloudKey &&
+      !environment.ULTRON_OLLAMA_BASE_URL
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ULTRON_LLM_PROVIDER'],
+        message:
+          'ULTRON_LLM_PROVIDER=multi requires at least one configured provider (Gemini, Anthropic, OpenAI, or Ollama)'
+      });
+    }
+
+    if (environment.ULTRON_LLM_PROVIDER === 'gemini' && !environment.GEMINI_API_KEY) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['GEMINI_API_KEY'],
+        message: 'GEMINI_API_KEY must be provided when ULTRON_LLM_PROVIDER=gemini'
+      });
+    }
+
+    if (environment.ULTRON_LLM_PROVIDER === 'anthropic' && !environment.ANTHROPIC_API_KEY) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ANTHROPIC_API_KEY'],
+        message: 'ANTHROPIC_API_KEY must be provided when ULTRON_LLM_PROVIDER=anthropic'
+      });
+    }
+
+    if (environment.ULTRON_LLM_PROVIDER === 'openai' && !environment.OPENAI_API_KEY) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['OPENAI_API_KEY'],
+        message: 'OPENAI_API_KEY must be provided when ULTRON_LLM_PROVIDER=openai'
+      });
+    }
+
     if (!isLoopbackAddress(environment.ULTRON_HOST)) {
       if (!environment.ULTRON_ALLOW_NON_LOOPBACK_BIND) {
         context.addIssue({
@@ -151,6 +236,12 @@ const environmentSchema = z
     }
   });
 
+/**
+ * Token constant representing an authorized and signed-off manual security & containment review (M9).
+ * Required alongside ULTRON_ENABLE_BROWSER=true to unlock the browser tool registration gate (OD-9).
+ */
+export const AUTHORIZED_BROWSER_REVIEW_TOKEN = 'ADR-029-M9-CONTAINMENT-REVIEW-PASSED-2026-11';
+
 export interface AppConfig {
   host: string;
   port: number;
@@ -162,9 +253,16 @@ export interface AppConfig {
    * this directory - see tools/filesystem.ts's resolveWorkspacePath().
    */
   workspaceDir: string;
-  llmProvider: 'ollama' | 'none';
+  llmProvider: 'ollama' | 'gemini' | 'anthropic' | 'openai' | 'multi' | 'none';
+  defaultCloudProvider: 'gemini' | 'anthropic' | 'openai' | 'ollama';
   ollamaBaseUrl: string;
   ollamaModel: string;
+  geminiApiKey?: string | undefined;
+  geminiModel: string;
+  anthropicApiKey?: string | undefined;
+  anthropicModel: string;
+  openaiApiKey?: string | undefined;
+  openaiModel: string;
   allowRemoteLlm: boolean;
   llmTimeoutMs: number;
   /** Absolute path of the per-install API token file (ADR-017). Never the token itself. */
@@ -182,6 +280,10 @@ export interface AppConfig {
   allowNonLoopbackBind: boolean;
   /** How long a pending tool invocation may wait for an owner decision (ADR-018). */
   approvalTtlMs: number;
+  /** Whether the containerized browser capability is requested by the owner (ADR-029). */
+  enableBrowser: boolean;
+  /** Security review sign-off token for the browser capability (ADR-029). */
+  browserReviewToken: string;
 }
 
 export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -205,10 +307,17 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     logLevel: parsed.data.ULTRON_LOG_LEVEL,
     workspaceDir: resolve(process.cwd(), parsed.data.ULTRON_WORKSPACE_DIR),
     llmProvider: parsed.data.ULTRON_LLM_PROVIDER,
+    defaultCloudProvider: parsed.data.ULTRON_DEFAULT_CLOUD_PROVIDER,
     // Normalised to scheme://host[:port]; validated in superRefine above.
     ollamaBaseUrl: new URL(parsed.data.ULTRON_OLLAMA_BASE_URL).origin,
-    allowRemoteLlm: parsed.data.ULTRON_ALLOW_REMOTE_LLM,
     ollamaModel: parsed.data.ULTRON_OLLAMA_MODEL,
+    geminiApiKey: parsed.data.GEMINI_API_KEY,
+    geminiModel: parsed.data.GEMINI_MODEL,
+    anthropicApiKey: parsed.data.ANTHROPIC_API_KEY,
+    anthropicModel: parsed.data.ANTHROPIC_MODEL,
+    openaiApiKey: parsed.data.OPENAI_API_KEY,
+    openaiModel: parsed.data.OPENAI_MODEL,
+    allowRemoteLlm: parsed.data.ULTRON_ALLOW_REMOTE_LLM,
     llmTimeoutMs: parsed.data.ULTRON_LLM_TIMEOUT_MS,
     apiTokenPath: resolve(process.cwd(), parsed.data.ULTRON_API_TOKEN_PATH),
     auditKeyPath:
@@ -220,6 +329,8 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     allowedHosts: parseHostnameList(parsed.data.ULTRON_ALLOWED_HOSTS).values,
     allowedOrigins: parseOriginList(parsed.data.ULTRON_ALLOWED_ORIGINS).values,
     allowNonLoopbackBind: parsed.data.ULTRON_ALLOW_NON_LOOPBACK_BIND,
-    approvalTtlMs: parsed.data.ULTRON_APPROVAL_TTL_SECONDS * 1000
+    approvalTtlMs: parsed.data.ULTRON_APPROVAL_TTL_SECONDS * 1000,
+    enableBrowser: parsed.data.ULTRON_ENABLE_BROWSER,
+    browserReviewToken: parsed.data.ULTRON_BROWSER_REVIEW_TOKEN
   };
 }

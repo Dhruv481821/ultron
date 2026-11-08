@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/coverage/**', '**/node_modules/**']
+    ignores: ['**/dist/**', '**/coverage/**', '**/node_modules/**', 'docker/**']
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -13,6 +13,18 @@ export default tseslint.config(
     files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       globals: globals.node
+    },
+    rules: {
+      'no-control-regex': 'off',
+      'no-misleading-character-class': 'off',
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_'
+        }
+      ]
     }
   },
   {

@@ -215,7 +215,9 @@ describe('Windows path guards (pure; not run against a real NTFS volume)', () =>
       writeFileSync(join(base, 'a:b'), 'x'); // legal on POSIX
 
       await expect(resolveRealWorkspacePath(base, 'a:b', 'linux')).resolves.toContain('a:b');
-      await expect(resolveRealWorkspacePath(base, 'a:b', 'win32')).rejects.toThrow(/Alternate data streams/);
+      await expect(resolveRealWorkspacePath(base, 'a:b', 'win32')).rejects.toThrow(
+        /Alternate data streams/
+      );
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

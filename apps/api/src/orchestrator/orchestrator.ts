@@ -19,12 +19,19 @@ import type { ToolCapabilityView } from '../tools/capability.js';
 /** Maximum allowed length for user input, in characters. */
 export const MAX_INPUT_LENGTH = 4000;
 
+const chatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().max(MAX_INPUT_LENGTH)
+});
+
 const inputSchema = z.object({
   input: z
     .string()
     .min(1, 'input must not be empty')
     .max(MAX_INPUT_LENGTH, `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`)
-    .refine((s) => s.trim().length > 0, 'input must not be whitespace only')
+    .refine((s) => s.trim().length > 0, 'input must not be whitespace only'),
+  history: z.array(chatMessageSchema).max(20).optional(),
+  model: z.string().max(128).optional()
 });
 
 // ---------------------------------------------------------------------------
@@ -200,7 +207,12 @@ export function createOrchestrator(
         }
       }
 
-      const prompt = buildPrompt(parsed.data.input, capability?.list() ?? [], memories);
+      const prompt = buildPrompt(
+        parsed.data.input,
+        capability?.list() ?? [],
+        memories,
+        parsed.data.history ?? []
+      );
 
       // ---------------------------------------------------------------------
       // 3. Generate model output.
@@ -209,7 +221,9 @@ export function createOrchestrator(
       let generated;
 
       try {
-        generated = await provider.generate({ prompt });
+        generated = await provider.generate(
+          parsed.data.model !== undefined ? { prompt, model: parsed.data.model } : { prompt }
+        );
       } catch (error) {
         if (error instanceof LLMProviderError) {
           throw new OrchestrationError(error.code, error.message);

@@ -37,6 +37,7 @@ Security and permission documents override convenience-oriented designs. Product
 | DATA_ARCHITECTURE / API_ARCHITECTURE / INTEGRATION_STRATEGY | Contracts and persistence            |
 | DEVELOPMENT_STANDARDS / TESTING_STRATEGY                    | Engineering quality gates            |
 | ROADMAP / DECISIONS                                         | Sequencing and recorded choices      |
+| BROWSER_ARCHITECTURE                                        | PROPOSED — NOT ACCEPTED (Phase 5)    |
 | AI_AGENT_INSTRUCTIONS                                       | Operating contract for future agents |
 
 Developers and coding agents must read this index, the relevant requirements, security, and permission documents before modifying code.

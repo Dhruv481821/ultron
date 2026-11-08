@@ -58,7 +58,6 @@ const MEMORY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 /** The only accepted timestamp form: exactly Date.prototype.toISOString() output. */
 const CANONICAL_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 /** C0 controls other than tab, line feed and carriage return, plus DEL. */
-// eslint-disable-next-line no-control-regex
 const FORBIDDEN_CONTENT_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 function invalid(field: string): never {

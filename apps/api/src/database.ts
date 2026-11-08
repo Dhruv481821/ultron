@@ -359,6 +359,204 @@ function migrateAuditToV3(database: DatabaseSync): void {
   }
 }
 
+const AUDIT_TOOL_COLUMNS_V3 = `${AUDIT_TOOL_COLUMNS_V2}, actor, target, policy_version`;
+const AUDIT_APPROVAL_COLUMNS_V3 = `${AUDIT_APPROVAL_COLUMNS_V2}, actor, target, policy_version`;
+
+const AUDIT_ACTOR_CHECK_V4 = `actor IS NULL OR actor IN ('tool_runner', 'approval_service', 'startup_reconciliation', 'browser_supervisor')`;
+const AUDIT_V4_CHECK = `payload_version < 4 OR (actor IS NOT NULL AND target IS NOT NULL AND policy_version IS NOT NULL AND origin_withheld IN (0, 1) AND (origin_withheld = 0 OR origin IS NULL))`;
+
+/**
+ * Migration 009-audit-v4 (ADR-029 Phase 5a M3): Safe origin, originWithheld, detailCode,
+ * and browser_supervisor actor. Table rebuild preserving v1-v3 history exactly.
+ */
+function migrateAuditToV4(database: DatabaseSync): void {
+  const toolBefore = snapshot(database, 'tool_audit_events', AUDIT_TOOL_COLUMNS_V3);
+  const approvalBefore = snapshot(database, 'approval_audit_events', AUDIT_APPROVAL_COLUMNS_V3);
+
+  database.exec(`
+    CREATE TABLE tool_audit_events_v4 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      timestamp_utc TEXT NOT NULL,
+      invocation_id TEXT NOT NULL,
+      tool_id TEXT NOT NULL,
+      risk_classification TEXT NOT NULL,
+      policy_decision TEXT NOT NULL,
+      approval_state TEXT NOT NULL,
+      execution_state TEXT NOT NULL,
+      result_classification TEXT NOT NULL,
+      correlation_id TEXT NOT NULL,
+      payload_version INTEGER NOT NULL DEFAULT 1 CHECK (payload_version IN (1, 2, 3, 4)),
+      arguments_fingerprint TEXT,
+      actor TEXT CHECK (${AUDIT_ACTOR_CHECK_V4}),
+      target TEXT,
+      policy_version TEXT,
+      origin TEXT,
+      origin_withheld INTEGER DEFAULT 0 CHECK (origin_withheld IN (0, 1)),
+      detail_code TEXT,
+      payload_hash TEXT NOT NULL,
+      previous_event_hash TEXT NOT NULL,
+      event_hash TEXT NOT NULL,
+      CHECK (${AUDIT_V4_CHECK})
+    );
+
+    INSERT INTO tool_audit_events_v4 (
+      id, event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
+      policy_decision, approval_state, execution_state, result_classification,
+      correlation_id, payload_version, arguments_fingerprint,
+      actor, target, policy_version, origin, origin_withheld, detail_code,
+      payload_hash, previous_event_hash, event_hash
+    )
+    SELECT id, event_id, timestamp_utc, invocation_id, tool_id, risk_classification,
+           policy_decision, approval_state, execution_state, result_classification,
+           correlation_id, payload_version, arguments_fingerprint,
+           actor, target, policy_version, NULL, 0, NULL,
+           payload_hash, previous_event_hash, event_hash
+    FROM tool_audit_events ORDER BY id;
+
+    DROP TABLE tool_audit_events;
+    ALTER TABLE tool_audit_events_v4 RENAME TO tool_audit_events;
+
+    CREATE TABLE approval_audit_events_v4 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      timestamp_utc TEXT NOT NULL,
+      invocation_id TEXT NOT NULL,
+      tool_id TEXT NOT NULL,
+      decision TEXT NOT NULL CHECK (decision IN ('granted', 'revoked', 'rejected')),
+      payload_version INTEGER NOT NULL DEFAULT 1 CHECK (payload_version IN (1, 2, 3, 4)),
+      arguments_fingerprint TEXT,
+      actor TEXT CHECK (${AUDIT_ACTOR_CHECK_V4}),
+      target TEXT,
+      policy_version TEXT,
+      origin TEXT,
+      origin_withheld INTEGER DEFAULT 0 CHECK (origin_withheld IN (0, 1)),
+      detail_code TEXT,
+      payload_hash TEXT NOT NULL,
+      previous_event_hash TEXT NOT NULL,
+      event_hash TEXT NOT NULL,
+      CHECK (${AUDIT_V4_CHECK})
+    );
+
+    INSERT INTO approval_audit_events_v4 (
+      id, event_id, timestamp_utc, invocation_id, tool_id, decision,
+      payload_version, arguments_fingerprint,
+      actor, target, policy_version, origin, origin_withheld, detail_code,
+      payload_hash, previous_event_hash, event_hash
+    )
+    SELECT id, event_id, timestamp_utc, invocation_id, tool_id, decision,
+           payload_version, arguments_fingerprint,
+           actor, target, policy_version, NULL, 0, NULL,
+           payload_hash, previous_event_hash, event_hash
+    FROM approval_audit_events ORDER BY id;
+
+    DROP TABLE approval_audit_events;
+    ALTER TABLE approval_audit_events_v4 RENAME TO approval_audit_events;
+  `);
+
+  database.exec(AUDIT_APPEND_ONLY_TRIGGERS_SQL);
+
+  if (
+    snapshot(database, 'tool_audit_events', AUDIT_TOOL_COLUMNS_V3) !== toolBefore ||
+    snapshot(database, 'approval_audit_events', AUDIT_APPROVAL_COLUMNS_V3) !== approvalBefore
+  ) {
+    throw new Error(
+      'Audit migration 009-audit-v4 changed existing audit rows; it has been rolled back.'
+    );
+  }
+}
+
+const BROWSER_SUPERVISOR_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS browser_supervisor_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL CHECK (state IN ('READY', 'POISONED')),
+    poison_reason TEXT,
+    poisoned_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+
+  INSERT OR IGNORE INTO browser_supervisor_state (id, state, poison_reason, poisoned_at, updated_at)
+  VALUES (1, 'READY', NULL, NULL, CURRENT_TIMESTAMP);
+
+  CREATE TABLE IF NOT EXISTS browser_admissions (
+    session_id TEXT PRIMARY KEY NOT NULL,
+    invocation_id TEXT NOT NULL,
+    admitted_at_ms INTEGER NOT NULL,
+    released_at_ms INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('active', 'released', 'abandoned'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_browser_admissions_active
+    ON browser_admissions (status, admitted_at_ms);
+`;
+
+export const SCHEDULED_ROUTINES_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS scheduled_routines (
+    id TEXT PRIMARY KEY NOT NULL,
+    routine_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    schedule_cron TEXT NOT NULL,
+    parameters_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    last_run_at TEXT,
+    next_run_at TEXT,
+    last_run_status TEXT CHECK (last_run_status IS NULL OR last_run_status IN ('completed', 'paused_for_approval', 'failed')),
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_scheduled_routines_next_run
+    ON scheduled_routines (enabled, next_run_at);
+`;
+
+export const CONTENT_DRAFTS_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS content_drafts (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    target_platform TEXT NOT NULL CHECK (target_platform IN ('github_release', 'github_issue', 'webhook', 'social_digest')),
+    content TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL CHECK (status IN ('draft', 'previewed', 'published')),
+    published_at TEXT,
+    published_url TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_content_drafts_status
+    ON content_drafts (status, created_at DESC);
+`;
+
+export const CLIENT_CRM_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS clients (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    company TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN ('lead', 'active', 'on_hold', 'archived')),
+    primary_email TEXT NOT NULL,
+    phone TEXT,
+    notes TEXT,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_clients_stage_company
+    ON clients (stage, company);
+
+  CREATE TABLE IF NOT EXISTS client_interactions (
+    id TEXT PRIMARY KEY NOT NULL,
+    client_id TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('call', 'meeting', 'email', 'note')),
+    summary TEXT NOT NULL,
+    follow_up_date TEXT,
+    recorded_at TEXT NOT NULL,
+    FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_client_interactions_client
+    ON client_interactions (client_id, recorded_at DESC);
+`;
+
 // Migrations applied after the foundation, in order.
 const subsequentMigrations: ReadonlyArray<Migration> = [
   {
@@ -441,6 +639,27 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
   {
     id: '008-memory-foundation',
     sql: MEMORY_SCHEMA_SQL
+  },
+  {
+    id: '009-audit-v4',
+    run: migrateAuditToV4,
+    backupTables: ['tool_audit_events', 'approval_audit_events']
+  },
+  {
+    id: '010-browser-supervisor',
+    sql: BROWSER_SUPERVISOR_SCHEMA_SQL
+  },
+  {
+    id: '011-scheduled-routines',
+    sql: SCHEDULED_ROUTINES_SCHEMA_SQL
+  },
+  {
+    id: '012-content-drafts',
+    sql: CONTENT_DRAFTS_SCHEMA_SQL
+  },
+  {
+    id: '013-client-crm',
+    sql: CLIENT_CRM_SCHEMA_SQL
   }
 ];
 

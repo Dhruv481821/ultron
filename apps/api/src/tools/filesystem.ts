@@ -1,5 +1,14 @@
-import { open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
-import { posix, relative, win32 } from 'node:path';
+import {
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  stat,
+  unlink,
+  writeFile,
+  type FileHandle
+} from 'node:fs/promises';
+import { dirname, posix, relative, win32 } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
 import type { ToolImplementation } from './runner.js';
 
@@ -35,6 +44,8 @@ import type { ToolImplementation } from './runner.js';
 
 export const FILE_READ_TOOL_ID = 'file.read';
 export const FILE_LIST_DIRECTORY_TOOL_ID = 'file.listDirectory';
+export const FILE_WRITE_TOOL_ID = 'file.write';
+export const FILE_DELETE_TOOL_ID = 'file.delete';
 
 const MAX_FILE_READ_BYTES = 1_000_000;
 
@@ -75,8 +86,7 @@ export function resolveWorkspacePath(
   const pathSeparator = platform === 'win32' ? win32.sep : posix.sep;
 
   const isWithinRoot =
-    resolvedTarget === resolvedRoot ||
-    resolvedTarget.startsWith(resolvedRoot + pathSeparator);
+    resolvedTarget === resolvedRoot || resolvedTarget.startsWith(resolvedRoot + pathSeparator);
 
   if (!isWithinRoot) {
     throw new Error('path escapes the configured workspace directory.');
@@ -336,8 +346,7 @@ export function createListDirectoryToolDefinition(): ToolDefinition {
       properties: {
         path: {
           type: 'string',
-          description:
-            'Path relative to the workspace root. Defaults to the workspace root itself.'
+          description: 'Path relative to the workspace root. Defaults to the workspace root itself.'
         }
       },
       required: []
@@ -367,5 +376,102 @@ export function createListDirectoryImplementation(workspaceRoot: string): ToolIm
     }));
 
     return { entries };
+  };
+}
+
+export function createFileWriteToolDefinition(): ToolDefinition {
+  return Object.freeze({
+    id: FILE_WRITE_TOOL_ID,
+    name: 'Write File',
+    description:
+      'Writes UTF-8 text content to a file inside the configured workspace directory. Requires owner approval.',
+    riskClassification: 'YELLOW',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Path relative to the workspace root.'
+        },
+        content: {
+          type: 'string',
+          description: 'The UTF-8 text content to write.'
+        }
+      },
+      required: ['path', 'content']
+    },
+    outputDescription:
+      'An object confirming the write: { success: boolean, path: string, bytesWritten: number }',
+    timeoutMs: 5_000
+  });
+}
+
+export function createFileWriteImplementation(workspaceRoot: string): ToolImplementation {
+  return async (args): Promise<Record<string, unknown>> => {
+    const requestedPath = args['path'];
+    const content = args['content'];
+
+    if (typeof requestedPath !== 'string') {
+      throw new Error("file.write requires a 'path' argument of type string.");
+    }
+
+    if (typeof content !== 'string') {
+      throw new Error("file.write requires a 'content' argument of type string.");
+    }
+
+    const targetPath = resolveWorkspacePath(workspaceRoot, requestedPath);
+    if (process.platform === 'win32') {
+      assertSafeWindowsPath(requestedPath);
+    }
+
+    const parentDir = dirname(targetPath);
+    await mkdir(parentDir, { recursive: true });
+    await writeFile(targetPath, content, 'utf8');
+
+    return {
+      success: true,
+      path: requestedPath,
+      bytesWritten: Buffer.byteLength(content, 'utf8')
+    };
+  };
+}
+
+export function createFileDeleteToolDefinition(): ToolDefinition {
+  return Object.freeze({
+    id: FILE_DELETE_TOOL_ID,
+    name: 'Delete File',
+    description:
+      'Permanently deletes a file inside the configured workspace directory. Requires owner approval.',
+    riskClassification: 'YELLOW',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Path relative to the workspace root.'
+        }
+      },
+      required: ['path']
+    },
+    outputDescription: 'An object confirming deletion: { success: boolean, path: string }',
+    timeoutMs: 5_000
+  });
+}
+
+export function createFileDeleteImplementation(workspaceRoot: string): ToolImplementation {
+  return async (args): Promise<Record<string, unknown>> => {
+    const requestedPath = args['path'];
+
+    if (typeof requestedPath !== 'string') {
+      throw new Error("file.delete requires a 'path' argument of type string.");
+    }
+
+    const targetPath = await resolveRealWorkspacePath(workspaceRoot, requestedPath);
+    await unlink(targetPath);
+
+    return {
+      success: true,
+      path: requestedPath
+    };
   };
 }

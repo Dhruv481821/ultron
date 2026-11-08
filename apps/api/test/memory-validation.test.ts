@@ -224,7 +224,7 @@ describe('memory creation validation', () => {
       NOW,
       '2025-12-31T23:59:59.999Z',
       20260601,
-      undefined === null
+      false
     ]) {
       expect(failure(() => create({ ...valid(), expiresAt })).field).toBe('expiresAt');
     }

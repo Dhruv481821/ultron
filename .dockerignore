@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.turbo
+.gemini
+brain
+.env*
+data/*.sqlite*
+data/api-token*
+*.log
+docker/*/node_modules
+docker/browser/node_modules

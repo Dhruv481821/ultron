@@ -356,8 +356,7 @@ export function createMemoryRepository(
 
       return guarded(() => {
         const row = selectInspect.get(id, scope.ownerId, scope.workspaceId) as
-          | MemoryItemStateRow
-          | undefined;
+          MemoryItemStateRow | undefined;
 
         return row === undefined ? undefined : rowToState(row);
       });

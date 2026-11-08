@@ -341,6 +341,13 @@ describe('orchestrator with memory', () => {
         expect(response.outcome).toBe('text');
       }
     });
+
+    it('retrieves memory for natural questions via keyword fallback', async () => {
+      repository.create(SCOPE, memory('my name is dhruv'));
+
+      const { prompt } = await run('what is my name?', context());
+      expect(prompt).toContain('my name is dhruv');
+    });
   });
 
   describe('scope', () => {
@@ -575,7 +582,7 @@ describe('orchestrator with memory', () => {
     });
 
     it('retrieves exactly once per request, with only the validated input', async () => {
-      const retrieve = vi.fn((_input: string) => [] as PromptMemoryItem[]);
+      const retrieve = vi.fn(() => [] as PromptMemoryItem[]);
       const orchestrator = createOrchestrator(
         recordingProvider(),
         undefined,
