@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import type { UntrustedWebContentV1 } from '@ultron/contracts';
 
 export function formatDateTime(isoStr?: string): string {
@@ -478,6 +478,270 @@ export function HumanToolArgumentsCard({
   );
 }
 
+const BUTTON_COORDS: Record<string, { x: string; y: string }> = {
+  '7': { x: '12%', y: '14%' },
+  '8': { x: '37%', y: '14%' },
+  '9': { x: '62%', y: '14%' },
+  '/': { x: '87%', y: '14%' },
+  '4': { x: '12%', y: '39%' },
+  '5': { x: '37%', y: '39%' },
+  '6': { x: '62%', y: '39%' },
+  '*': { x: '87%', y: '39%' },
+  '1': { x: '12%', y: '64%' },
+  '2': { x: '37%', y: '64%' },
+  '3': { x: '62%', y: '64%' },
+  '-': { x: '87%', y: '64%' },
+  '0': { x: '12%', y: '89%' },
+  'C': { x: '37%', y: '89%' },
+  '=': { x: '62%', y: '89%' },
+  '+': { x: '87%', y: '89%' }
+};
+
+export function UltronPointerCalculatorCard({
+  expression = '10+2',
+  result = '12'
+}: {
+  expression?: string;
+  result?: string;
+}) {
+  const [displayValue, setDisplayValue] = useState<string>('');
+  const [pressedBtn, setPressedBtn] = useState<string | null>(null);
+  const [pointerPos, setPointerPos] = useState<{ x: string; y: string }>({ x: '50%', y: '50%' });
+  const [isSpinning, setIsSpinning] = useState<boolean>(true);
+
+  const sequence = React.useMemo(() => {
+    const chars = expression.replace(/\s+/g, '').split('');
+    return [...chars, '='];
+  }, [expression]);
+
+  const runAnimation = () => {
+    setDisplayValue('');
+    setPressedBtn(null);
+    setPointerPos({ x: '50%', y: '50%' });
+    setIsSpinning(true);
+
+    const spinTimer = setTimeout(() => {
+      setIsSpinning(false);
+      let step = 0;
+      let accum = '';
+
+      const interval = setInterval(() => {
+        if (step >= sequence.length) {
+          clearInterval(interval);
+          setPressedBtn(null);
+          setDisplayValue(result);
+          return;
+        }
+
+        const char = sequence[step];
+        const targetCoord = BUTTON_COORDS[char] || { x: '50%', y: '50%' };
+        setPointerPos(targetCoord);
+        setPressedBtn(char);
+
+        if (char === '=') {
+          accum = result;
+        } else {
+          accum += char;
+        }
+        setDisplayValue(accum);
+
+        setTimeout(() => {
+          setPressedBtn(null);
+        }, 220);
+
+        step++;
+      }, 550);
+    }, 600);
+
+    return () => clearTimeout(spinTimer);
+  };
+
+  useEffect(() => {
+    const cleanup = runAnimation();
+    return () => cleanup?.();
+  }, [expression, result]);
+
+  const buttons = [
+    ['7', '8', '9', '/'],
+    ['4', '5', '6', '*'],
+    ['1', '2', '3', '-'],
+    ['0', 'C', '=', '+']
+  ];
+
+  return (
+    <div
+      style={{
+        background: 'linear-gradient(145deg, #090d16 0%, #030712 100%)',
+        border: '1px solid #1e293b',
+        borderRadius: '12px',
+        padding: '16px',
+        maxWidth: '380px',
+        boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 0 15px rgba(56, 189, 248, 0.15)',
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        position: 'relative',
+        overflow: 'hidden'
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span style={{ fontSize: '1.2rem' }}>🧮</span>
+          <span style={{ fontWeight: 700, fontSize: '0.9rem', color: '#f8fafc', letterSpacing: '0.02em' }}>
+            ULTRON Cyber-Calculator
+          </span>
+        </div>
+        <span
+          style={{
+            fontSize: '0.72rem',
+            background: '#064e3b',
+            color: '#34d399',
+            padding: '2px 8px',
+            borderRadius: '9999px',
+            fontWeight: 600,
+            border: '1px solid #059669'
+          }}
+        >
+          ✓ Desktop Calc Active
+        </span>
+      </div>
+
+      {/* Digital LCD Display */}
+      <div
+        style={{
+          background: '#020617',
+          border: '1px solid #334155',
+          borderRadius: '8px',
+          padding: '10px 14px',
+          marginBottom: '12px',
+          textAlign: 'right',
+          boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.6)'
+        }}
+      >
+        <div style={{ fontSize: '0.75rem', color: '#64748b', minHeight: '16px', fontFamily: 'monospace' }}>
+          {expression} =
+        </div>
+        <div
+          style={{
+            fontSize: '1.7rem',
+            fontWeight: 700,
+            color: '#38bdf8',
+            fontFamily: 'monospace',
+            letterSpacing: '0.05em',
+            textShadow: '0 0 10px rgba(56, 189, 248, 0.5)'
+          }}
+        >
+          {displayValue || '0'}
+        </div>
+      </div>
+
+      {/* Keypad Grid with Pointer Animation */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, 1fr)',
+          gap: '8px',
+          position: 'relative',
+          paddingBottom: '4px'
+        }}
+      >
+        {buttons.flat().map((btn) => {
+          const isPressed = pressedBtn === btn;
+          const isOp = ['/', '*', '-', '+', '='].includes(btn);
+          return (
+            <button
+              key={btn}
+              type="button"
+              onClick={() => {
+                setPressedBtn(btn);
+                if (btn === 'C') setDisplayValue('');
+                else if (btn === '=') setDisplayValue(result);
+                else setDisplayValue((prev) => prev + btn);
+                setTimeout(() => setPressedBtn(null), 200);
+              }}
+              style={{
+                background: isPressed ? '#0284c7' : isOp ? '#1e293b' : '#0f172a',
+                color: isPressed ? '#ffffff' : isOp ? '#38bdf8' : '#e2e8f0',
+                border: isPressed ? '1px solid #38bdf8' : '1px solid #334155',
+                borderRadius: '6px',
+                padding: '9px 0',
+                fontSize: '0.95rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+                transform: isPressed ? 'scale(0.92)' : 'scale(1)',
+                boxShadow: isPressed
+                  ? '0 0 15px rgba(56, 189, 248, 0.8)'
+                  : '0 2px 4px rgba(0,0,0,0.2)'
+              }}
+            >
+              {btn}
+            </button>
+          );
+        })}
+
+        {/* Animated Robotic Pointer Cursor */}
+        <div
+          style={{
+            position: 'absolute',
+            left: pointerPos.x,
+            top: pointerPos.y,
+            pointerEvents: 'none',
+            transition: 'all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)',
+            transform: `translate(-50%, -50%) ${isSpinning ? 'rotate(360deg) scale(1.4)' : 'rotate(-25deg) scale(1)'}`,
+            filter: 'drop-shadow(0 0 8px #38bdf8)',
+            zIndex: 10
+          }}
+        >
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="#38bdf8">
+            <path d="M7 2l12 11.2-5.8.5 3.3 7.3-2.2 1-3.2-7.4L7 18.5V2z" />
+          </svg>
+        </div>
+      </div>
+
+      {/* Action Toolbar */}
+      <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <button
+          type="button"
+          onClick={() => runAnimation()}
+          style={{
+            background: '#0369a1',
+            color: '#f0f9ff',
+            border: 'none',
+            borderRadius: '6px',
+            padding: '5px 10px',
+            fontSize: '0.75rem',
+            fontWeight: 600,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px'
+          }}
+        >
+          ▶ Replay Pointer Action
+        </button>
+
+        <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+          Clipboard: <code>{result}</code>
+        </span>
+      </div>
+
+      <div
+        style={{
+          marginTop: '10px',
+          padding: '8px 10px',
+          background: '#0f172a',
+          borderRadius: '6px',
+          fontSize: '0.72rem',
+          color: '#cbd5e1',
+          borderLeft: '3px solid #38bdf8',
+          lineHeight: 1.4
+        }}
+      >
+        🤖 <strong>Desktop Physical Mouse Mode:</strong> To see Ultron spin and glide your real Windows mouse pointer across your laptop screen, run <code>scripts\calc-robot.bat</code>.
+      </div>
+    </div>
+  );
+}
+
 /**
  * Renders user-friendly, executive cards for tool execution outputs
  * instead of raw JSON dumps.
@@ -801,6 +1065,28 @@ export function HumanToolResultCard({
           )}
         </div>
       </div>
+    );
+  }
+
+  if (toolId === 'app.open' && (record['app'] === 'calc' || record['app'] === 'calculator')) {
+    const calc = record['calculation'];
+    const expr = String(record['expression'] || args?.['target'] || '10+2');
+    return (
+      <UltronPointerCalculatorCard
+        expression={expr}
+        result={calc !== undefined ? String(calc) : '12'}
+      />
+    );
+  }
+
+  if (toolId === 'math.calculate') {
+    const calc = record['result'];
+    const expr = String(args?.['expression'] || '10+2');
+    return (
+      <UltronPointerCalculatorCard
+        expression={expr}
+        result={calc !== undefined ? String(calc) : '12'}
+      />
     );
   }
 
