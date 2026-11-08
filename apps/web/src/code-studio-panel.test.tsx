@@ -55,7 +55,7 @@ describe('CodeStudioPanel', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders Code Studio with terminal and live preview', async () => {
+  it('renders Code Studio with Screen 1 (Code Editor) and Screen 2 (Code Result) side by side', async () => {
     render(
       <CodeStudioPanel
         initialPath="index.html"
@@ -64,12 +64,46 @@ describe('CodeStudioPanel', () => {
     );
 
     expect(screen.getByText('Code Studio & Live Preview')).toBeTruthy();
+    expect(screen.getByText('Screen 1')).toBeTruthy();
+    expect(screen.getByText(/Screen 2/)).toBeTruthy();
     expect(screen.getByText('Terminal')).toBeTruthy();
+    expect(screen.getByText(/Format Code/i)).toBeTruthy();
+    expect(screen.getByText(/Save \(Ctrl\+S\)/i)).toBeTruthy();
     expect(screen.getByTitle('ULTRON Live Code Preview')).toBeTruthy();
+  });
+
+  it('toggles the integrated terminal drawer with Ctrl + ` keyboard shortcut and button', async () => {
+    render(
+      <CodeStudioPanel
+        initialPath="index.html"
+        initialContent="<style>.box{color:red}</style>"
+      />
+    );
+
+    // Initially, terminal drawer is hidden
+    expect(screen.queryByPlaceholderText(/Type shell command/i)).toBeNull();
+
+    // Toggle terminal open using Ctrl + ` shortcut key
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
+    expect(screen.getByPlaceholderText(/Type shell command/i)).toBeTruthy();
+    expect(screen.getByRole('region', { name: /Integrated Terminal/i })).toBeTruthy();
+
+    // Toggle terminal closed using Ctrl + ` shortcut key
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
+    expect(screen.queryByPlaceholderText(/Type shell command/i)).toBeNull();
+
+    // Toggle terminal open using Terminal button
+    const terminalBtn = screen.getByText('Terminal');
+    fireEvent.click(terminalBtn);
+    expect(screen.getByPlaceholderText(/Type shell command/i)).toBeTruthy();
   });
 
   it('executes a terminal command and displays stdout in terminal screen', async () => {
     render(<CodeStudioPanel />);
+
+    // Open terminal drawer
+    const terminalBtn = screen.getByText('Terminal');
+    fireEvent.click(terminalBtn);
 
     const input = screen.getByPlaceholderText(/Type shell command/i);
     fireEvent.change(input, { target: { value: 'dir' } });
@@ -78,20 +112,5 @@ describe('CodeStudioPanel', () => {
     await waitFor(() => {
       expect(screen.getByText(/styles\.css/i)).toBeTruthy();
     });
-  });
-
-  it('switches between Terminal and Code Editor tabs', async () => {
-    render(
-      <CodeStudioPanel
-        initialPath="index.html"
-        initialContent="<style>.box{color:red}</style>"
-      />
-    );
-
-    const editorTabBtn = screen.getByText(/Code Editor/i);
-    fireEvent.click(editorTabBtn);
-
-    expect(screen.getByText(/Format Code/i)).toBeTruthy();
-    expect(screen.getByText(/Save \(Ctrl\+S\)/i)).toBeTruthy();
   });
 });

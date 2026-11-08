@@ -3574,6 +3574,143 @@ body,
   background: #0369a1;
 }
 
+.terminal-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #141b2d;
+  border-color: #25334d;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.terminal-toggle-btn:hover {
+  background: #1c263e;
+  color: #f1f5f9;
+  border-color: #38bdf8;
+}
+
+.terminal-toggle-btn.active {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.terminal-shortcut-kbd {
+  background: #090e18;
+  border: 1px solid #2d3b55;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 0.68rem;
+  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  color: #38bdf8;
+  line-height: 1.2;
+}
+
+.screen-badge {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+/* Integrated Bottom Terminal Drawer (Ctrl + `) */
+.studio-bottom-terminal-drawer {
+  height: 260px;
+  min-height: 180px;
+  max-height: 48vh;
+  display: flex;
+  flex-direction: column;
+  background: #080b12;
+  border-top: 2px solid #1c2436;
+  animation: slideUpTerminal 0.16s ease-out;
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+  z-index: 30;
+}
+
+@keyframes slideUpTerminal {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.terminal-drawer-header {
+  height: 38px;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: #0d121f;
+  border-bottom: 1px solid #1c2436;
+}
+
+.terminal-drawer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.75rem;
+}
+
+.terminal-drawer-icon {
+  color: #38bdf8;
+  font-weight: 700;
+  font-family: monospace;
+}
+
+.terminal-drawer-title {
+  color: #f1f5f9;
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.5px;
+}
+
+.terminal-shortcut-pill {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-family: monospace;
+  font-weight: 600;
+}
+
+.terminal-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.terminal-drawer-close-btn {
+  background: transparent;
+  border: none;
+  color: #8b949e;
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 2px 8px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.terminal-drawer-close-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.15);
+}
+
 .studio-split-container {
   flex: 1;
   display: flex;

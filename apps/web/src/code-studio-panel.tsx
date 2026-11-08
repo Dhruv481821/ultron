@@ -31,8 +31,10 @@ export function CodeStudioPanel({
   initialContent,
   onSendToChat
 }: CodeStudioPanelProps) {
-  // Left column active sub-tab: 'terminal' | 'editor'
-  const [leftTab, setLeftTab] = useState<'terminal' | 'editor'>('terminal');
+  // Terminal drawer open state (toggled via Ctrl + ` or toggle button)
+  const [isTerminalOpen, setIsTerminalOpen] = useState<boolean>(false);
+  const terminalInputRef = useRef<HTMLInputElement>(null);
+  const editorTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // File management
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -119,6 +121,27 @@ export function CodeStudioPanel({
       // If index.html exists, load it
       void loadFileContent('index.html');
     }
+  }, []);
+
+  // Global Ctrl + ` / Cmd + ` shortcut to toggle Terminal drawer
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault();
+        setIsTerminalOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            setTimeout(() => terminalInputRef.current?.focus(), 50);
+          } else {
+            setTimeout(() => editorTextareaRef.current?.focus(), 50);
+          }
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
   // Scroll terminal to bottom on new output
@@ -238,8 +261,14 @@ export function CodeStudioPanel({
     }
   };
 
-  // Handle terminal arrow history
+  // Handle terminal arrow history and shortcut closing
   const handleTerminalKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === '`' || e.code === 'Backquote')) {
+      e.preventDefault();
+      setIsTerminalOpen(false);
+      setTimeout(() => editorTextareaRef.current?.focus(), 50);
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
       void handleRunCommand();
@@ -264,8 +293,14 @@ export function CodeStudioPanel({
     }
   };
 
-  // Keyboard shortcut Ctrl+S
+  // Keyboard shortcut Ctrl+S (save) and Ctrl+` (toggle terminal)
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === '`' || e.code === 'Backquote')) {
+      e.preventDefault();
+      setIsTerminalOpen(true);
+      setTimeout(() => terminalInputRef.current?.focus(), 50);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
       e.preventDefault();
       void handleSaveCode();
@@ -305,6 +340,28 @@ export function CodeStudioPanel({
         </div>
 
         <div className="studio-top-actions">
+          {/* Integrated Terminal Toggle with Shortcut Badge */}
+          <button
+            type="button"
+            className={`studio-btn terminal-toggle-btn ${isTerminalOpen ? 'active' : ''}`}
+            onClick={() => {
+              setIsTerminalOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  setTimeout(() => terminalInputRef.current?.focus(), 50);
+                } else {
+                  setTimeout(() => editorTextareaRef.current?.focus(), 50);
+                }
+                return next;
+              });
+            }}
+            title="Toggle Integrated Terminal Drawer (Ctrl + `)"
+          >
+            <span className="terminal-btn-icon">&gt;_</span>
+            <span>Terminal</span>
+            <kbd className="terminal-shortcut-kbd">Ctrl + `</kbd>
+          </button>
+
           <button
             type="button"
             className="studio-btn"
@@ -329,199 +386,79 @@ export function CodeStudioPanel({
         </div>
       </div>
 
-      {/* Main Two-Pane Split Layout */}
+      {/* Main Two-Screen Split Layout: Screen 1 (Code Editor) & Screen 2 (Code Result) */}
       <div className="studio-split-container">
-        {/* LEFT COLUMN: Terminal & Code Editor */}
-        <div className="studio-left-pane">
-          {/* Sub-tab Navigation */}
-          <div className="studio-tab-bar">
-            <div className="tab-buttons">
-              <button
-                type="button"
-                className={`studio-tab-btn ${leftTab === 'terminal' ? 'active' : ''}`}
-                onClick={() => setLeftTab('terminal')}
-              >
-                <span className="tab-icon">&gt;_</span>
-                <span>Terminal</span>
-              </button>
-              <button
-                type="button"
-                className={`studio-tab-btn ${leftTab === 'editor' ? 'active' : ''}`}
-                onClick={() => setLeftTab('editor')}
-              >
-                <span className="tab-icon">📄</span>
-                <span>Code Editor ({selectedFile})</span>
-                {isDirty && <span className="tab-dirty-indicator">●</span>}
-              </button>
+        {/* SCREEN 1 (Left Screen): Where you write the code */}
+        <div className="studio-left-pane studio-editor-view">
+          <div className="editor-action-bar">
+            <div className="editor-meta">
+              <span className="screen-badge">Screen 1</span>
+              <span className="editor-file-label">Code Editor:</span>
+
+              {/* Quick File Switcher Dropdown */}
+              <div className="file-switcher">
+                <span className="switcher-icon">{getFileIcon(selectedFile)}</span>
+                <select
+                  value={selectedFile}
+                  onChange={(e) => void loadFileContent(e.target.value)}
+                  className="file-select-dropdown"
+                  title="Select workspace file to write or edit"
+                >
+                  {files.map((f) => (
+                    <option key={f.path} value={f.path}>
+                      {f.name}
+                    </option>
+                  ))}
+                  {!files.some((f) => f.path === selectedFile) && (
+                    <option value={selectedFile}>{selectedFile}</option>
+                  )}
+                </select>
+              </div>
+
+              <span className="editor-line-badge">{lineCount} lines</span>
+              {isDirty && <span className="tab-dirty-indicator" title="Unsaved changes">●</span>}
+              {saveStatus && <span className="save-status-msg">{saveStatus}</span>}
             </div>
 
-            {/* Quick File Switcher Dropdown */}
-            <div className="file-switcher">
-              <span className="switcher-icon">{getFileIcon(selectedFile)}</span>
-              <select
-                value={selectedFile}
-                onChange={(e) => void loadFileContent(e.target.value)}
-                className="file-select-dropdown"
-                title="Select workspace file to view and test"
+            <div className="editor-actions">
+              <button
+                type="button"
+                className="editor-btn"
+                onClick={handleFormatCode}
+                title="Beautify & indent code cleanly"
               >
-                {files.map((f) => (
-                  <option key={f.path} value={f.path}>
-                    {f.name}
-                  </option>
-                ))}
-                {!files.some((f) => f.path === selectedFile) && (
-                  <option value={selectedFile}>{selectedFile}</option>
-                )}
-              </select>
+                ✨ Format Code
+              </button>
+              <button
+                type="button"
+                className="editor-btn save-btn"
+                onClick={() => void handleSaveCode()}
+                title="Save changes (Ctrl+S)"
+              >
+                💾 Save (Ctrl+S)
+              </button>
             </div>
           </div>
 
-          {/* TAB CONTENT 1: Terminal */}
-          {leftTab === 'terminal' && (
-            <div className="studio-terminal-view">
-              <div className="terminal-header">
-                <span className="terminal-status-dot">●</span>
-                <span className="terminal-title">workspace shell • local confined runner</span>
-                <div className="terminal-quick-pills">
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    onClick={() => void handleRunCommand('dir')}
-                  >
-                    dir / ls
-                  </button>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    onClick={() => void handleRunCommand(`type ${selectedFile}`)}
-                  >
-                    cat {selectedFile}
-                  </button>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    onClick={() => void handleRunCommand('node -v')}
-                  >
-                    node -v
-                  </button>
-                  <button
-                    type="button"
-                    className="pill-btn"
-                    onClick={() => void handleRunCommand('clear')}
-                  >
-                    clear
-                  </button>
-                </div>
-              </div>
-
-              {/* Output History */}
-              <div className="terminal-screen" role="log" aria-live="polite">
-                {terminalLogs.map((log) => (
-                  <div key={log.id} className="terminal-log-entry">
-                    <div className="terminal-cmd-line">
-                      <span className="terminal-prompt-user">ultron@workspace</span>
-                      <span className="terminal-prompt-sep">:</span>
-                      <span className="terminal-prompt-path">~</span>
-                      <span className="terminal-prompt-dollar">$</span>
-                      <span className="terminal-cmd-text">{log.command}</span>
-                      <span className="terminal-cmd-meta">
-                        {log.exitCode === 0 ? (
-                          <span className="exit-badge exit-success">0 ({log.durationMs}ms)</span>
-                        ) : (
-                          <span className="exit-badge exit-fail">code {log.exitCode}</span>
-                        )}
-                        <span className="terminal-time">{log.timestamp}</span>
-                      </span>
-                    </div>
-
-                    {log.stdout && <pre className="terminal-stdout">{log.stdout}</pre>}
-                    {log.stderr && <pre className="terminal-stderr">{log.stderr}</pre>}
-                  </div>
-                ))}
-                {isRunningCommand && (
-                  <div className="terminal-running-spinner">
-                    <span className="spinner-icon">⚡</span> Running command in sandbox...
-                  </div>
-                )}
-                <div ref={terminalEndRef} />
-              </div>
-
-              {/* Terminal Input Prompt */}
-              <div className="terminal-input-bar">
-                <span className="input-prompt">&gt;</span>
-                <input
-                  type="text"
-                  value={terminalInput}
-                  onChange={(e) => setTerminalInput(e.target.value)}
-                  onKeyDown={handleTerminalKeyDown}
-                  placeholder="Type shell command (e.g. dir, cat index.html, node test.js)..."
-                  className="terminal-input-field"
-                  disabled={isRunningCommand}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleRunCommand()}
-                  className="terminal-exec-btn"
-                  disabled={isRunningCommand || !terminalInput.trim()}
-                >
-                  Run ⏎
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* TAB CONTENT 2: Code Editor */}
-          {leftTab === 'editor' && (
-            <div className="studio-editor-view">
-              <div className="editor-action-bar">
-                <div className="editor-meta">
-                  <span className="editor-file-label">Editing: {selectedFile}</span>
-                  <span className="editor-line-badge">{lineCount} lines</span>
-                  {saveStatus && <span className="save-status-msg">{saveStatus}</span>}
-                </div>
-
-                <div className="editor-actions">
-                  <button
-                    type="button"
-                    className="editor-btn"
-                    onClick={handleFormatCode}
-                    title="Beautify & indent code cleanly"
-                  >
-                    ✨ Format Code
-                  </button>
-                  <button
-                    type="button"
-                    className="editor-btn save-btn"
-                    onClick={() => void handleSaveCode()}
-                    title="Save changes (Ctrl+S)"
-                  >
-                    💾 Save (Ctrl+S)
-                  </button>
-                </div>
-              </div>
-
-              {/* Code TextArea */}
-              <div className="editor-canvas">
-                <textarea
-                  value={codeContent}
-                  onChange={(e) => {
-                    setCodeContent(e.target.value);
-                    setIsDirty(true);
-                  }}
-                  onKeyDown={handleEditorKeyDown}
-                  className="editor-textarea"
-                  placeholder="Write or edit code here..."
-                  spellCheck={false}
-                />
-              </div>
-            </div>
-          )}
+          {/* Code TextArea */}
+          <div className="editor-canvas">
+            <textarea
+              ref={editorTextareaRef}
+              value={codeContent}
+              onChange={(e) => {
+                setCodeContent(e.target.value);
+                setIsDirty(true);
+              }}
+              onKeyDown={handleEditorKeyDown}
+              className="editor-textarea"
+              placeholder="Write your HTML/CSS/JS code here..."
+              spellCheck={false}
+            />
+          </div>
         </div>
 
-        {/* RIGHT COLUMN: Interactive Live Sandbox Preview */}
-        <div className="studio-right-pane">
+        {/* SCREEN 2 (Right Screen): Where you check the code result live */}
+        <div className="studio-right-pane studio-preview-screen">
           {/* Browser Chrome Header */}
           <div className="browser-chrome-bar">
             {/* Window control dots */}
@@ -531,7 +468,8 @@ export function CodeStudioPanel({
               <span className="browser-dot dot-green" />
             </div>
 
-            {/* Mock URL Address Bar */}
+            {/* Screen 2 Indicator & Mock URL Address Bar */}
+            <span className="screen-badge">Screen 2 • Result</span>
             <div className="browser-address-bar">
               <span className="address-lock">🔒</span>
               <span className="address-url">
@@ -627,6 +565,123 @@ export function CodeStudioPanel({
           </div>
         </div>
       </div>
+
+      {/* INTEGRATED BOTTOM TERMINAL DRAWER (Toggled by Ctrl + Backtick) */}
+      {isTerminalOpen && (
+        <div className="studio-bottom-terminal-drawer" role="region" aria-label="Integrated Terminal">
+          <div className="terminal-drawer-header">
+            <div className="terminal-drawer-title-group">
+              <span className="terminal-drawer-icon">&gt;_</span>
+              <span className="terminal-drawer-title">TERMINAL</span>
+              <span className="terminal-shortcut-pill">Ctrl + `</span>
+              <span className="terminal-status-dot">●</span>
+              <span className="terminal-subtitle">workspace shell • local confined runner</span>
+            </div>
+
+            <div className="terminal-drawer-actions">
+              <div className="terminal-quick-pills">
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => void handleRunCommand('dir')}
+                >
+                  dir / ls
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => void handleRunCommand(`type ${selectedFile}`)}
+                >
+                  cat {selectedFile}
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => void handleRunCommand('node -v')}
+                >
+                  node -v
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => void handleRunCommand('clear')}
+                >
+                  clear
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="terminal-drawer-close-btn"
+                onClick={() => {
+                  setIsTerminalOpen(false);
+                  setTimeout(() => editorTextareaRef.current?.focus(), 50);
+                }}
+                title="Close Terminal (Ctrl + `)"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          {/* Output History Screen */}
+          <div className="terminal-screen" role="log" aria-live="polite">
+            {terminalLogs.map((log) => (
+              <div key={log.id} className="terminal-log-entry">
+                <div className="terminal-cmd-line">
+                  <span className="terminal-prompt-user">ultron@workspace</span>
+                  <span className="terminal-prompt-sep">:</span>
+                  <span className="terminal-prompt-path">~</span>
+                  <span className="terminal-prompt-dollar">$</span>
+                  <span className="terminal-cmd-text">{log.command}</span>
+                  <span className="terminal-cmd-meta">
+                    {log.exitCode === 0 ? (
+                      <span className="exit-badge exit-success">0 ({log.durationMs}ms)</span>
+                    ) : (
+                      <span className="exit-badge exit-fail">code {log.exitCode}</span>
+                    )}
+                    <span className="terminal-time">{log.timestamp}</span>
+                  </span>
+                </div>
+
+                {log.stdout && <pre className="terminal-stdout">{log.stdout}</pre>}
+                {log.stderr && <pre className="terminal-stderr">{log.stderr}</pre>}
+              </div>
+            ))}
+            {isRunningCommand && (
+              <div className="terminal-running-spinner">
+                <span className="spinner-icon">⚡</span> Running command in sandbox...
+              </div>
+            )}
+            <div ref={terminalEndRef} />
+          </div>
+
+          {/* Terminal Input Bar */}
+          <div className="terminal-input-bar">
+            <span className="input-prompt">&gt;</span>
+            <input
+              ref={terminalInputRef}
+              type="text"
+              value={terminalInput}
+              onChange={(e) => setTerminalInput(e.target.value)}
+              onKeyDown={handleTerminalKeyDown}
+              placeholder="Type shell command (e.g. dir, cat index.html, node test.js)..."
+              className="terminal-input-field"
+              disabled={isRunningCommand}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              onClick={() => void handleRunCommand()}
+              className="terminal-exec-btn"
+              disabled={isRunningCommand || !terminalInput.trim()}
+            >
+              Run ⏎
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
