@@ -2776,3 +2776,115 @@ body,
   font-family: monospace;
   font-size: 0.78rem;
 }
+
+/* Multimodal Vision & Image Attachments (ADR-039) */
+.attached-images-preview-bar {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.4rem 0.2rem 0.6rem 0.2rem;
+  overflow-x: auto;
+  align-items: center;
+}
+
+.image-preview-thumbnail {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #38bdf8;
+  background: #0f172a;
+  flex-shrink: 0;
+}
+
+.image-preview-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.image-preview-thumbnail .remove-img-btn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #ef4444;
+  border: none;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.image-preview-thumbnail .remove-img-btn:hover {
+  background: #ef4444;
+  color: #fff;
+}
+
+.image-preview-thumbnail .preview-filename {
+  display: none;
+}
+
+.user-message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.user-bubble-image {
+  max-width: 220px;
+  max-height: 180px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  object-fit: cover;
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.user-bubble-image:hover {
+  transform: scale(1.02);
+  border-color: #38bdf8;
+}
+
+.attach-image-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.notify-bell-btn {
+  background: transparent;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  color: #94a3b8;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  transition: all 0.15s ease;
+}
+
+.notify-bell-btn:hover {
+  background: rgba(56, 189, 248, 0.1);
+  color: #38bdf8;
+  border-color: #38bdf8;
+}
+
+.notify-bell-btn.active {
+  color: #22c55e;
+  border-color: rgba(34, 197, 94, 0.4);
+}

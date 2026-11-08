@@ -11,6 +11,14 @@ import {
 export const OPENAI_API_HOST = 'api.openai.com';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o';
 
+interface OpenAIMessageContentPart {
+  type: 'text' | 'image_url';
+  text?: string;
+  image_url?: {
+    url: string;
+  };
+}
+
 interface OpenAIChoice {
   index?: number;
   message?: {
@@ -61,12 +69,26 @@ export function createOpenAIProvider(config: AppConfig): LLMProvider {
       }
 
       const endpoint = `https://${OPENAI_API_HOST}/v1/chat/completions`;
+      let content: string | OpenAIMessageContentPart[] = request.prompt;
+      if (request.images && request.images.length > 0) {
+        const parts: OpenAIMessageContentPart[] = [{ type: 'text', text: request.prompt }];
+        for (const img of request.images) {
+          parts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${img.mimeType};base64,${img.data}`
+            }
+          });
+        }
+        content = parts;
+      }
+
       const body = {
         model,
         messages: [
           {
             role: 'user',
-            content: request.prompt
+            content
           }
         ],
         temperature: 0.2

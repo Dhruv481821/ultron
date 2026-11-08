@@ -11,6 +11,7 @@ interface OllamaGenerateBody {
   model: string;
   prompt: string;
   stream: false;
+  images?: string[];
 }
 
 interface OllamaGenerateResponse {
@@ -153,7 +154,14 @@ export function createOllamaProvider(config: AppConfig): LLMProvider {
         throw new LLMProviderError('invalid_request', 'The prompt is too long');
       }
 
-      const body: OllamaGenerateBody = { model, prompt: request.prompt, stream: false };
+      const body: OllamaGenerateBody = {
+        model,
+        prompt: request.prompt,
+        stream: false,
+        ...(request.images && request.images.length > 0
+          ? { images: request.images.map((img) => img.data) }
+          : {})
+      };
 
       // One deadline covers connecting, the headers AND reading the body.
       const controller = new AbortController();

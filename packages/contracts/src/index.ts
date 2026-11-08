@@ -35,6 +35,23 @@ export interface UpdateTaskRequest {
 // ---------------------------------------------------------------------------
 
 /**
+ * Supported MIME types for multimodal image ingestion (ADR-039).
+ */
+export type ImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+
+/**
+ * An image attachment provided for multimodal inference (ADR-039).
+ */
+export interface ImageAttachment {
+  /** The MIME type of the image. */
+  mimeType: ImageMimeType;
+  /** Base64-encoded image data without the data: URL prefix. */
+  data: string;
+  /** Optional file or attachment name for user display. */
+  name?: string | undefined;
+}
+
+/**
  * A bounded request for text generation.
  *
  * The model receives only the content explicitly placed here. It has no access
@@ -49,6 +66,11 @@ export interface GenerateRequest {
    * model configured for the current deployment.
    */
   model?: string | undefined;
+
+  /**
+   * Optional image attachments for multimodal perception (ADR-039).
+   */
+  images?: ImageAttachment[] | undefined;
 }
 
 /**
@@ -105,6 +127,7 @@ export type LLMErrorCode =
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  images?: ImageAttachment[] | undefined;
 }
 
 /**
@@ -123,6 +146,9 @@ export interface OrchestrateRequest {
 
   /** Optional model identifier or provider override (ADR-038). */
   model?: string | undefined;
+
+  /** Optional image attachments for multimodal perception (ADR-039). */
+  images?: ImageAttachment[] | undefined;
 }
 
 /**

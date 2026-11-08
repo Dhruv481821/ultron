@@ -267,9 +267,7 @@ export class MultiProviderRouter implements LLMProvider {
     const { providerKey, provider, model } = this.resolveTarget(request.model);
 
     try {
-      return await provider.generate(
-        model !== undefined ? { ...request, model } : { prompt: request.prompt }
-      );
+      return await provider.generate(model !== undefined ? { ...request, model } : { ...request });
     } catch (primaryError) {
       if (!this.enableFallback) {
         throw primaryError;
@@ -299,7 +297,8 @@ export class MultiProviderRouter implements LLMProvider {
         if (fallbackProvider) {
           try {
             return await fallbackProvider.generate({
-              prompt: request.prompt
+              ...request,
+              model: undefined
             });
           } catch {
             // Continue trying remaining fallbacks

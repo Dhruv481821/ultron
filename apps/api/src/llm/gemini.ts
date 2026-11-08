@@ -13,6 +13,10 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 interface GeminiPart {
   text?: string;
+  inlineData?: {
+    mimeType: string;
+    data: string;
+  };
 }
 
 interface GeminiCandidate {
@@ -62,11 +66,24 @@ export function createGeminiProvider(config: AppConfig): LLMProvider {
       }
 
       const endpoint = `https://${GEMINI_API_HOST}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const parts: GeminiPart[] = [{ text: request.prompt }];
+
+      if (request.images && request.images.length > 0) {
+        for (const img of request.images) {
+          parts.push({
+            inlineData: {
+              mimeType: img.mimeType,
+              data: img.data
+            }
+          });
+        }
+      }
+
       const body = {
         contents: [
           {
             role: 'user',
-            parts: [{ text: request.prompt }]
+            parts
           }
         ],
         generationConfig: {

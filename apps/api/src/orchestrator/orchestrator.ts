@@ -19,9 +19,19 @@ import type { ToolCapabilityView } from '../tools/capability.js';
 /** Maximum allowed length for user input, in characters. */
 export const MAX_INPUT_LENGTH = 4000;
 
+const imageAttachmentSchema = z.object({
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+  data: z
+    .string()
+    .min(1, 'image data must not be empty')
+    .max(7 * 1024 * 1024, 'image base64 data must not exceed 7MB'),
+  name: z.string().max(256).optional()
+});
+
 const chatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
-  content: z.string().max(MAX_INPUT_LENGTH)
+  content: z.string().max(MAX_INPUT_LENGTH),
+  images: z.array(imageAttachmentSchema).max(5).optional()
 });
 
 const inputSchema = z.object({
@@ -31,7 +41,8 @@ const inputSchema = z.object({
     .max(MAX_INPUT_LENGTH, `input must not exceed ${MAX_INPUT_LENGTH.toString()} characters`)
     .refine((s) => s.trim().length > 0, 'input must not be whitespace only'),
   history: z.array(chatMessageSchema).max(20).optional(),
-  model: z.string().max(128).optional()
+  model: z.string().max(128).optional(),
+  images: z.array(imageAttachmentSchema).max(5).optional()
 });
 
 // ---------------------------------------------------------------------------
@@ -221,9 +232,11 @@ export function createOrchestrator(
       let generated;
 
       try {
-        generated = await provider.generate(
-          parsed.data.model !== undefined ? { prompt, model: parsed.data.model } : { prompt }
-        );
+        generated = await provider.generate({
+          prompt,
+          ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
+          ...(parsed.data.images !== undefined ? { images: parsed.data.images } : {})
+        });
       } catch (error) {
         if (error instanceof LLMProviderError) {
           throw new OrchestrationError(error.code, error.message);

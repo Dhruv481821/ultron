@@ -361,4 +361,136 @@ describe('Remote Cloud Model Adapters (ADR-038)', () => {
       expect(cfg.allowRemoteLlm).toBe(true);
     });
   });
+
+  // -------------------------------------------------------------------------
+  // 5. Multimodal Vision & Image Ingestion (ADR-039)
+  // -------------------------------------------------------------------------
+  describe('5. Multimodal Vision & Image Ingestion (ADR-039)', () => {
+    const fakeImage = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      name: 'screenshot.png'
+    };
+
+    it('Google Gemini formats images into inlineData parts with mimeType and base64', async () => {
+      let capturedBody: any = null;
+
+      global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body || '{}'));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: 'Vision analysis of UI screenshot.' }],
+                  role: 'model'
+                },
+                finishReason: 'STOP'
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      });
+
+      const provider = createGeminiProvider(baseConfig);
+      const res = await provider.generate({
+        prompt: 'Inspect this terminal error.',
+        images: [fakeImage]
+      });
+
+      expect(res.text).toBe('Vision analysis of UI screenshot.');
+      expect(capturedBody.contents[0].parts).toHaveLength(2);
+      expect(capturedBody.contents[0].parts[0]).toEqual({ text: 'Inspect this terminal error.' });
+      expect(capturedBody.contents[0].parts[1]).toEqual({
+        inlineData: {
+          mimeType: 'image/png',
+          data: fakeImage.data
+        }
+      });
+    });
+
+    it('Anthropic Claude formats images into image content blocks', async () => {
+      let capturedBody: any = null;
+
+      global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body || '{}'));
+        return new Response(
+          JSON.stringify({
+            id: 'msg-123',
+            model: 'claude-3-5-sonnet-20241022',
+            content: [{ type: 'text', text: 'Claude vision report: stack trace on line 42.' }]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      });
+
+      const provider = createAnthropicProvider(baseConfig);
+      const res = await provider.generate({
+        prompt: 'Analyze this stack trace screenshot.',
+        images: [fakeImage]
+      });
+
+      expect(res.text).toBe('Claude vision report: stack trace on line 42.');
+      const userContent = capturedBody.messages[0].content;
+      expect(Array.isArray(userContent)).toBe(true);
+      expect(userContent).toHaveLength(2);
+      expect(userContent[0]).toEqual({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: 'image/png',
+          data: fakeImage.data
+        }
+      });
+      expect(userContent[1]).toEqual({
+        type: 'text',
+        text: 'Analyze this stack trace screenshot.'
+      });
+    });
+
+    it('OpenAI formats images into image_url content parts', async () => {
+      let capturedBody: any = null;
+
+      global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body || '{}'));
+        return new Response(
+          JSON.stringify({
+            id: 'chatcmpl-123',
+            model: 'gpt-4o',
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: 'OpenAI vision report: Architecture diagram shows microservices.'
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      });
+
+      const provider = createOpenAIProvider(baseConfig);
+      const res = await provider.generate({
+        prompt: 'Inspect this architecture diagram.',
+        images: [fakeImage]
+      });
+
+      expect(res.text).toBe('OpenAI vision report: Architecture diagram shows microservices.');
+      const userContent = capturedBody.messages[0].content;
+      expect(Array.isArray(userContent)).toBe(true);
+      expect(userContent).toHaveLength(2);
+      expect(userContent[0]).toEqual({
+        type: 'text',
+        text: 'Inspect this architecture diagram.'
+      });
+      expect(userContent[1]).toEqual({
+        type: 'image_url',
+        image_url: {
+          url: `data:image/png;base64,${fakeImage.data}`
+        }
+      });
+    });
+  });
 });

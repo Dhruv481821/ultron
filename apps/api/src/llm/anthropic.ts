@@ -15,6 +15,11 @@ export const ANTHROPIC_VERSION = '2023-06-01';
 interface AnthropicContentBlock {
   type: string;
   text?: string;
+  source?: {
+    type: 'base64';
+    media_type: string;
+    data: string;
+  };
 }
 
 interface AnthropicResponse {
@@ -57,13 +62,33 @@ export function createAnthropicProvider(config: AppConfig): LLMProvider {
       }
 
       const endpoint = `https://${ANTHROPIC_API_HOST}/v1/messages`;
+      let content: string | AnthropicContentBlock[] = request.prompt;
+      if (request.images && request.images.length > 0) {
+        const blocks: AnthropicContentBlock[] = [];
+        for (const img of request.images) {
+          blocks.push({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: img.mimeType,
+              data: img.data
+            }
+          });
+        }
+        blocks.push({
+          type: 'text',
+          text: request.prompt
+        });
+        content = blocks;
+      }
+
       const body = {
         model,
         max_tokens: 4096,
         messages: [
           {
             role: 'user',
-            content: request.prompt
+            content
           }
         ]
       };

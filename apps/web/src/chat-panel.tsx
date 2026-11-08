@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   ActiveModelOption,
   ChatMessage,
+  ImageAttachment,
   LLMProvidersStatusResponse,
   OrchestrateRequest,
   OrchestrateResponse
@@ -13,6 +14,7 @@ interface Message {
   sender: 'user' | 'assistant';
   timestamp: string;
   text: string;
+  images?: ImageAttachment[];
   response?: OrchestrateResponse;
 }
 
@@ -44,9 +46,11 @@ export function ChatPanel({
   const [feedback, setFeedback] = useState<Record<string, 'up' | 'down'>>({});
   const [availableModels, setAvailableModels] = useState<ActiveModelOption[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('');
+  const [attachedImages, setAttachedImages] = useState<ImageAttachment[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fetch('/api/v1/llm/providers')
@@ -76,15 +80,75 @@ export function ChatPanel({
     }
   }, [initialPrompt]);
 
+  const handleFiles = (files: FileList | File[]) => {
+    const list = Array.from(files);
+    const validMimes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+    for (const file of list) {
+      if (!file.type.startsWith('image/')) continue;
+      if (!validMimes.includes(file.type)) {
+        setError(`Unsupported image type: ${file.type}. Allowed: PNG, JPEG, WebP, GIF.`);
+        continue;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setError(`Image "${file.name}" exceeds maximum allowed size (5MB).`);
+        continue;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const result = e.target?.result as string;
+        if (!result) return;
+        const commaIdx = result.indexOf(',');
+        const base64Data = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
+
+        setAttachedImages((prev) => {
+          if (prev.length >= 5) return prev;
+          return [
+            ...prev,
+            {
+              mimeType: file.type as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif',
+              data: base64Data,
+              name: file.name
+            }
+          ];
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item && item.type.indexOf('image') !== -1) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+
+    if (imageFiles.length > 0) {
+      handleFiles(imageFiles);
+    }
+  };
+
   const handleSubmit = async (textToSend: string) => {
     const trimmed = textToSend.trim();
-    if (!trimmed || loading) return;
+    if ((!trimmed && attachedImages.length === 0) || loading) return;
+
+    const currentImages = attachedImages.length > 0 ? [...attachedImages] : undefined;
+    setAttachedImages([]);
 
     const userMsg: Message = {
       id: `user-${Date.now()}`,
       sender: 'user',
       timestamp: new Date().toLocaleTimeString(),
-      text: trimmed
+      text: trimmed || (currentImages ? '[Image attached]' : ''),
+      ...(currentImages ? { images: currentImages } : {})
     };
 
     setMessages((prev) => [...prev, userMsg]);
@@ -100,13 +164,15 @@ export function ChatPanel({
       .slice(-10)
       .map((m) => ({
         role: m.sender === 'user' ? 'user' : 'assistant',
-        content: m.text
+        content: m.text,
+        ...(m.images ? { images: m.images } : {})
       }));
 
     const body: OrchestrateRequest = {
-      input: trimmed,
+      input: trimmed || 'Inspect the attached image.',
       history,
-      ...(selectedModel ? { model: selectedModel } : {})
+      ...(selectedModel ? { model: selectedModel } : {}),
+      ...(currentImages ? { images: currentImages } : {})
     };
 
     try {
@@ -168,6 +234,22 @@ export function ChatPanel({
             <div key={msg.id} className={`ultron-message-row ${msg.sender}-row`}>
               {msg.sender === 'user' ? (
                 <div className="ultron-user-bubble">
+                  {msg.images && msg.images.length > 0 && (
+                    <div className="user-message-images">
+                      {msg.images.map((img, idx) => (
+                        <img
+                          key={idx}
+                          src={`data:${img.mimeType};base64,${img.data}`}
+                          alt={img.name ?? 'Attached image'}
+                          className="user-bubble-image"
+                          onClick={() =>
+                            window.open(`data:${img.mimeType};base64,${img.data}`, '_blank')
+                          }
+                          title="Click to view full size"
+                        />
+                      ))}
+                    </div>
+                  )}
                   <div className="message-content">{msg.text}</div>
                 </div>
               ) : (
@@ -285,6 +367,29 @@ export function ChatPanel({
       {/* Modern Floating Bottom Input Bar */}
       <div className="ultron-floating-input-wrapper">
         <div className="ultron-floating-input-box">
+          {/* Image Preview Strip */}
+          {attachedImages.length > 0 && (
+            <div className="attached-images-preview-bar">
+              {attachedImages.map((img, idx) => (
+                <div key={idx} className="image-preview-thumbnail">
+                  <img
+                    src={`data:${img.mimeType};base64,${img.data}`}
+                    alt={img.name ?? `attachment-${idx}`}
+                  />
+                  <button
+                    type="button"
+                    className="remove-img-btn"
+                    onClick={() => setAttachedImages((prev) => prev.filter((_, i) => i !== idx))}
+                    title="Remove attachment"
+                  >
+                    ×
+                  </button>
+                  {img.name && <span className="preview-filename">{img.name}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={1}
@@ -292,7 +397,7 @@ export function ChatPanel({
             placeholder={
               isEmergencyStopped
                 ? 'Emergency stop active - tool actions are blocked...'
-                : 'Ask anything... (Ask ULTRON to calculate, analyze workspace, manage tasks...)'
+                : 'Ask anything... (Paste screenshots with Ctrl+V, attach images, or ask ULTRON to calculate/plan...)'
             }
             value={input}
             onChange={(e) => {
@@ -301,11 +406,32 @@ export function ChatPanel({
               e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={loading}
           />
 
           <div className="ultron-input-toolbar">
             <div className="toolbar-left">
+              <input
+                type="file"
+                ref={fileInputRef}
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                style={{ display: 'none' }}
+                multiple
+                onChange={(e) => {
+                  if (e.target.files) void handleFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="toolbar-btn attach-image-btn"
+                title="Attach image or screenshot (PNG, JPEG, WebP, GIF)"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <span className="btn-icon">📎</span>
+                <span>Attach</span>
+              </button>
               <button
                 type="button"
                 className="toolbar-btn add-context-btn"
@@ -349,7 +475,7 @@ export function ChatPanel({
                 type="button"
                 className="ultron-send-btn"
                 onClick={() => void handleSubmit(input)}
-                disabled={loading || !input.trim()}
+                disabled={loading || (!input.trim() && attachedImages.length === 0)}
                 title="Send message"
               >
                 <span>Send →</span>

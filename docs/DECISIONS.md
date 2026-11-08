@@ -640,3 +640,48 @@ Status terms: **Accepted** is binding until superseded; **Provisional** requires
    - **HTTPS Enforcement**: Requests are strictly confined to official HTTPS hosts (`generativelanguage.googleapis.com`, `api.anthropic.com`, `api.openai.com`). Cleartext HTTP is prohibited.
    - **Bounded Memory Safety**: Inbound streams are bounded by `MAX_RESPONSE_BYTES` (1 MiB), cancelling streams exceeding the threshold to prevent denial-of-service memory exhaustion.
    - **Execution Timeouts**: Every network call is guarded by an `AbortController` bounded by `ULTRON_LLM_TIMEOUT_MS`.
+
+## ADR-039: Multimodal Vision & Document Ingestion Architecture - Accepted
+
+**Status:** Accepted on 2026-11-08.
+
+**Context:** Following ADR-038 (Sovereign Remote Cloud Model Adapters), frontier models (Google Gemini 1.5/2.0, Anthropic Claude 3.5 Sonnet, OpenAI GPT-4o) and local multimodal vision models (e.g. LLaVA, MiniCPM-V) offer robust visual and document analysis. The user requires the ability to provide visual context—terminal error screenshots, UI mockups, system architecture diagrams, and workspace document scans—directly to ULTRON without synthetic redaction or loss of fidelity. Concurrently, memory bounds, MIME validation, and fail-closed consent must protect against unbounded memory allocation, malicious file formats, and unconsented data egress.
+
+**Decision:**
+
+1. **Multimodal Payload Contracts (`@ultron/contracts`):**
+   - Define `ImageAttachment` schema and contract:
+     - `mimeType`: Strictly enum `['image/png', 'image/jpeg', 'image/webp', 'image/gif']`.
+     - `data`: Base64-encoded string bounded to a maximum of 7 MiB (~5 MiB binary payload).
+     - `name`: Optional display file name bounded to 256 characters.
+   - Update `ChatMessage`, `OrchestrateRequest`, and `GenerateRequest` with optional `images?: ImageAttachment[]`.
+
+2. **Provider-Specific Vision Serialization:**
+   - **Google Gemini API (`apps/api/src/llm/gemini.ts`)**:
+     - Serializes attachments into Gemini `inlineData` part objects:
+       `{ inlineData: { mimeType: img.mimeType, data: img.data } }`.
+     - Combines textual prompt and images into a single `user` turn.
+   - **Anthropic Claude (`apps/api/src/llm/anthropic.ts`)**:
+     - Serializes attachments into Claude message content blocks:
+       `{ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.data } }`.
+     - Preserves block ordering: images precede or accompany user instructions.
+   - **OpenAI (`apps/api/src/llm/openai.ts`)**:
+     - Serializes attachments into OpenAI multimodal content parts:
+       `{ type: 'image_url', image_url: { url: 'data:' + img.mimeType + ';base64,' + img.data } }`.
+     - Combines with `{ type: 'text', text: prompt }`.
+   - **Local Ollama (`apps/api/src/llm/ollama.ts`)**:
+     - Passes raw base64 strings in the `images: string[]` property of the user chat message for compatible vision models (`llava`, `bakllava`, `minicpm-v`).
+
+3. **Security Invariants & Memory Bounds:**
+   - **Fail-Closed Consent**: Remote cloud image transmission strictly respects `ULTRON_ALLOW_REMOTE_LLM=true`.
+   - **Payload Limits**: Max 5 images per request, max 7 MiB base64 per image, preventing Node process memory exhaustion.
+   - **Strict MIME Whitelisting**: Only verifiable image formats (`png`, `jpeg`, `webp`, `gif`) are parsed. Executable binaries and SVG scripts are rejected with HTTP 400.
+
+4. **Web UI Direct Attachment & Clipboard Paste (`apps/web`):**
+   - Image picker button (`📎`) and direct drag-and-drop support.
+   - `onPaste` clipboard integration on the chat prompt input to instantly paste screenshots (`Ctrl+V`).
+   - Image preview chips with delete button and thumbnail rendering.
+   - User message bubble rendering of thumbnail previews with click-to-expand.
+
+5. **Web Desktop Notifications for Approvals:**
+   - When actions enter the Approvals Queue (`pendingCount > 0`) or an Emergency Stop occurs, trigger native browser/OS notifications (`Notification.requestPermission()`).

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EmergencyStopStatus, PendingInvocationList, Task } from '@ultron/contracts';
 import { StatusPanel } from './status-panel.js';
 import { EmergencyStopControl } from './emergency-stop-control.js';
@@ -33,6 +33,10 @@ export function App() {
   const [conversationKey, setConversationKey] = useState(0);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
+  const [notificationPermission, setNotificationPermission] = useState<string>(
+    typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
+  const prevPendingRef = useRef(0);
 
   useEffect(() => {
     const fetchPending = async () => {
@@ -41,6 +45,19 @@ export function App() {
         if (res.ok) {
           const data = (await res.json()) as PendingInvocationList;
           const pending = data.invocations.filter((i) => i.status === 'pending').length;
+          if (pending > prevPendingRef.current && pending > 0) {
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification('ULTRON: Approval Required', {
+                  body: `${pending} action(s) require owner authorization (Yellow/Red gate).`,
+                  tag: 'ultron-approval'
+                });
+              } catch {
+                // Ignore notification construction errors in sandboxed contexts
+              }
+            }
+          }
+          prevPendingRef.current = pending;
           setPendingCount(pending);
         }
       } catch {
@@ -52,6 +69,16 @@ export function App() {
     const interval = setInterval(() => void fetchPending(), 4000);
     return () => clearInterval(interval);
   }, [activeTab]);
+
+  const handleToggleNotifications = async () => {
+    if (typeof Notification === 'undefined') return;
+    try {
+      const perm = await Notification.requestPermission();
+      setNotificationPermission(perm);
+    } catch {
+      // Ignore
+    }
+  };
 
   const isStopped = emergencyStatus?.stopped ?? false;
 
@@ -120,6 +147,23 @@ export function App() {
 
           {/* Emergency Stop Switch */}
           <EmergencyStopControl onStatusChange={setEmergencyStatus} />
+
+          {/* Desktop Notifications Toggle */}
+          {typeof Notification !== 'undefined' && (
+            <button
+              type="button"
+              className={`notify-bell-btn ${notificationPermission === 'granted' ? 'active' : ''}`}
+              onClick={() => void handleToggleNotifications()}
+              title={
+                notificationPermission === 'granted'
+                  ? 'Desktop notifications active for approvals'
+                  : 'Enable desktop notifications for approvals'
+              }
+            >
+              <span>{notificationPermission === 'granted' ? '🔔' : '🔕'}</span>
+              <span>{notificationPermission === 'granted' ? 'Alerts On' : 'Enable Alerts'}</span>
+            </button>
+          )}
 
           {/* Inspector Drawer Toggle */}
           <button
