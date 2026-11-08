@@ -641,14 +641,22 @@ export function ChatPanel({
         }
 
         // Mode 2: In Active Command HUD mode
-        const cleanCommand =
-          activeText
-            .replace(
-              /\b(?:hey\s+|hi\s+|ok\s+|hello\s+)?(?:ultron|ultra\s*on|ultra|all\s*tron|alltron|altron|altran|ultran|oltron|eltron|ul\s*tron|electron)\b/i,
-              ''
-            )
-            .replace(/^[,\s.!?:;-]+/, '')
-            .trim() || activeText;
+        // Check if user spoke a wake word variant and extract actual command remainder
+        const wakeCheckActive = checkWakeWord(activeText);
+        let cleanCommand = '';
+        if (wakeCheckActive.detected) {
+          cleanCommand = wakeCheckActive.command;
+        } else {
+          cleanCommand = activeText.trim();
+        }
+
+        // If the user only said "Ultron" or wake word with no actual command, do NOT populate input or submit!
+        if (!cleanCommand) {
+          setLiveTranscript('');
+          setInput('');
+          return;
+        }
+
         setLiveTranscript(cleanCommand);
 
         if (final.trim()) {
@@ -659,7 +667,7 @@ export function ChatPanel({
             textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
           }
 
-          if (autoSendVoice && finalClean) {
+          if (autoSendVoice && finalClean.length >= 2) {
             if (autoSendTimerRef.current) clearTimeout(autoSendTimerRef.current);
             autoSendTimerRef.current = setTimeout(() => {
               stopListening();
@@ -879,6 +887,18 @@ export function ChatPanel({
     const trimmed = textToSend.trim();
     if ((!trimmed && attachedImages.length === 0) || loading) {
       isSubmittingRef.current = false;
+      return;
+    }
+
+    // Safety guard: If the input is only the wake word ("Ultron", "Hey Ultron"), do not submit to chat!
+    const wakeCheck = checkWakeWord(trimmed);
+    if (wakeCheck.detected && !wakeCheck.command && (!attachedImages || attachedImages.length === 0)) {
+      isSubmittingRef.current = false;
+      speakResponse('Yes sir, how can I help you?');
+      setIsListening(true);
+      isListeningRef.current = true;
+      setInput('');
+      setLiveTranscript('');
       return;
     }
 

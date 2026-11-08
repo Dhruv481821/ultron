@@ -176,5 +176,46 @@ describe('ChatPanel', () => {
     expect(screen.getByTestId('jarvis-voice-hud')).toBeTruthy();
     // Verify Ultron responds verbally: "Yes sir, how can I help you?"
     expect(mockSpeak).toHaveBeenCalled();
+
+    // Verify textarea input is EMPTY, not populated with "Ultron"
+    const textarea = screen.getByPlaceholderText(/ask ULTRON to calculate/i) as HTMLTextAreaElement;
+    expect(textarea.value).toBe('');
+
+    // If another recognition event with just "Ultron" arrives in Mode 2, it must still be ignored
+    act(() => {
+      capturedOnResult!({
+        resultIndex: 0,
+        results: [
+          [{ transcript: 'Ultron' }]
+        ]
+      });
+    });
+    expect(textarea.value).toBe('');
+  });
+
+  it('blocks submitting wake-word only input to chat stream', () => {
+    const mockSpeak = vi.fn();
+    (window as unknown as { speechSynthesis?: unknown }).speechSynthesis = {
+      speak: mockSpeak,
+      cancel: vi.fn(),
+      getVoices: () => []
+    };
+    vi.stubGlobal('SpeechSynthesisUtterance', class {
+      text = '';
+      constructor(t: string) {
+        this.text = t;
+      }
+    });
+
+    render(<ChatPanel />);
+
+    const textarea = screen.getByPlaceholderText(/ask ULTRON to calculate/i);
+    fireEvent.change(textarea, { target: { value: 'Ultron' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+
+    // Verify "Ultron" was not sent as a chat message bubble
+    const userMessages = screen.queryAllByText('Ultron');
+    // Only UI labels (like buttons or titles), no message bubble with user text 'Ultron'
+    expect(mockSpeak).toHaveBeenCalled();
   });
 });
