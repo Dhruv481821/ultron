@@ -74,9 +74,23 @@ export function ChatPanel({
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [attachedImages, setAttachedImages] = useState<ImageAttachment[]>([]);
 
+  // Voice Command & Speech Synthesis States (JARVIS Mode)
+  const [isListening, setIsListening] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(() => {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return localStorage.getItem('ultron_voice_output') !== 'false';
+    }
+    return true;
+  });
+  const [autoSendVoice, setAutoSendVoice] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
+  const autoSendTimerRef = useRef<any>(null);
 
   // Persist messages in localStorage on every state change
   useEffect(() => {
@@ -270,7 +284,241 @@ export function ChatPanel({
     }
   };
 
+  function cleanTextForSpeech(text: string): string {
+    if (!text) return '';
+    // Strip code blocks
+    let clean = text.replace(/```[\s\S]*?```/g, 'Code snippet provided in workspace.');
+    // Strip inline code backticks
+    clean = clean.replace(/`([^`]+)`/g, '$1');
+    // Strip markdown images and links
+    clean = clean.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
+    clean = clean.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+    // Strip markdown formatting symbols
+    clean = clean.replace(/[*_#~>]/g, '');
+    // Strip HTML tags
+    clean = clean.replace(/<[^>]+>/g, '');
+    clean = clean.trim();
+    // Keep first 2-3 sentences or ~350 characters for crisp JARVIS-style speech
+    if (clean.length > 350) {
+      const periodIdx = clean.indexOf('.', 200);
+      if (periodIdx !== -1 && periodIdx < 400) {
+        clean = clean.slice(0, periodIdx + 1);
+      } else {
+        clean = clean.slice(0, 320) + '...';
+      }
+    }
+    return clean;
+  }
+
+  const speakResponse = (text: string) => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      const clean = cleanTextForSpeech(text);
+      if (!clean) return;
+
+      const utterance = new SpeechSynthesisUtterance(clean);
+      utterance.rate = 1.05;
+      utterance.pitch = 0.95;
+
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const bestVoice =
+        voices.find(
+          (v) =>
+            v.lang.startsWith('en') &&
+            (v.name.toLowerCase().includes('uk') ||
+              v.name.toLowerCase().includes('british') ||
+              v.name.toLowerCase().includes('natural') ||
+              v.name.toLowerCase().includes('david') ||
+              v.name.toLowerCase().includes('george'))
+        ) || voices.find((v) => v.lang.startsWith('en'));
+
+      if (bestVoice) {
+        utterance.voice = bestVoice;
+      }
+
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = () => setIsSpeaking(false);
+
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setIsSpeaking(false);
+    }
+  };
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setIsSpeaking(false);
+  };
+
+  const getSpeechRecognitionClass = () => {
+    if (typeof window === 'undefined') return null;
+    const win = window as unknown as Record<string, unknown>;
+    const glob = globalThis as unknown as Record<string, unknown>;
+    return (
+      win.SpeechRecognition ||
+      win.webkitSpeechRecognition ||
+      glob.SpeechRecognition ||
+      glob.webkitSpeechRecognition ||
+      null
+    );
+  };
+
+  const startListening = () => {
+    const SpeechRecClass = getSpeechRecognitionClass() as
+      | { new (): any }
+      | null;
+
+    if (!SpeechRecClass) {
+      setError(
+        'Voice recognition is not supported in this browser. Please use Google Chrome, Microsoft Edge, or Safari.'
+      );
+      return;
+    }
+
+    stopSpeaking();
+    setError(null);
+
+    try {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort();
+      }
+
+      const recognition = new SpeechRecClass();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        setLiveTranscript('');
+      };
+
+      recognition.onresult = (event: any) => {
+        let interim = '';
+        let final = '';
+
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const item = event.results[i];
+          if (item.isFinal) {
+            final += item[0].transcript;
+          } else {
+            interim += item[0].transcript;
+          }
+        }
+
+        const activeText = (final || interim).trim();
+        setLiveTranscript(activeText);
+
+        if (final.trim()) {
+          const finalClean = final.trim();
+          setInput(finalClean);
+          if (textareaRef.current) {
+            textareaRef.current.style.height = 'auto';
+            textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
+          }
+
+          if (autoSendVoice) {
+            if (autoSendTimerRef.current) clearTimeout(autoSendTimerRef.current);
+            autoSendTimerRef.current = setTimeout(() => {
+              stopListening();
+              void handleSubmit(finalClean);
+            }, 1400);
+          }
+        } else if (interim.trim()) {
+          setInput(interim.trim());
+        }
+      };
+
+      recognition.onerror = (event: any) => {
+        if (event.error === 'not-allowed') {
+          setError(
+            'Microphone permission blocked. Please enable microphone permissions in your browser address bar.'
+          );
+        }
+        setIsListening(false);
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+      setLiveTranscript('');
+    } catch (err) {
+      console.error('Failed to start speech recognition:', err);
+      setIsListening(false);
+    }
+  };
+
+  const stopListening = () => {
+    if (autoSendTimerRef.current) {
+      clearTimeout(autoSendTimerRef.current);
+      autoSendTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    setIsListening(false);
+  };
+
+  const toggleVoiceOutput = () => {
+    setVoiceOutputEnabled((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem('ultron_voice_output', String(next));
+      }
+      if (!next) {
+        stopSpeaking();
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (isEmergencyStopped) {
+      stopListening();
+      stopSpeaking();
+    }
+  }, [isEmergencyStopped]);
+
+  const isListeningRef = useRef(false);
+  isListeningRef.current = isListening;
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'v' || e.key === 'V')) {
+        e.preventDefault();
+        if (isListeningRef.current) {
+          stopListening();
+        } else {
+          startListening();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      stopListening();
+      stopSpeaking();
+    };
+  }, []);
+
   const handleSubmit = async (textToSend: string) => {
+    stopSpeaking();
     const trimmed = textToSend.trim();
     if ((!trimmed && attachedImages.length === 0) || loading) return;
 
@@ -349,6 +597,9 @@ export function ChatPanel({
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
+      if (voiceOutputEnabled && assistantResponse.reply) {
+        speakResponse(assistantResponse.reply);
+      }
       void fetch('/api/v1/chat/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -568,7 +819,81 @@ export function ChatPanel({
 
       {/* Modern Floating Bottom Input Bar */}
       <div className="ultron-floating-input-wrapper">
-        <div className="ultron-floating-input-box">
+        <div className={`ultron-floating-input-box ${isListening ? 'listening-glow' : ''}`}>
+          {/* JARVIS Speaking Pill Indicator */}
+          {isSpeaking && (
+            <div className="jarvis-speaking-pill" data-testid="jarvis-speaking-pill">
+              <span className="speaking-wave">🔊</span>
+              <span className="speaking-text">ULTRON Speaking…</span>
+              <button
+                type="button"
+                className="speaking-stop-btn"
+                onClick={stopSpeaking}
+                title="Stop speech output"
+              >
+                ⏹ Stop Audio
+              </button>
+            </div>
+          )}
+
+          {/* JARVIS Voice Command Active HUD */}
+          {isListening && (
+            <div className="jarvis-voice-hud" data-testid="jarvis-voice-hud">
+              <div className="jarvis-hud-top">
+                <div className="jarvis-hud-badge">
+                  <span className="jarvis-arc-reactor-pulse" />
+                  <span className="jarvis-tag">ULTRON VOICE MATRIX</span>
+                  <span className="jarvis-status">LISTENING</span>
+                </div>
+                <div className="jarvis-soundwaves" title="Audio Soundwave Signal">
+                  <span className="wave-bar bar-1" />
+                  <span className="wave-bar bar-2" />
+                  <span className="wave-bar bar-3" />
+                  <span className="wave-bar bar-4" />
+                  <span className="wave-bar bar-5" />
+                </div>
+                <div className="jarvis-hud-actions">
+                  <label
+                    className="jarvis-autosend-toggle"
+                    title="Automatically dispatch command when you stop speaking"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoSendVoice}
+                      onChange={(e) => setAutoSendVoice(e.target.checked)}
+                    />
+                    <span>Auto-send on silence</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="jarvis-hud-btn send"
+                    onClick={() => {
+                      stopListening();
+                      if (input.trim()) void handleSubmit(input);
+                    }}
+                    disabled={!input.trim()}
+                    title="Send transcribed command"
+                  >
+                    Send Command ↵
+                  </button>
+                  <button
+                    type="button"
+                    className="jarvis-hud-btn stop"
+                    onClick={stopListening}
+                    title="Cancel voice listening"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              <div className="jarvis-hud-transcript">
+                {liveTranscript
+                  ? `"${liveTranscript}"`
+                  : 'Speak your command naturally (e.g. "Create a glowing card in index.html", "What is my name?")...'}
+              </div>
+            </div>
+          )}
+
           {/* Image Preview Strip */}
           {attachedImages.length > 0 && (
             <div className="attached-images-preview-bar">
@@ -645,6 +970,36 @@ export function ChatPanel({
               >
                 <span className="btn-icon">+</span>
                 <span>@workspace</span>
+              </button>
+              <button
+                type="button"
+                className={`toolbar-btn voice-mic-btn ${isListening ? 'listening-active' : ''}`}
+                aria-label={isListening ? 'Stop Voice Command' : 'Voice Command'}
+                title={
+                  isListening
+                    ? 'Stop Voice Command (Alt+V)'
+                    : 'Voice Command - Talk to Ultron (Alt+V)'
+                }
+                onClick={isListening ? stopListening : startListening}
+              >
+                <span className={`btn-icon ${isListening ? 'pulse-mic' : ''}`}>
+                  {isListening ? '🔴' : '🎙️'}
+                </span>
+                <span>{isListening ? 'Listening…' : 'Voice'}</span>
+              </button>
+              <button
+                type="button"
+                className={`toolbar-btn voice-tts-btn ${voiceOutputEnabled ? 'tts-active' : ''}`}
+                aria-label={voiceOutputEnabled ? 'Voice Output ON' : 'Voice Output OFF'}
+                title={
+                  voiceOutputEnabled
+                    ? 'Voice Output ON (Ultron speaks replies) - Click to Mute'
+                    : 'Voice Output Muted - Click to Enable Spoken Replies'
+                }
+                onClick={toggleVoiceOutput}
+              >
+                <span className="btn-icon">{voiceOutputEnabled ? '🔊' : '🔇'}</span>
+                <span className="tts-label">{voiceOutputEnabled ? 'Voice ON' : 'Voice OFF'}</span>
               </button>
               {availableModels.length > 0 ? (
                 <div className="model-select-wrapper" title="Choose AI Provider / Model">
