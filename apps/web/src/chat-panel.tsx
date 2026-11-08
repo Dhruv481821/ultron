@@ -24,12 +24,13 @@ interface Message {
 }
 
 interface Props {
-  conversationId?: string;
-  onSwitchToApprovals?: () => void;
-  isEmergencyStopped?: boolean;
-  initialPrompt?: string;
-  onClearInitialPrompt?: () => void;
-  onConversationUpdated?: () => void;
+  conversationId?: string | undefined;
+  onSwitchToApprovals?: (() => void) | undefined;
+  isEmergencyStopped?: boolean | undefined;
+  initialPrompt?: string | undefined;
+  onClearInitialPrompt?: (() => void) | undefined;
+  onConversationUpdated?: (() => void) | undefined;
+  onOpenStudio?: ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
 }
 
 const DEFAULT_WELCOME_MESSAGE: Message = {
@@ -45,7 +46,8 @@ export function ChatPanel({
   isEmergencyStopped,
   initialPrompt,
   onClearInitialPrompt,
-  onConversationUpdated
+  onConversationUpdated,
+  onOpenStudio
 }: Props) {
   const [messages, setMessages] = useState<Message[]>(() => {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -439,6 +441,7 @@ export function ChatPanel({
                             <HumanToolArgumentsCard
                               toolId={msg.response.toolInvocation.toolId}
                               args={msg.response.toolInvocation.arguments ?? {}}
+                              onOpenStudio={onOpenStudio}
                             />
                           )}
 
@@ -450,6 +453,8 @@ export function ChatPanel({
                               data={msg.response.toolResult?.data}
                               errorMessage={msg.response.toolResult?.errorMessage}
                               isSuccess={msg.response.toolResult?.success ?? true}
+                              args={msg.response.toolInvocation.arguments}
+                              onOpenStudio={onOpenStudio}
                             />
                           )}
 

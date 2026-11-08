@@ -113,6 +113,8 @@ import {
 } from './tools/browser-tool.js';
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { isProhibitedCommand } from './tools/shell.js';
 
 export interface UltronApp {
   app: FastifyInstance;
@@ -915,6 +917,129 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
           }
         });
       }
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Workspace Terminal Execution Endpoint
+  // ---------------------------------------------------------------------------
+
+  app.post<{ Body: { command?: string; cwd?: string } }>(
+    '/v1/workspace/terminal',
+    async (request, reply) => {
+      const rawCommand = request.body?.command;
+      if (!rawCommand || typeof rawCommand !== 'string' || !rawCommand.trim()) {
+        return reply.status(400).send({
+          error: {
+            code: 'validation_failed',
+            message: "Body must contain a non-empty 'command' string.",
+            requestId: request.id
+          }
+        });
+      }
+
+      const trimmed = rawCommand.trim();
+      const parts = trimmed.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [trimmed];
+      const binary = (parts[0] || '').replace(/^["']|["']$/g, '');
+      const args = parts.slice(1).map((p) => p.replace(/^["']|["']$/g, ''));
+
+      if (isProhibitedCommand(binary, args)) {
+        return reply.status(403).send({
+          error: {
+            code: 'prohibited_command',
+            message: `Command '${binary}' is blocked by security policy due to high-risk destructive patterns.`,
+            requestId: request.id
+          }
+        });
+      }
+
+      const userCwd = typeof request.body?.cwd === 'string' ? request.body.cwd : '';
+      const resolvedCwd = resolveWorkspacePath(config.workspaceDir, userCwd || '.');
+
+      const startMs = Date.now();
+      let stdout = '';
+      let stderr = '';
+
+      const isWindows = process.platform === 'win32';
+      const isCmdBuiltin =
+        isWindows &&
+        /^(dir|cls|copy|del|erase|md|mkdir|rd|rmdir|ren|rename|type|ver|vol)$/i.test(binary);
+      const spawnBin = isCmdBuiltin ? 'cmd.exe' : binary;
+      const spawnArgs = isCmdBuiltin ? ['/d', '/s', '/c', trimmed] : args;
+
+      return new Promise((resolveResult) => {
+        let child: ReturnType<typeof spawn>;
+        try {
+          child = spawn(spawnBin, spawnArgs, {
+            cwd: resolvedCwd,
+            shell: false,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe']
+          });
+        } catch (err) {
+          return resolveResult(
+            reply.status(200).send({
+              command: trimmed,
+              exitCode: -1,
+              stdout: '',
+              stderr: `Failed to execute '${binary}': ${err instanceof Error ? err.message : String(err)}`,
+              durationMs: Date.now() - startMs
+            })
+          );
+        }
+
+        const MAX_BYTES = 64 * 1024;
+        child.stdout?.on('data', (chunk: Buffer) => {
+          if (stdout.length < MAX_BYTES) {
+            stdout += chunk.toString('utf8').slice(0, MAX_BYTES - stdout.length);
+          }
+        });
+        child.stderr?.on('data', (chunk: Buffer) => {
+          if (stderr.length < MAX_BYTES) {
+            stderr += chunk.toString('utf8').slice(0, MAX_BYTES - stderr.length);
+          }
+        });
+
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          resolveResult(
+            reply.status(200).send({
+              command: trimmed,
+              exitCode: -1,
+              stdout,
+              stderr: `${stderr}\nExecution timed out after 15 seconds.`,
+              durationMs: Date.now() - startMs,
+              timedOut: true
+            })
+          );
+        }, 15_000);
+
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          resolveResult(
+            reply.status(200).send({
+              command: trimmed,
+              exitCode: -1,
+              stdout,
+              stderr: `Execution error: ${err.message}`,
+              durationMs: Date.now() - startMs
+            })
+          );
+        });
+
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          resolveResult(
+            reply.status(200).send({
+              command: trimmed,
+              exitCode: code ?? 0,
+              stdout,
+              stderr,
+              durationMs: Date.now() - startMs
+            })
+          );
+        });
+      });
     }
   );
 

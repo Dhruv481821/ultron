@@ -59,16 +59,239 @@ export function resolveCalendarUrl(htmlLink?: string, startStr?: string): string
   return 'https://calendar.google.com/calendar/r';
 }
 
+export function getFileIcon(filename: string): string {
+  const ext = filename.split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'html':
+    case 'htm':
+      return '🌐';
+    case 'css':
+      return '🎨';
+    case 'js':
+    case 'jsx':
+    case 'ts':
+    case 'tsx':
+      return '💻';
+    case 'json':
+      return '⚙️';
+    case 'md':
+      return '📝';
+    case 'py':
+      return '🐍';
+    case 'sh':
+      return '🐚';
+    default:
+      return '📄';
+  }
+}
+
+export function beautifyCode(raw: string, path = ''): string {
+  if (!raw) return '';
+  const ext = path.split('.').pop()?.toLowerCase();
+
+  // If already indented with linebreaks, keep as is
+  if (raw.includes('\n  ')) return raw;
+
+  // HTML & CSS formatting
+  if (
+    ext === 'html' ||
+    ext === 'htm' ||
+    ext === 'css' ||
+    raw.includes('<html') ||
+    raw.includes('<!DOCTYPE') ||
+    raw.includes('<style')
+  ) {
+    try {
+      const str = raw
+        .replace(/>\s*</g, '>\n<')
+        .replace(/\{\s*/g, ' {\n')
+        .replace(/;\s*/g, ';\n')
+        .replace(/\}\s*/g, '\n}\n');
+
+      const lines = str
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      let indent = 0;
+      const result: string[] = [];
+      const selfClosing =
+        /^(<meta|<link|<img|<br|<hr|<input|<col|<base|<area|<embed|<param|<source|<track|<wbr)/i;
+
+      for (const line of lines) {
+        if (line.startsWith('</') || line.startsWith('}')) {
+          indent = Math.max(0, indent - 1);
+        }
+        result.push('  '.repeat(indent) + line);
+        if (
+          (line.startsWith('<') &&
+            !line.startsWith('</') &&
+            !line.endsWith('/>') &&
+            !selfClosing.test(line) &&
+            !line.includes('</')) ||
+          line.endsWith('{')
+        ) {
+          indent++;
+        }
+      }
+      return result.join('\n');
+    } catch {
+      return raw;
+    }
+  }
+
+  // JSON formatting
+  if (ext === 'json') {
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+
+  return raw;
+}
+
+export function HumanCodeFileCard({
+  path,
+  content,
+  badge = 'Workspace Code File',
+  badgeClass = 'human-badge-blue',
+  onOpenStudio
+}: {
+  path: string;
+  content: string;
+  badge?: string | undefined;
+  badgeClass?: string | undefined;
+  onOpenStudio?: ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
+}) {
+  const isHtml =
+    path.toLowerCase().endsWith('.html') ||
+    path.toLowerCase().endsWith('.htm') ||
+    content.includes('<html') ||
+    content.includes('<!DOCTYPE') ||
+    content.includes('<style');
+
+  const [activeTab, setActiveTab] = React.useState<'code' | 'preview'>(() =>
+    isHtml ? 'preview' : 'code'
+  );
+  const [copied, setCopied] = React.useState(false);
+  const [previewKey, setPreviewKey] = React.useState(0);
+
+  const formatted = React.useMemo(() => beautifyCode(content, path), [content, path]);
+  const lines = React.useMemo(() => formatted.split('\n'), [formatted]);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(formatted);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="human-code-card">
+      <div className="human-code-header">
+        <div className="human-code-title-group">
+          <span className="human-code-icon">{getFileIcon(path)}</span>
+          <span className="human-code-path">{path || 'index.html'}</span>
+          <span className={`human-badge ${badgeClass}`}>{badge}</span>
+          <span className="human-code-lines-badge">{lines.length} lines</span>
+        </div>
+
+        <div className="human-code-actions">
+          {isHtml && (
+            <div className="human-code-tab-toggle">
+              <button
+                type="button"
+                className={`code-tab-btn ${activeTab === 'preview' ? 'active' : ''}`}
+                onClick={() => setActiveTab('preview')}
+                title="View live rendered page"
+              >
+                🌐 Live Preview
+              </button>
+              <button
+                type="button"
+                className={`code-tab-btn ${activeTab === 'code' ? 'active' : ''}`}
+                onClick={() => setActiveTab('code')}
+                title="View formatted source code"
+              >
+                💻 Code
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="human-code-action-btn"
+            onClick={handleCopy}
+            title="Copy code to clipboard"
+          >
+            {copied ? '✓ Copied' : '📋 Copy'}
+          </button>
+
+          {onOpenStudio && (
+            <button
+              type="button"
+              className="human-code-action-btn studio-btn"
+              onClick={() => onOpenStudio(path, content)}
+              title="Open full interactive Code Studio & Terminal"
+            >
+              🖥️ Open in Studio & Terminal ↗
+            </button>
+          )}
+        </div>
+      </div>
+
+      {activeTab === 'preview' && isHtml ? (
+        <div className="human-code-preview-container">
+          <div className="preview-toolbar">
+            <span className="preview-indicator">● Live Sandbox Rendered</span>
+            <button
+              type="button"
+              className="preview-reload-btn"
+              onClick={() => setPreviewKey((k) => k + 1)}
+              title="Reload preview"
+            >
+              🔄 Refresh
+            </button>
+          </div>
+          <iframe
+            key={previewKey}
+            srcDoc={content}
+            sandbox="allow-scripts"
+            title={`Preview of ${path}`}
+            className="human-code-iframe"
+          />
+        </div>
+      ) : (
+        <div className="human-code-editor-container">
+          <div className="code-line-numbers">
+            {lines.map((_, i) => (
+              <span key={i} className="line-num">
+                {i + 1}
+              </span>
+            ))}
+          </div>
+          <pre className="code-content-pre">
+            <code>{formatted}</code>
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Renders user-friendly, executive cards for proposed tool arguments
  * instead of raw JSON dumps.
  */
 export function HumanToolArgumentsCard({
   toolId,
-  args
+  args,
+  onOpenStudio
 }: {
   toolId: string;
   args: Record<string, unknown>;
+  onOpenStudio?: ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
 }) {
   if (toolId === 'calendar.create') {
     const summary = String(args['summary'] || 'Meeting');
@@ -198,6 +421,20 @@ export function HumanToolArgumentsCard({
     );
   }
 
+  if (toolId === 'file.write') {
+    const path = String(args['path'] || 'index.html');
+    const content = String(args['content'] || '');
+    return (
+      <HumanCodeFileCard
+        path={path}
+        content={content}
+        badge="Proposed Code File"
+        badgeClass="human-badge-yellow"
+        onOpenStudio={onOpenStudio}
+      />
+    );
+  }
+
   if (toolId === 'browser.open') {
     const url = String(args['url'] || '');
     return (
@@ -249,12 +486,16 @@ export function HumanToolResultCard({
   toolId,
   data,
   errorMessage,
-  isSuccess = true
+  isSuccess = true,
+  args,
+  onOpenStudio
 }: {
   toolId: string;
   data?: unknown;
   errorMessage?: string | undefined;
   isSuccess?: boolean | undefined;
+  args?: Record<string, unknown> | undefined;
+  onOpenStudio?: ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
 }) {
   if (!isSuccess || errorMessage) {
     return (
@@ -310,6 +551,20 @@ export function HumanToolResultCard({
   }
 
   const record = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+
+  if (toolId === 'file.write') {
+    const path = String(record['path'] || args?.['path'] || 'index.html');
+    const content = String(record['content'] || args?.['content'] || '');
+    return (
+      <HumanCodeFileCard
+        path={path}
+        content={content}
+        badge="✓ Written to Workspace"
+        badgeClass="human-badge-green"
+        onOpenStudio={onOpenStudio}
+      />
+    );
+  }
 
   if (toolId === 'calendar.create') {
     const summary = String(record['summary'] || 'Meeting');

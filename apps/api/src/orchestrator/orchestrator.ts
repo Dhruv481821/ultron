@@ -193,6 +193,14 @@ function formatToolExecutionReply(
   if (toolId === 'calendar.update') {
     return 'Understood sir, I will do it. The meeting details have been updated on your Google Calendar. Done.';
   }
+  if (toolId === 'file.write') {
+    const filePath = typeof args['path'] === 'string' ? args['path'] : 'file';
+    return `Understood sir, I will do it. File "${filePath}" has been written to the workspace. Done.`;
+  }
+  if (toolId === 'file.delete') {
+    const filePath = typeof args['path'] === 'string' ? args['path'] : 'file';
+    return `Understood sir, I will do it. File "${filePath}" has been removed from the workspace. Done.`;
+  }
   return 'The tool executed successfully.';
 }
 
@@ -416,7 +424,9 @@ export function createOrchestrator(
           permissions &&
           (invocation.toolId.startsWith('calendar.') ||
             invocation.toolId.startsWith('task.') ||
-            invocation.toolId.startsWith('memory.'))
+            invocation.toolId.startsWith('memory.') ||
+            invocation.toolId === 'file.write' ||
+            invocation.toolId === 'file.delete')
         ) {
           permissions.grant(invocation);
         }

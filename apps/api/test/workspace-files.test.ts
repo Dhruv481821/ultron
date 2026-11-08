@@ -86,4 +86,45 @@ describe('Workspace File Endpoints', () => {
     });
     expect(readAfterDelete.statusCode).toBe(404);
   });
+
+  it('runs bounded commands in workspace terminal endpoint and blocks prohibited commands', async () => {
+    ultron = makeApp();
+
+    // 1. Run a valid command (node -e "console.log('hello terminal')")
+    const validRes = await ultron.app.inject({
+      method: 'POST',
+      url: '/v1/workspace/terminal',
+      payload: {
+        command: 'node -e "console.log(\'hello terminal\')"'
+      }
+    });
+
+    expect(validRes.statusCode).toBe(200);
+    const body = validRes.json();
+    expect(body.exitCode).toBe(0);
+    expect(body.stdout).toContain('hello terminal');
+
+    // 2. Prohibited command is blocked by security policy with 403
+    const blockedRes = await ultron.app.inject({
+      method: 'POST',
+      url: '/v1/workspace/terminal',
+      payload: {
+        command: 'rm -rf /'
+      }
+    });
+
+    expect(blockedRes.statusCode).toBe(403);
+    expect(blockedRes.json().error.code).toBe('prohibited_command');
+
+    // 3. Empty command returns 400 validation error
+    const emptyRes = await ultron.app.inject({
+      method: 'POST',
+      url: '/v1/workspace/terminal',
+      payload: {
+        command: '   '
+      }
+    });
+
+    expect(emptyRes.statusCode).toBe(400);
+  });
 });

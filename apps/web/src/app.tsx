@@ -10,12 +10,22 @@ import { MemoryPanel } from './memory-panel.js';
 import { WorkspacePanel } from './workspace-panel.js';
 import { PlanPanel } from './plan-panel.js';
 import { IntegrationsPanel } from './integrations-panel.js';
+import { CodeStudioPanel } from './code-studio-panel.js';
 
 type Tab =
-  'chat' | 'plans' | 'approvals' | 'tasks' | 'workspace' | 'memory' | 'audit' | 'integrations';
+  | 'chat'
+  | 'studio'
+  | 'plans'
+  | 'approvals'
+  | 'tasks'
+  | 'workspace'
+  | 'memory'
+  | 'audit'
+  | 'integrations';
 
 const TAB_LABELS: Record<Tab, string> = {
   chat: 'Chat & Planning',
+  studio: 'Code Studio & Live Preview',
   plans: 'Multi-Step Plans',
   approvals: 'Approvals Queue',
   tasks: 'Task Management',
@@ -45,6 +55,10 @@ export function App() {
     return 'default';
   });
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [studioFile, setStudioFile] = useState<{
+    path?: string | undefined;
+    content?: string | undefined;
+  } | null>(null);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
   const [notificationPermission, setNotificationPermission] = useState<string>(
@@ -281,6 +295,23 @@ export function App() {
                   <span className="project-active-indicator" title="Sandbox Connected">●</span>
                 </div>
               </div>
+
+              <div
+                className={`project-list-item ${activeTab === 'studio' ? 'active' : ''}`}
+                onClick={() => setActiveTab('studio')}
+                title="Open Code Studio, Terminal & Live Preview"
+              >
+                <div className="project-item-top">
+                  <span className="project-icon">⚡</span>
+                  <div className="project-texts">
+                    <span className="project-title">Code Studio & Terminal</span>
+                    <span className="project-tag">Live Preview Playground</span>
+                  </div>
+                  {activeTab === 'studio' && (
+                    <span className="project-active-indicator" title="Active">●</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="sidebar-section-divider" />
@@ -353,7 +384,21 @@ export function App() {
               isEmergencyStopped={isStopped}
               initialPrompt={initialPrompt}
               onClearInitialPrompt={() => setInitialPrompt('')}
+              onOpenStudio={(filePath, content) => {
+                setStudioFile({ path: filePath, content });
+                setActiveTab('studio');
+              }}
             />
+          )}
+
+          {activeTab === 'studio' && (
+            <div className="panel-tab-wrapper">
+              <CodeStudioPanel
+                initialPath={studioFile?.path}
+                initialContent={studioFile?.content}
+                onSendToChat={handleSendFileToChat}
+              />
+            </div>
           )}
 
           {activeTab === 'plans' && (
@@ -404,7 +449,7 @@ export function App() {
           <aside className="ultron-right-sidebar">
             <div className="subsystems-sidebar-header">
               <span className="subsystems-header-label">SUBSYSTEMS</span>
-              <span className="subsystems-count-badge">8 Modules</span>
+              <span className="subsystems-count-badge">9 Modules</span>
             </div>
 
             <nav className="ultron-sidebar-nav" aria-label="Main Subsystems">
@@ -415,6 +460,15 @@ export function App() {
               >
                 <span className="item-icon">💬</span>
                 <span className="item-label">Chat & Planning</span>
+              </button>
+
+              <button
+                type="button"
+                className={`sidebar-nav-item ${activeTab === 'studio' ? 'active' : ''}`}
+                onClick={() => setActiveTab('studio')}
+              >
+                <span className="item-icon">⚡</span>
+                <span className="item-label">Code Studio & Terminal</span>
               </button>
 
               <button
