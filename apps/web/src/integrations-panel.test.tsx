@@ -435,4 +435,52 @@ describe('IntegrationsPanel Component (Target 3 & ADR-034)', () => {
       expect(screen.getByText('John Connor')).toBeTruthy();
     });
   });
+
+  it('connects to Sandbox Mock account when Connect Sandbox button is clicked', async () => {
+    let sandboxConnected = false;
+    vi.spyOn(global, 'fetch').mockImplementation(async (url, options) => {
+      const urlStr = String(url);
+      const method = options?.method ?? 'GET';
+      if (urlStr.includes('/v1/auth/google/sandbox') && method === 'POST') {
+        sandboxConnected = true;
+        return {
+          ok: true,
+          json: async () => ({ success: true, email: 'developer@sandbox.local' })
+        } as Response;
+      }
+      if (urlStr.includes('/v1/auth/google/status')) {
+        return {
+          ok: true,
+          json: async () =>
+            sandboxConnected
+              ? { connected: true, isMock: true, email: 'developer@sandbox.local' }
+              : { connected: false, configured: false }
+        } as Response;
+      }
+      if (
+        urlStr.includes('/v1/routines') ||
+        urlStr.includes('/v1/schedules') ||
+        urlStr.includes('/v1/content/drafts') ||
+        urlStr.includes('/v1/clients')
+      ) {
+        return {
+          ok: true,
+          json: async () => ({ routines: [], schedules: [], drafts: [], clients: [] })
+        } as Response;
+      }
+      return { ok: false } as Response;
+    });
+
+    render(<IntegrationsPanel apiBaseUrl="http://localhost:3000" apiToken="test-token" />);
+
+    const sandboxBtn = await screen.findByRole('button', { name: /Connect Sandbox/i });
+    expect(sandboxBtn).toBeTruthy();
+
+    fireEvent.click(sandboxBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/● Sandbox Connected/i)).toBeTruthy();
+      expect(screen.getByText(/developer@sandbox.local/i)).toBeTruthy();
+    });
+  });
 });

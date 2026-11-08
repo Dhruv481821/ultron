@@ -88,4 +88,18 @@ describe('Phase 6b: Google OAuth 2.0 PKCE & Encrypted Token Vault', () => {
       })
     ).rejects.toThrow(/Invalid or expired OAuth state/);
   });
+
+  it('connects a local mock / sandbox account instantly for offline testing', async () => {
+    const { oauth } = setupOAuthService();
+
+    const connectResult = await oauth.connectMock('developer@sandbox.local');
+    expect(connectResult.success).toBe(true);
+    expect(connectResult.email).toBe('developer@sandbox.local');
+
+    const status = await oauth.getStatus();
+    expect(status.connected).toBe(true);
+    expect(status.isMock).toBe(true);
+    expect(status.email).toBe('developer@sandbox.local');
+    expect(status.scopes).toEqual(LEAST_PRIVILEGE_SCOPES);
+  });
 });

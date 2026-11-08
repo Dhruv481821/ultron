@@ -96,7 +96,11 @@ import {
   createToolSystem,
   resolveWorkspacePath,
   type PendingInvocationRecord,
-  type BrowserToolDependencies
+  type BrowserToolDependencies,
+  type EmailProvider,
+  type CalendarProvider,
+  MockEmailProvider,
+  MockCalendarProvider
 } from './tools/index.js';
 import { CliDockerExecutor, BrowserSupervisor, type DockerExecutor } from './browser/index.js';
 import { runBrowserStartupSelfChecks } from './browser/self-check.js';
@@ -145,6 +149,10 @@ export interface AppDependencies {
   browser?: BrowserToolDependencies | undefined;
   /** Optional DockerExecutor collaborator (used by tests to inject fake docker). */
   docker?: DockerExecutor | undefined;
+  /** Optional email provider for Phase 6 email tools. Defaults to mock provider. */
+  emailProvider?: EmailProvider | undefined;
+  /** Optional calendar provider for Phase 7 calendar tools. Defaults to mock provider. */
+  calendarProvider?: CalendarProvider | undefined;
 }
 
 const VERIFICATION_FAILED: AuditChainVerificationResult = Object.freeze({
@@ -403,11 +411,16 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     throw error;
   }
 
+  const emailProvider = dependencies.emailProvider ?? new MockEmailProvider();
+  const calendarProvider = dependencies.calendarProvider ?? new MockCalendarProvider();
+
   const toolSystem = createToolSystem(database.db, config.workspaceDir, {
     approvalTtlMs: config.approvalTtlMs,
     auditKey,
     tasks,
     browser: dependencies.browser,
+    emailProvider,
+    calendarProvider,
     memoryWriter: (content, type) => {
       const lower = content.toLowerCase();
       // Auto-supersede previous conflicting statements (e.g. name update)
@@ -1766,6 +1779,10 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
 
   app.get('/v1/auth/google/status', async () => {
     return await googleOAuth.getStatus();
+  });
+
+  app.post('/v1/auth/google/sandbox', async () => {
+    return await googleOAuth.connectMock();
   });
 
   app.post('/v1/auth/google/revoke', async () => {

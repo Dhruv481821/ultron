@@ -132,11 +132,38 @@ export class GoogleOAuthService {
     };
   }
 
+  /**
+   * Connect a local mock / sandbox account for offline evaluation without Google Cloud credentials.
+   */
+  async connectMock(
+    email = 'developer@sandbox.local'
+  ): Promise<{ success: boolean; scopes: string[]; email: string }> {
+    await this.tokenVault.saveTokens('google', {
+      accessToken: 'mock-access-token-' + randomBytes(16).toString('hex'),
+      refreshToken: 'mock-refresh-token-' + randomBytes(16).toString('hex'),
+      expiresAtMs: Date.now() + 30 * 24 * 3600 * 1000,
+      scopes: LEAST_PRIVILEGE_SCOPES
+    });
+
+    return {
+      success: true,
+      scopes: LEAST_PRIVILEGE_SCOPES,
+      email
+    };
+  }
+
   async isConnected(): Promise<boolean> {
     return await this.tokenVault.isConnected('google');
   }
 
-  async getStatus(): Promise<{ connected: boolean; configured: boolean; scopes: string[] }> {
+  async getStatus(): Promise<{
+    connected: boolean;
+    configured: boolean;
+    scopes: string[];
+    email?: string | undefined;
+    isMock?: boolean | undefined;
+    expiresAt?: string | undefined;
+  }> {
     const tokens = await this.tokenVault.loadTokens('google');
     const configured = Boolean(
       this.config.clientId &&
@@ -144,10 +171,18 @@ export class GoogleOAuthService {
         this.config.clientSecret &&
         this.config.clientSecret !== 'local-secret'
     );
+    const isMock = Boolean(tokens && tokens.accessToken.startsWith('mock-'));
     return {
       connected: tokens !== null,
-      configured,
-      scopes: tokens ? tokens.scopes : []
+      configured: configured || isMock,
+      scopes: tokens ? tokens.scopes : [],
+      ...(tokens
+        ? {
+            email: isMock ? 'developer@sandbox.local' : 'user@workspace.google.com',
+            expiresAt: new Date(tokens.expiresAtMs).toISOString(),
+            isMock
+          }
+        : {})
     };
   }
 

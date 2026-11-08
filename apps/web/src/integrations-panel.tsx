@@ -20,6 +20,7 @@ export interface IntegrationsPanelProps {
 interface GoogleAuthStatus {
   connected: boolean;
   configured?: boolean;
+  isMock?: boolean;
   email?: string;
   scopes?: string[];
   expiresAt?: string;
@@ -194,6 +195,29 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
 
       if (!res.ok) throw new Error(`Failed to revoke token: ${res.statusText}`);
       setGoogleStatus({ connected: false });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleConnectSandbox = async () => {
+    try {
+      setError(null);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiToken) {
+        headers['Authorization'] = `Bearer ${apiToken}`;
+      }
+
+      const res = await fetch(`${apiBaseUrl}/v1/auth/google/sandbox`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({})
+      });
+
+      if (!res.ok) {
+        throw new Error(`Failed to activate Sandbox Mock mode: ${res.statusText}`);
+      }
+      await fetchAllData();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -579,7 +603,11 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
             <span
               className={`integration-badge ${googleStatus?.connected ? 'badge-connected' : 'badge-disconnected'}`}
             >
-              {googleStatus?.connected ? '● Connected' : '○ Not Linked'}
+              {googleStatus?.connected
+                ? googleStatus.isMock
+                  ? '● Sandbox Connected'
+                  : '● Connected'
+                : '○ Not Linked'}
             </span>
           </div>
 
@@ -593,12 +621,23 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
               <div className="connected-details">
                 <div className="detail-row">
                   <span className="detail-label">Account:</span>
-                  <span className="detail-value">{googleStatus.email || 'Authorized User'}</span>
+                  <span className="detail-value">
+                    {googleStatus.email || 'Authorized User'}
+                    {googleStatus.isMock && ' (Offline Sandbox)'}
+                  </span>
                 </div>
                 <div className="detail-row">
                   <span className="detail-label">Vault Storage:</span>
                   <span className="detail-value highlight">AES-256-GCM Encrypted</span>
                 </div>
+                {googleStatus.isMock && (
+                  <div className="detail-row">
+                    <span className="detail-label">Mode:</span>
+                    <span className="detail-value" style={{ color: '#38bdf8' }}>
+                      Mock / Sandbox (Calendar &amp; Email Tools Active)
+                    </span>
+                  </div>
+                )}
                 {googleStatus.expiresAt && (
                   <div className="detail-row">
                     <span className="detail-label">Token Expiry:</span>
@@ -613,19 +652,36 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
                     className="danger-outline-btn"
                     onClick={() => void handleRevokeGoogle()}
                   >
-                    Disconnect & Wipe Vault Tokens
+                    Disconnect &amp; Wipe Vault Tokens
                   </button>
                 </div>
               </div>
             ) : (
               <div className="disconnected-details">
-                <div className="card-actions">
+                <div className="card-actions" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="primary-action-btn"
                     onClick={() => void handleStartGoogleOAuth()}
                   >
                     🔗 Connect Google Workspace
+                  </button>
+                  <button
+                    type="button"
+                    className="sandbox-connect-btn"
+                    style={{
+                      background: 'rgba(56, 189, 248, 0.15)',
+                      border: '1px solid rgba(56, 189, 248, 0.4)',
+                      color: '#38bdf8',
+                      padding: '0.5rem 0.9rem',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      fontWeight: 500,
+                      fontSize: '0.875rem'
+                    }}
+                    onClick={() => void handleConnectSandbox()}
+                  >
+                    🧪 Connect Sandbox (1-Click Offline Test)
                   </button>
                 </div>
 
@@ -634,7 +690,7 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
                     className="oauth-setup-notice"
                     style={{
                       marginTop: '0.85rem',
-                      padding: '0.65rem 0.85rem',
+                      padding: '0.75rem 0.95rem',
                       background: 'rgba(56, 189, 248, 0.08)',
                       borderRadius: '8px',
                       border: '1px solid rgba(56, 189, 248, 0.25)',
@@ -643,18 +699,23 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
                       lineHeight: '1.45'
                     }}
                   >
-                    ℹ️ <strong>Google Cloud Credentials Required:</strong> To enable real Calendar &amp; Gmail sync, add your{' '}
-                    <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> to{' '}
-                    <code>.env</code> from{' '}
-                    <a
-                      href="https://console.cloud.google.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ color: '#38bdf8' }}
-                    >
-                      Google Cloud Console
-                    </a>{' '}
-                    (Web application with redirect URI <code>http://localhost:5173/auth/callback</code>).
+                    <div style={{ color: '#f1f5f9', fontWeight: 600, marginBottom: '0.35rem' }}>
+                      ℹ️ Google Cloud Setup Guide (or use 1-Click Sandbox above):
+                    </div>
+                    <div>
+                      To link a real Google account:
+                      <ol style={{ margin: '0.35rem 0 0.5rem 1.2rem', padding: 0 }}>
+                        <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>Google Cloud Console &rarr; Credentials</a>.</li>
+                        <li>Create a project &amp; configure OAuth consent screen (External / add your email as test user).</li>
+                        <li>Click <strong>Create Credentials &rarr; OAuth client ID</strong> (Application type: <em>Web application</em>).</li>
+                        <li>Add Authorized redirect URI: <code>http://localhost:5173/auth/callback</code>.</li>
+                        <li>Copy Client ID &amp; Secret into your <code>.env</code> file:</li>
+                      </ol>
+                      <pre style={{ background: '#090d16', padding: '0.4rem 0.6rem', borderRadius: '4px', color: '#38bdf8', margin: '0.2rem 0', fontFamily: 'monospace', fontSize: '0.8rem' }}>
+GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-your-secret
+                      </pre>
+                    </div>
                   </div>
                 )}
 
