@@ -83,7 +83,7 @@ function buildToolsPreamble(tools: ReadonlyArray<ToolCapability>): string {
     '- Tasks: When the user asks to create, list, or update tasks (e.g., "create a task...", "what tasks are open?", "mark task X as done"), propose the appropriate task tool (task.create, task.list, task.update).\n' +
     '- Files: When the user asks to inspect, read, write, or delete workspace files, propose file.listDirectory, file.read, file.write, or file.delete.\n' +
     '- Math and System: Propose math.calculate for calculations, system.dateTime for current time, and system.info for system specifications.\n' +
-    `- Calendar & Scheduling: Current date is ${new Date().toISOString().slice(0, 10)}. When listing or creating calendar appointments (calendar.list, calendar.create), formulate timestamps relative to today (${new Date().toISOString().slice(0, 10)}).\n\n` +
+    `- Calendar & Scheduling: Current date is ${new Date().toISOString().slice(0, 10)}. When listing or creating calendar appointments (calendar.list, calendar.create), formulate timestamps relative to today (${new Date().toISOString().slice(0, 10)}). When asked to set a meeting and an alarm, calendar.create automatically sets both the event and the reminder alert. Output ONLY one calendar.create tool proposal.\n\n` +
     'To invoke a tool, respond with ONLY a single JSON object in exactly this shape, ' +
     'and nothing else - no explanation, no markdown code fence, no extra text before or after it:\n' +
     '{"proposalId": "<a short unique id you invent>", "toolId": "<the exact tool id above>", "arguments": { ... }}\n\n' +

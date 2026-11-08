@@ -83,6 +83,12 @@ export function App() {
   const isStopped = emergencyStatus?.stopped ?? false;
 
   const handleNewConversation = () => {
+    try {
+      localStorage.removeItem('ultron_chat_messages_v1');
+    } catch {
+      // ignore
+    }
+    void fetch('/api/v1/chat/messages', { method: 'DELETE' }).catch(() => undefined);
     setConversationKey((prev) => prev + 1);
     setInitialPrompt('');
     setActiveTab('chat');

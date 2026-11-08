@@ -69,29 +69,66 @@ const toolProposalSchema = z
 /**
  * Parse a possible ToolProposal from model output.
  *
- * Returns undefined when the model response is ordinary text or malformed
- * JSON. A parsed proposal is still UNTRUSTED and must pass ProposalValidator
- * before it can reach ToolRunner.
+ * Robustly parses single JSON proposals, markdown-fenced JSON (```json ... ```),
+ * multiple concatenated JSON blocks on separate lines, and JSON with surrounding text.
+ * Returns undefined when the model response is ordinary text without any valid proposal.
+ * A parsed proposal is still UNTRUSTED and must pass ProposalValidator before it can reach ToolRunner.
  */
 function parseToolProposal(text: string): ToolProposal | undefined {
-  const trimmed = text.trim();
+  let cleaned = text.trim();
 
-  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
-    return undefined;
+  // Strip markdown code fences if wrapped in ```json or ```
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   }
 
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    const result = toolProposalSchema.safeParse(parsed);
-
-    if (!result.success) {
-      return undefined;
+  // 1. Direct parse attempt for clean single JSON
+  if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+    try {
+      const parsed: unknown = JSON.parse(cleaned);
+      const result = toolProposalSchema.safeParse(parsed);
+      if (result.success) {
+        return result.data;
+      }
+    } catch {
+      // Multiple JSON objects or malformed boundary; fall through to bracket depth scan
     }
-
-    return result.data;
-  } catch {
-    return undefined;
   }
+
+  // 2. Scan for valid JSON object blocks { ... }
+  // This extracts proposals even when the LLM outputs multiple JSON objects on separate lines
+  // (e.g. calendar.create followed by system.dateTime) or embeds the JSON proposal in prose.
+  let depth = 0;
+  let startIndex = -1;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const char = cleaned[i];
+    if (char === '{') {
+      if (depth === 0) {
+        startIndex = i;
+      }
+      depth++;
+    } else if (char === '}') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && startIndex !== -1) {
+          const candidate = cleaned.slice(startIndex, i + 1);
+          try {
+            const parsed: unknown = JSON.parse(candidate);
+            const result = toolProposalSchema.safeParse(parsed);
+            if (result.success) {
+              return result.data;
+            }
+          } catch {
+            // Continue scanning for next candidate block
+          }
+          startIndex = -1;
+        }
+      }
+    }
+  }
+
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------

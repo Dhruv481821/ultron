@@ -488,4 +488,57 @@ describe('ULTRON API foundation', () => {
       expect(afterForgetList.json().items.length).toBe(0);
     });
   });
+
+  describe('chat history persistence endpoints', () => {
+    it('persists and retrieves chat messages across sessions', async () => {
+      const app = start();
+
+      const postUser = await app.app.inject({
+        method: 'POST',
+        url: '/v1/chat/messages',
+        payload: {
+          id: 'msg-1',
+          sender: 'user',
+          timestamp: '12:00:00',
+          text: 'Set a meeting for tomorrow'
+        }
+      });
+      expect(postUser.statusCode).toBe(200);
+
+      const postAssistant = await app.app.inject({
+        method: 'POST',
+        url: '/v1/chat/messages',
+        payload: {
+          id: 'msg-2',
+          sender: 'assistant',
+          timestamp: '12:00:05',
+          text: 'Understood sir, I will do it.',
+          response: { outcome: 'tool_executed' }
+        }
+      });
+      expect(postAssistant.statusCode).toBe(200);
+
+      const getRes = await app.app.inject({
+        method: 'GET',
+        url: '/v1/chat/messages'
+      });
+      expect(getRes.statusCode).toBe(200);
+      const data = getRes.json() as { messages: Array<{ id: string; text: string }> };
+      expect(data.messages).toHaveLength(2);
+      expect(data.messages[0]?.text).toBe('Set a meeting for tomorrow');
+      expect(data.messages[1]?.text).toBe('Understood sir, I will do it.');
+
+      const delRes = await app.app.inject({
+        method: 'DELETE',
+        url: '/v1/chat/messages'
+      });
+      expect(delRes.statusCode).toBe(200);
+
+      const emptyRes = await app.app.inject({
+        method: 'GET',
+        url: '/v1/chat/messages'
+      });
+      expect(emptyRes.json().messages).toHaveLength(0);
+    });
+  });
 });

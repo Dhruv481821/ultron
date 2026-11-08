@@ -332,6 +332,24 @@ describe('createOrchestrator — tool proposal detection', () => {
     expect(result).not.toHaveProperty('toolInvocation');
   });
 
+  it('extracts a valid tool proposal when model outputs multiple JSON objects on separate lines', async () => {
+    const rawMultiJson =
+      '{"proposalId": "12345", "toolId": "calendar.create", "arguments": {"summary": "Meeting with client", "start": "2026-11-09T10:00:00", "end": "2026-11-09T11:00:00"}}\n' +
+      '{"proposalId": "67890", "toolId": "system.dateTime", "arguments": {}}';
+
+    const orchestrator = createOrchestrator(
+      makeSuccessProvider(rawMultiJson, 'test-model')
+    );
+
+    const result = await orchestrator.handle({
+      input: 'set a meeting'
+    });
+
+    expect(result.toolInvocation).toBeDefined();
+    expect(result.toolInvocation?.toolId).toBe('calendar.create');
+    expect(result.toolInvocation?.arguments['summary']).toBe('Meeting with client');
+  });
+
   it('treats JSON with unexpected fields as ordinary text', async () => {
     const response = JSON.stringify({
       proposalId: 'proposal-1',

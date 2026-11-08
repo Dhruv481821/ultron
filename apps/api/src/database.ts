@@ -557,6 +557,21 @@ export const CLIENT_CRM_SCHEMA_SQL = `
     ON client_interactions (client_id, recorded_at DESC);
 `;
 
+export const CHAT_HISTORY_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    id TEXT PRIMARY KEY NOT NULL,
+    conversation_id TEXT NOT NULL,
+    sender TEXT NOT NULL CHECK (sender IN ('user', 'assistant')),
+    timestamp TEXT NOT NULL,
+    text TEXT NOT NULL,
+    response_json TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation
+    ON chat_messages (conversation_id, created_at ASC);
+`;
+
 // Migrations applied after the foundation, in order.
 const subsequentMigrations: ReadonlyArray<Migration> = [
   {
@@ -660,6 +675,10 @@ const subsequentMigrations: ReadonlyArray<Migration> = [
   {
     id: '013-client-crm',
     sql: CLIENT_CRM_SCHEMA_SQL
+  },
+  {
+    id: '014-chat-history',
+    sql: CHAT_HISTORY_SCHEMA_SQL
   }
 ];
 

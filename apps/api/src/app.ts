@@ -1809,6 +1809,90 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     return { revoked };
   });
 
+  /* Persistent Chat History Endpoints */
+  app.get<{ Querystring: { conversationId?: string } }>(
+    '/v1/chat/messages',
+    async (request) => {
+      const convId = request.query?.conversationId || 'default';
+      const rows = database.db
+        .prepare(
+          'SELECT id, conversation_id, sender, timestamp, text, response_json, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY created_at ASC'
+        )
+        .all(convId) as Array<{
+        id: string;
+        conversation_id: string;
+        sender: string;
+        timestamp: string;
+        text: string;
+        response_json: string | null;
+        created_at: string;
+      }>;
+
+      return {
+        messages: rows.map((r) => ({
+          id: r.id,
+          conversationId: r.conversation_id,
+          sender: r.sender as 'user' | 'assistant',
+          timestamp: r.timestamp,
+          text: r.text,
+          ...(r.response_json ? { response: JSON.parse(r.response_json) } : {})
+        }))
+      };
+    }
+  );
+
+  app.post<{
+    Body: {
+      id?: string;
+      conversationId?: string;
+      sender: 'user' | 'assistant';
+      timestamp: string;
+      text: string;
+      response?: Record<string, unknown>;
+    };
+  }>('/v1/chat/messages', async (request, reply) => {
+    const { id, conversationId, sender, timestamp, text, response } = request.body ?? {};
+    if (!text || !sender) {
+      return reply.status(400).send({
+        error: {
+          code: 'validation_failed',
+          message: "'text' and 'sender' are required fields.",
+          requestId: request.id
+        }
+      });
+    }
+
+    const msgId = id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const convId = conversationId || 'default';
+    const responseJson = response ? JSON.stringify(response) : null;
+    const createdAt = new Date().toISOString();
+
+    database.db
+      .prepare(
+        `INSERT INTO chat_messages (id, conversation_id, sender, timestamp, text, response_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           text = excluded.text,
+           response_json = excluded.response_json`
+      )
+      .run(msgId, convId, sender, timestamp || new Date().toLocaleTimeString(), text, responseJson, createdAt);
+
+    return { success: true, id: msgId };
+  });
+
+  app.delete<{ Querystring: { conversationId?: string } }>(
+    '/v1/chat/messages',
+    async (request) => {
+      const convId = request.query?.conversationId;
+      if (convId) {
+        database.db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(convId);
+      } else {
+        database.db.prepare('DELETE FROM chat_messages').run();
+      }
+      return { success: true };
+    }
+  );
+
   /* Invocations waiting for an owner decision: what the owner reviews. */
   app.get('/v1/approvals', async (): Promise<PendingInvocationList> => ({
     invocations: toolSystem.approvals.list().map(toPendingInvocation)

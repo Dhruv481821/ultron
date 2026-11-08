@@ -30,20 +30,40 @@ interface Props {
   onClearInitialPrompt?: () => void;
 }
 
+const DEFAULT_WELCOME_MESSAGE: Message = {
+  id: 'welcome',
+  sender: 'assistant',
+  timestamp: new Date().toLocaleTimeString(),
+  text: 'Hello. I am ULTRON, your local-first personal assistant. How can I assist you with planning, calculation, or workspace analysis today?'
+};
+
+const CHAT_STORAGE_KEY = 'ultron_chat_messages_v1';
+
+function loadInitialMessages(): Message[] {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return [DEFAULT_WELCOME_MESSAGE];
+  }
+  try {
+    const saved = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved) as Message[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [DEFAULT_WELCOME_MESSAGE];
+}
+
 export function ChatPanel({
   onSwitchToApprovals,
   isEmergencyStopped,
   initialPrompt,
   onClearInitialPrompt
 }: Props) {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      sender: 'assistant',
-      timestamp: new Date().toLocaleTimeString(),
-      text: 'Hello. I am ULTRON, your local-first personal assistant. How can I assist you with planning, calculation, or workspace analysis today?'
-    }
-  ]);
+  const [messages, setMessages] = useState<Message[]>(loadInitialMessages);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +76,32 @@ export function ChatPanel({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Persist messages in localStorage on every state change
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+    } catch {
+      // ignore quota exceeded
+    }
+  }, [messages]);
+
+  // Hydrate from backend SQLite memory on mount if fresh
+  useEffect(() => {
+    fetch('/api/v1/chat/messages')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { messages?: Message[] } | null) => {
+        if (data?.messages && Array.isArray(data.messages) && data.messages.length > 0) {
+          setMessages((current) => {
+            if (current.length === 1 && current[0]?.id === 'welcome') {
+              return data.messages!;
+            }
+            return current;
+          });
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     fetch('/api/v1/llm/providers')
@@ -223,6 +269,12 @@ export function ChatPanel({
     };
 
     setMessages((prev) => [...prev, userMsg]);
+    void fetch('/api/v1/chat/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(userMsg)
+    }).catch(() => undefined);
+
     setInput('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
@@ -270,6 +322,11 @@ export function ChatPanel({
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
+      void fetch('/api/v1/chat/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(assistantMsg)
+      }).catch(() => undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to communicate with assistant');
     } finally {
