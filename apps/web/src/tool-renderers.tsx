@@ -747,6 +747,63 @@ export function HumanToolResultCard({
     );
   }
 
+  if (toolId === 'antigravity.open') {
+    const target = String(record['targetPath'] || args?.['targetPath'] || 'Current Workspace');
+    const msg = String(record['message'] || 'Google Antigravity IDE opened successfully.');
+    return (
+      <div className="human-card-generic">
+        <div className="human-card-header">
+          <span className="human-card-title">🚀 Google Antigravity IDE</span>
+          <span className="human-badge human-badge-blue">✓ Launched</span>
+        </div>
+        <div className="human-card-rows">
+          <div className="human-card-row">
+            <span className="human-row-label">Workspace:</span>
+            <span className="human-row-value"><code>{target}</code></span>
+          </div>
+          <div className="human-card-row">
+            <span className="human-row-label">Status:</span>
+            <span className="human-row-value">{msg}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (toolId === 'antigravity.command') {
+    const cmd = String(record['command'] || args?.['command'] || '');
+    const msg = String(record['message'] || 'Command delivered to Antigravity.');
+    const out = String(record['output'] || '');
+    return (
+      <div className="human-card-generic">
+        <div className="human-card-header">
+          <span className="human-card-title">🚀 Antigravity Agent Command</span>
+          <span className="human-badge human-badge-green">✓ Dispatched</span>
+        </div>
+        <div className="human-card-rows">
+          {cmd && (
+            <div className="human-card-row">
+              <span className="human-row-label">Command:</span>
+              <span className="human-row-value" style={{ fontWeight: 600, color: '#38bdf8' }}>
+                "{cmd}"
+              </span>
+            </div>
+          )}
+          <div className="human-card-row">
+            <span className="human-row-label">Status:</span>
+            <span className="human-row-value">{msg}</span>
+          </div>
+          {out && out !== 'Command accepted by Antigravity.' && (
+            <div className="human-card-row">
+              <span className="human-row-label">Response:</span>
+              <span className="human-row-value">{out}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // Generic summary card
   const entries = Object.entries(record);
   if (entries.length === 0 && (typeof data === 'string' || typeof data === 'number')) {

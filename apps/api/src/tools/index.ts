@@ -156,6 +156,14 @@ import {
   createSystemInfoToolDefinition,
   systemInfoToolImplementation
 } from './sysinfo.js';
+import {
+  ANTIGRAVITY_OPEN_TOOL_ID,
+  ANTIGRAVITY_COMMAND_TOOL_ID,
+  createAntigravityOpenToolDefinition,
+  createAntigravityCommandToolDefinition,
+  createAntigravityOpenImplementation,
+  createAntigravityCommandImplementation
+} from './antigravity.js';
 
 export { type AuditService } from './audit.js';
 export { type PermissionGateway } from './approval.js';
@@ -222,6 +230,14 @@ export {
   type MemoryRemover,
   type MemoryLister
 } from './memory-tools.js';
+export {
+  ANTIGRAVITY_OPEN_TOOL_ID,
+  ANTIGRAVITY_COMMAND_TOOL_ID,
+  createAntigravityOpenToolDefinition,
+  createAntigravityCommandToolDefinition,
+  createAntigravityOpenImplementation,
+  createAntigravityCommandImplementation
+} from './antigravity.js';
 export {
   BROWSER_TOOL_ID,
   browserOpenToolDefinition,
@@ -328,6 +344,8 @@ export function createToolSystem(
   registry.register(createCrmClientUpdateToolDefinition());
   registry.register(createCrmExportContactsToolDefinition());
   registry.register(createCrmMassOutreachToolDefinition());
+  registry.register(createAntigravityOpenToolDefinition());
+  registry.register(createAntigravityCommandToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -454,6 +472,14 @@ export function createToolSystem(
   runner.registerImplementation(
     CRM_CLIENT_UPDATE_TOOL_ID,
     createCrmClientUpdateToolImplementation(pendingDatabase)
+  );
+  runner.registerImplementation(
+    ANTIGRAVITY_OPEN_TOOL_ID,
+    createAntigravityOpenImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    ANTIGRAVITY_COMMAND_TOOL_ID,
+    createAntigravityCommandImplementation()
   );
 
   if (options.tasks) {
