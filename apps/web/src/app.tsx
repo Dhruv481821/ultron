@@ -25,18 +25,50 @@ const TAB_LABELS: Record<Tab, string> = {
   integrations: 'Integrations & Routines'
 };
 
+interface ConversationSummary {
+  id: string;
+  title: string;
+  startedAt?: string;
+  updatedAt?: string;
+  messageCount?: number;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<Tab>('chat');
   const [emergencyStatus, setEmergencyStatus] = useState<EmergencyStopStatus | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [initialPrompt, setInitialPrompt] = useState<string>('');
-  const [conversationKey, setConversationKey] = useState(0);
+  const [conversationId, setConversationId] = useState<string>(() => {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return localStorage.getItem('ultron_active_conv_id') || 'default';
+    }
+    return 'default';
+  });
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
   const [notificationPermission, setNotificationPermission] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
   );
   const prevPendingRef = useRef(0);
+
+  const fetchConversations = async () => {
+    try {
+      const res = await fetch('/api/v1/chat/conversations');
+      if (res.ok) {
+        const data = (await res.json()) as { conversations: ConversationSummary[] };
+        if (data?.conversations && Array.isArray(data.conversations)) {
+          setConversations(data.conversations);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void fetchConversations();
+  }, []);
 
   useEffect(() => {
     const fetchPending = async () => {
@@ -83,15 +115,43 @@ export function App() {
   const isStopped = emergencyStatus?.stopped ?? false;
 
   const handleNewConversation = () => {
+    const newId = `conv-${Date.now()}`;
+    setConversationId(newId);
     try {
-      localStorage.removeItem('ultron_chat_messages_v1');
+      localStorage.setItem('ultron_active_conv_id', newId);
     } catch {
       // ignore
     }
-    void fetch('/api/v1/chat/messages', { method: 'DELETE' }).catch(() => undefined);
-    setConversationKey((prev) => prev + 1);
     setInitialPrompt('');
     setActiveTab('chat');
+  };
+
+  const handleSelectConversation = (id: string) => {
+    setConversationId(id);
+    try {
+      localStorage.setItem('ultron_active_conv_id', id);
+    } catch {
+      // ignore
+    }
+    setActiveTab('chat');
+  };
+
+  const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.removeItem(`ultron_chat_messages_v1_${id}`);
+      }
+      await fetch(`/api/v1/chat/messages?conversationId=${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      setConversations((prev) => prev.filter((c) => c.id !== id));
+      if (conversationId === id) {
+        handleNewConversation();
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const handleExecuteTask = (task: Task) => {
@@ -189,23 +249,23 @@ export function App() {
         {/* Left Sidebar (Projects, New Conversation, Settings) */}
         {leftSidebarOpen && (
           <aside className="ultron-left-sidebar">
-            {/* New Conversation Button */}
+            {/* New chat Button (ChatGPT Style) */}
             <div className="sidebar-action-header">
               <button
                 type="button"
                 className="ultron-new-conv-btn"
                 onClick={handleNewConversation}
-                title="Start a fresh chat and planning session"
+                title="Start a new chat"
               >
-                <span className="btn-plus">+</span>
-                <span>New Conversation</span>
+                <span className="btn-plus">✎</span>
+                <span>New chat</span>
               </button>
             </div>
 
             <div className="sidebar-section-divider" />
 
-            {/* Projects & Workspace Section */}
-            <div className="sidebar-section-label">Projects & Workspace</div>
+            {/* Projects Section */}
+            <div className="sidebar-section-label">Projects</div>
             <div className="sidebar-projects-list">
               <div
                 className={`project-list-item ${activeTab === 'workspace' ? 'active' : ''}`}
@@ -225,18 +285,46 @@ export function App() {
 
             <div className="sidebar-section-divider" />
 
-            {/* Active Session Section */}
-            <div className="sidebar-section-label">Chat Session</div>
-            <div className="sidebar-projects-list">
-              <button
-                type="button"
-                className={`sidebar-nav-item ${activeTab === 'chat' ? 'active' : ''}`}
-                onClick={() => setActiveTab('chat')}
-                title="Switch to active chat conversation"
-              >
-                <span className="item-icon">💬</span>
-                <span className="item-label">Current Conversation</span>
-              </button>
+            {/* Recents Section (ChatGPT Chat History) */}
+            <div className="sidebar-section-label">Recents</div>
+            <div className="sidebar-chat-history-list">
+              {/* If current conversation is not yet in saved list, show it at top */}
+              {!conversations.some((c) => c.id === conversationId) && (
+                <div
+                  className={`chat-history-item ${activeTab === 'chat' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('chat')}
+                >
+                  <span className="chat-item-icon">💬</span>
+                  <span className="chat-item-title">Current conversation</span>
+                </div>
+              )}
+
+              {conversations.map((conv) => {
+                const isActive = conversationId === conv.id && activeTab === 'chat';
+                return (
+                  <div
+                    key={conv.id}
+                    className={`chat-history-item ${isActive ? 'active' : ''}`}
+                    onClick={() => handleSelectConversation(conv.id)}
+                    title={conv.title}
+                  >
+                    <span className="chat-item-icon">💬</span>
+                    <span className="chat-item-title">{conv.title}</span>
+                    <button
+                      type="button"
+                      className="chat-item-delete-btn"
+                      onClick={(e) => void handleDeleteConversation(conv.id, e)}
+                      title="Delete conversation"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+
+              {conversations.length === 0 && !conversations.some((c) => c.id === conversationId) && (
+                <div className="empty-history-text">No past conversations</div>
+              )}
             </div>
 
             {/* Sidebar Footer with Settings at the bottom */}
@@ -258,7 +346,9 @@ export function App() {
         <main className="ultron-center-canvas">
           {activeTab === 'chat' && (
             <ChatPanel
-              key={conversationKey}
+              key={conversationId}
+              conversationId={conversationId}
+              onConversationUpdated={fetchConversations}
               onSwitchToApprovals={() => setActiveTab('approvals')}
               isEmergencyStopped={isStopped}
               initialPrompt={initialPrompt}

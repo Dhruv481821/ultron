@@ -396,6 +396,89 @@ body,
   font-size: 0.75rem;
 }
 
+/* ChatGPT-Style Conversation History */
+.sidebar-chat-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  max-height: calc(100vh - 350px);
+  padding: 0 0.15rem;
+}
+
+.chat-history-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  color: #94a3b8;
+  background: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  position: relative;
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+
+.chat-history-item:hover {
+  background: #151d2a;
+  color: #f0f6fc;
+}
+
+.chat-history-item.active {
+  background: #1b263b;
+  color: #f0f6fc;
+  font-weight: 500;
+  border-color: #243550;
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+
+.chat-item-icon {
+  font-size: 0.85rem;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.chat-item-title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.chat-item-delete-btn {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  font-size: 0.75rem;
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.chat-history-item:hover .chat-item-delete-btn {
+  opacity: 1;
+}
+
+.chat-item-delete-btn:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.15);
+}
+
+.empty-history-text {
+  font-size: 0.75rem;
+  color: #475569;
+  padding: 0.4rem 0.6rem;
+  font-style: italic;
+}
+
 .sidebar-workspace-card {
   padding: 0 0.25rem;
 }

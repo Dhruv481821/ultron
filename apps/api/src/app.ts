@@ -1810,6 +1810,40 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   });
 
   /* Persistent Chat History Endpoints */
+  app.get('/v1/chat/conversations', async () => {
+    const rows = database.db
+      .prepare(
+        `SELECT 
+           conversation_id as id,
+           MIN(created_at) as started_at,
+           MAX(created_at) as updated_at,
+           COUNT(*) as message_count,
+           (SELECT text FROM chat_messages cm2 
+            WHERE cm2.conversation_id = cm1.conversation_id AND sender = 'user' 
+            ORDER BY created_at ASC LIMIT 1) as title
+         FROM chat_messages cm1
+         GROUP BY conversation_id
+         ORDER BY MAX(created_at) DESC`
+      )
+      .all() as Array<{
+      id: string;
+      started_at: string;
+      updated_at: string;
+      message_count: number;
+      title: string | null;
+    }>;
+
+    return {
+      conversations: rows.map((r) => ({
+        id: r.id,
+        title: r.title ? (r.title.length > 45 ? r.title.slice(0, 45) + '…' : r.title) : 'New conversation',
+        startedAt: r.started_at,
+        updatedAt: r.updated_at,
+        messageCount: r.message_count
+      }))
+    };
+  });
+
   app.get<{ Querystring: { conversationId?: string } }>(
     '/v1/chat/messages',
     async (request) => {
