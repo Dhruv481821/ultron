@@ -306,8 +306,10 @@ export function ChatPanel({
       .slice(-10)
       .map((m) => ({
         role: m.sender === 'user' ? 'user' : 'assistant',
-        content: m.text,
-        ...(m.images ? { images: m.images } : {})
+        content:
+          m.images && m.images.length > 0 && !m.text.includes('[Image')
+            ? `${m.text} [Image attached: ${m.images.map((i) => i.name || 'image').join(', ')}]`
+            : m.text
       }));
 
     const body: OrchestrateRequest = {
@@ -324,7 +326,13 @@ export function ChatPanel({
         body: JSON.stringify(body)
       });
 
-      const data = (await res.json()) as OrchestrateResponse | { error?: { message: string } };
+      let data: OrchestrateResponse | { error?: { message?: string } };
+      try {
+        data = (await res.json()) as OrchestrateResponse | { error?: { message?: string } };
+      } catch {
+        const text = await res.text().catch(() => '');
+        throw new Error(text || `HTTP ${res.status}: ${res.statusText}`);
+      }
 
       if (!res.ok) {
         const errorMsg = 'error' in data ? data.error?.message : `HTTP ${res.status}`;
@@ -349,9 +357,25 @@ export function ChatPanel({
         .then(() => onConversationUpdated?.())
         .catch(() => undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to communicate with assistant');
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (rawMsg === 'Failed to fetch' || rawMsg.includes('NetworkError') || rawMsg.includes('failed to fetch')) {
+        setError('Connection interrupted or local model is loading. Click Retry to re-send.');
+      } else {
+        setError(rawMsg || 'Failed to communicate with assistant');
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRetry = () => {
+    setError(null);
+    const lastUserMsg = [...messages].reverse().find((m) => m.sender === 'user');
+    if (lastUserMsg) {
+      if (lastUserMsg.images && lastUserMsg.images.length > 0) {
+        setAttachedImages(lastUserMsg.images);
+      }
+      void handleSubmit(lastUserMsg.text);
     }
   };
 
@@ -528,7 +552,19 @@ export function ChatPanel({
         </div>
       </div>
 
-      {error && <div className="ultron-alert-banner">{error}</div>}
+      {error && (
+        <div className="ultron-alert-banner">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="alert-retry-btn"
+            onClick={handleRetry}
+            title="Retry sending message"
+          >
+            🔄 Retry
+          </button>
+        </div>
+      )}
 
       {/* Modern Floating Bottom Input Bar */}
       <div className="ultron-floating-input-wrapper">

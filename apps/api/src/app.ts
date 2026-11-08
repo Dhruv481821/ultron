@@ -565,6 +565,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   );
 
   const app = Fastify({
+    bodyLimit: 50 * 1024 * 1024, // 50MB limit to support multimodal images, screenshots, and workspace files
     logger: {
       level: config.logLevel,
       redact: [

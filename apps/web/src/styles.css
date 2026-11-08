@@ -1229,13 +1229,37 @@ body,
 }
 
 .ultron-alert-banner {
-  padding: 0.75rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0.65rem 1.25rem;
   background: rgba(239, 68, 68, 0.15);
   border: 1px solid var(--danger);
   color: #fca5a5;
   font-size: 0.85rem;
-  margin: 0 1rem;
+  margin: 0 1rem 0.5rem 1rem;
   border-radius: 8px;
+  z-index: 15;
+}
+
+.alert-retry-btn {
+  background: #ef4444;
+  color: #ffffff;
+  border: none;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.alert-retry-btn:hover {
+  background: #dc2626;
+  transform: translateY(-1px);
 }
 
 /* Floating Input Box */
