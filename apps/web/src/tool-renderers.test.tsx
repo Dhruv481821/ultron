@@ -5,7 +5,8 @@ import {
   formatDateTime,
   formatTimeRange,
   HumanToolArgumentsCard,
-  HumanToolResultCard
+  HumanToolResultCard,
+  resolveCalendarUrl
 } from './tool-renderers.js';
 
 describe('tool-renderers', () => {
@@ -24,6 +25,28 @@ describe('tool-renderers', () => {
 
     it('returns empty string if startStr is missing', () => {
       expect(formatTimeRange(undefined, undefined)).toBe('');
+    });
+  });
+
+  describe('resolveCalendarUrl', () => {
+    it('converts mock event urls with eid=evt- into safe date-based calendar URLs', () => {
+      const url = resolveCalendarUrl(
+        'https://calendar.google.com/calendar/event?eid=evt-200',
+        '2026-11-09T10:00:00.000Z'
+      );
+      expect(url).toBe('https://calendar.google.com/calendar/r/day/2026/11/9');
+    });
+
+    it('preserves genuine Google Calendar event URLs', () => {
+      const realGoogleUrl =
+        'https://calendar.google.com/calendar/event?eid=YWJjZGVmZ2hpamsxMjM0NQ';
+      expect(resolveCalendarUrl(realGoogleUrl, '2026-11-09T10:00:00.000Z')).toBe(realGoogleUrl);
+    });
+
+    it('falls back to Google Calendar root URL if no date provided', () => {
+      expect(resolveCalendarUrl(undefined, undefined)).toBe(
+        'https://calendar.google.com/calendar/r'
+      );
     });
   });
 

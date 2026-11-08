@@ -100,7 +100,8 @@ import {
   type EmailProvider,
   type CalendarProvider,
   MockEmailProvider,
-  MockCalendarProvider
+  MockCalendarProvider,
+  GoogleCalendarProvider
 } from './tools/index.js';
 import { CliDockerExecutor, BrowserSupervisor, type DockerExecutor } from './browser/index.js';
 import { runBrowserStartupSelfChecks } from './browser/self-check.js';
@@ -411,8 +412,24 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     throw error;
   }
 
+  /* Google OAuth 2.0 PKCE & Encrypted Token Vault (Phase 6b & Phase 7) */
+  const tokenVault = new SqliteEncryptedTokenVault(database.db, apiToken.token);
+  const googleOAuth = new GoogleOAuthService(
+    {
+      clientId: process.env['GOOGLE_CLIENT_ID'] || 'ultron-local.apps.googleusercontent.com',
+      clientSecret: process.env['GOOGLE_CLIENT_SECRET'] || 'local-secret',
+      redirectUri: process.env['GOOGLE_REDIRECT_URI'] || 'http://localhost:5173/auth/callback'
+    },
+    tokenVault
+  );
+
   const emailProvider = dependencies.emailProvider ?? new MockEmailProvider();
-  const calendarProvider = dependencies.calendarProvider ?? new MockCalendarProvider();
+  const calendarProvider =
+    dependencies.calendarProvider ??
+    new GoogleCalendarProvider(
+      () => googleOAuth.getValidAccessToken(),
+      new MockCalendarProvider()
+    );
 
   const toolSystem = createToolSystem(database.db, config.workspaceDir, {
     approvalTtlMs: config.approvalTtlMs,
@@ -1735,16 +1752,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     }
   });
 
-  /* Google OAuth 2.0 PKCE & Encrypted Token Vault (Phase 6b & Phase 7) */
-  const tokenVault = new SqliteEncryptedTokenVault(database.db, apiToken.token);
-  const googleOAuth = new GoogleOAuthService(
-    {
-      clientId: process.env['GOOGLE_CLIENT_ID'] || 'ultron-local.apps.googleusercontent.com',
-      clientSecret: process.env['GOOGLE_CLIENT_SECRET'] || 'local-secret',
-      redirectUri: process.env['GOOGLE_REDIRECT_URI'] || 'http://localhost:5173/auth/callback'
-    },
-    tokenVault
-  );
+  /* Google OAuth 2.0 Endpoints */
 
   app.get('/v1/auth/google/url', async (request, reply) => {
     const status = await googleOAuth.getStatus();

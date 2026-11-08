@@ -186,6 +186,8 @@ export {
   CALENDAR_DELETE_TOOL_ID,
   CALENDAR_PURGE_TOOL_ID,
   MockCalendarProvider,
+  GoogleCalendarProvider,
+  buildSafeCalendarUrl,
   type CalendarProvider
 } from './calendar.js';
 export { SHELL_EXECUTE_TOOL_ID } from './shell.js';

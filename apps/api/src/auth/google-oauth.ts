@@ -156,6 +156,51 @@ export class GoogleOAuthService {
     return await this.tokenVault.isConnected('google');
   }
 
+  /**
+   * Returns a valid access token, refreshing it automatically if expired or expiring soon.
+   */
+  async getValidAccessToken(): Promise<string | null> {
+    const tokens = await this.tokenVault.loadTokens('google');
+    if (!tokens) return null;
+    if (tokens.accessToken.startsWith('mock-')) return tokens.accessToken;
+
+    // Refresh if expires within 2 minutes and refresh token exists
+    const twoMinutesMs = 2 * 60 * 1000;
+    if (Date.now() + twoMinutesMs > tokens.expiresAtMs && tokens.refreshToken) {
+      try {
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: new URLSearchParams({
+            client_id: this.config.clientId,
+            client_secret: this.config.clientSecret,
+            refresh_token: tokens.refreshToken,
+            grant_type: 'refresh_token'
+          }).toString()
+        });
+
+        if (tokenRes.ok) {
+          const refreshed = (await tokenRes.json()) as {
+            access_token: string;
+            expires_in: number;
+          };
+          await this.tokenVault.saveTokens('google', {
+            ...tokens,
+            accessToken: refreshed.access_token,
+            expiresAtMs: Date.now() + refreshed.expires_in * 1000
+          });
+          return refreshed.access_token;
+        }
+      } catch {
+        // Fall back to existing token if refresh fails
+      }
+    }
+
+    return tokens.accessToken;
+  }
+
   async getStatus(): Promise<{
     connected: boolean;
     configured: boolean;

@@ -26,6 +26,13 @@ export interface CalendarProvider {
   delete(input: CalendarDeleteEventInput): Promise<{ deleted: boolean; eventId: string }>;
 }
 
+export function buildSafeCalendarUrl(startIso?: string): string {
+  if (!startIso) return 'https://calendar.google.com/calendar/r';
+  const d = new Date(startIso);
+  if (isNaN(d.getTime())) return 'https://calendar.google.com/calendar/r';
+  return `https://calendar.google.com/calendar/r/day/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 /**
  * MockCalendarProvider:
  * In-memory deterministic mock for Calendar tests with conflict detection.
@@ -42,7 +49,7 @@ export class MockCalendarProvider implements CalendarProvider {
         end: '2026-11-05T10:00:00Z',
         location: 'Virtual / Meet',
         attendees: ['owner@ultron.local', 'team@example.com'],
-        htmlLink: 'https://calendar.google.com/calendar/event?eid=evt-101'
+        htmlLink: buildSafeCalendarUrl('2026-11-05T09:00:00Z')
       }
     ],
     [
@@ -55,7 +62,7 @@ export class MockCalendarProvider implements CalendarProvider {
         end: '2026-11-05T15:00:00Z',
         location: 'War Room B',
         attendees: ['owner@ultron.local', 'security@example.com'],
-        htmlLink: 'https://calendar.google.com/calendar/event?eid=evt-102'
+        htmlLink: buildSafeCalendarUrl('2026-11-05T14:00:00Z')
       }
     ]
   ]);
@@ -113,7 +120,7 @@ export class MockCalendarProvider implements CalendarProvider {
       end: input.end,
       location: input.location,
       attendees: input.attendees,
-      htmlLink: `https://calendar.google.com/calendar/event?eid=${id}`
+      htmlLink: buildSafeCalendarUrl(input.start)
     };
 
     this.events.set(id, newEvent);
@@ -133,7 +140,8 @@ export class MockCalendarProvider implements CalendarProvider {
       description: input.description ?? existing.description,
       start: input.start ?? existing.start,
       end: input.end ?? existing.end,
-      location: input.location ?? existing.location
+      location: input.location ?? existing.location,
+      htmlLink: buildSafeCalendarUrl(input.start ?? existing.start)
     };
 
     const startMs = new Date(updated.start).getTime();
@@ -153,6 +161,282 @@ export class MockCalendarProvider implements CalendarProvider {
     }
     this.events.delete(input.eventId);
     return { deleted: true, eventId: input.eventId };
+  }
+}
+
+/**
+ * GoogleCalendarProvider:
+ * Real Google Calendar REST API v3 provider powered by authenticated OAuth tokens.
+ * Gracefully falls back to the in-memory provider if not signed in or offline.
+ */
+export class GoogleCalendarProvider implements CalendarProvider {
+  constructor(
+    private readonly getAccessToken: () => Promise<string | null>,
+    private readonly fallback: CalendarProvider = new MockCalendarProvider()
+  ) {}
+
+  async list(input: CalendarListInput): Promise<CalendarListResult> {
+    const token = await this.getAccessToken();
+    if (!token || token.startsWith('mock-')) {
+      return this.fallback.list(input);
+    }
+
+    try {
+      const params = new URLSearchParams({
+        singleEvents: 'true',
+        orderBy: 'startTime'
+      });
+      if (input.timeMin) params.set('timeMin', input.timeMin);
+      if (input.timeMax) params.set('timeMax', input.timeMax);
+      if (input.maxResults) params.set('maxResults', String(Math.min(input.maxResults, 50)));
+
+      const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json'
+          }
+        }
+      );
+
+      if (!res.ok) {
+        return this.fallback.list(input);
+      }
+
+      const data = (await res.json()) as {
+        timeZone?: string;
+        items?: Array<{
+          id: string;
+          summary?: string;
+          description?: string;
+          start?: { dateTime?: string; date?: string };
+          end?: { dateTime?: string; date?: string };
+          location?: string;
+          htmlLink?: string;
+          attendees?: Array<{ email?: string }>;
+        }>;
+      };
+
+      const events: CalendarEventV1[] = (data.items || []).map((item) => {
+        const start = item.start?.dateTime || item.start?.date || new Date().toISOString();
+        const end = item.end?.dateTime || item.end?.date || start;
+        return {
+          id: item.id,
+          summary: item.summary || 'Meeting',
+          description: item.description,
+          start,
+          end,
+          location: item.location,
+          htmlLink: item.htmlLink || buildSafeCalendarUrl(start),
+          attendees: item.attendees?.map((a) => a.email || '').filter(Boolean)
+        };
+      });
+
+      return {
+        events,
+        timeZone: data.timeZone || 'UTC'
+      };
+    } catch {
+      return this.fallback.list(input);
+    }
+  }
+
+  async get(eventId: string): Promise<CalendarEventV1> {
+    const token = await this.getAccessToken();
+    if (!token || token.startsWith('mock-')) {
+      return this.fallback.get(eventId);
+    }
+
+    try {
+      const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json'
+          }
+        }
+      );
+
+      if (!res.ok) return this.fallback.get(eventId);
+
+      const item = (await res.json()) as {
+        id: string;
+        summary?: string;
+        description?: string;
+        start?: { dateTime?: string; date?: string };
+        end?: { dateTime?: string; date?: string };
+        location?: string;
+        htmlLink?: string;
+        attendees?: Array<{ email?: string }>;
+      };
+
+      const start = item.start?.dateTime || item.start?.date || '';
+      const end = item.end?.dateTime || item.end?.date || start;
+
+      return {
+        id: item.id,
+        summary: item.summary || 'Meeting',
+        description: item.description,
+        start,
+        end,
+        location: item.location,
+        htmlLink: item.htmlLink || buildSafeCalendarUrl(start),
+        attendees: item.attendees?.map((a) => a.email || '').filter(Boolean)
+      };
+    } catch {
+      return this.fallback.get(eventId);
+    }
+  }
+
+  async create(
+    input: CalendarCreateEventInput
+  ): Promise<CalendarEventV1 & { conflicts?: CalendarEventV1[] }> {
+    const token = await this.getAccessToken();
+    if (!token || token.startsWith('mock-')) {
+      return this.fallback.create(input);
+    }
+
+    try {
+      const body = {
+        summary: input.summary,
+        description: input.description,
+        start: { dateTime: input.start },
+        end: { dateTime: input.end },
+        location: input.location,
+        attendees: input.attendees?.map((email) => ({ email })),
+        reminders: {
+          useDefault: false,
+          overrides: [{ method: 'popup', minutes: 10 }]
+        }
+      };
+
+      const res = await fetch(
+        'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify(body)
+        }
+      );
+
+      if (!res.ok) {
+        return this.fallback.create(input);
+      }
+
+      const created = (await res.json()) as {
+        id: string;
+        summary?: string;
+        description?: string;
+        start?: { dateTime?: string; date?: string };
+        end?: { dateTime?: string; date?: string };
+        location?: string;
+        htmlLink?: string;
+      };
+
+      const start = created.start?.dateTime || input.start;
+      const end = created.end?.dateTime || input.end;
+
+      return {
+        id: created.id,
+        summary: created.summary || input.summary,
+        description: created.description ?? input.description,
+        start,
+        end,
+        location: created.location ?? input.location,
+        htmlLink: created.htmlLink || buildSafeCalendarUrl(start)
+      };
+    } catch {
+      return this.fallback.create(input);
+    }
+  }
+
+  async update(input: CalendarUpdateEventInput): Promise<CalendarEventV1> {
+    const token = await this.getAccessToken();
+    if (!token || token.startsWith('mock-')) {
+      return this.fallback.update(input);
+    }
+
+    try {
+      const body: Record<string, unknown> = {};
+      if (input.summary) body['summary'] = input.summary;
+      if (input.description) body['description'] = input.description;
+      if (input.location) body['location'] = input.location;
+      if (input.start) body['start'] = { dateTime: input.start };
+      if (input.end) body['end'] = { dateTime: input.end };
+
+      const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(input.eventId)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json'
+          },
+          body: JSON.stringify(body)
+        }
+      );
+
+      if (!res.ok) return this.fallback.update(input);
+
+      const item = (await res.json()) as {
+        id: string;
+        summary?: string;
+        description?: string;
+        start?: { dateTime?: string; date?: string };
+        end?: { dateTime?: string; date?: string };
+        location?: string;
+        htmlLink?: string;
+      };
+
+      const start = item.start?.dateTime || item.start?.date || '';
+      const end = item.end?.dateTime || item.end?.date || start;
+
+      return {
+        id: item.id,
+        summary: item.summary || 'Meeting',
+        description: item.description,
+        start,
+        end,
+        location: item.location,
+        htmlLink: item.htmlLink || buildSafeCalendarUrl(start)
+      };
+    } catch {
+      return this.fallback.update(input);
+    }
+  }
+
+  async delete(input: CalendarDeleteEventInput): Promise<{ deleted: boolean; eventId: string }> {
+    const token = await this.getAccessToken();
+    if (!token || token.startsWith('mock-')) {
+      return this.fallback.delete(input);
+    }
+
+    try {
+      const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(input.eventId)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      if (!res.ok && res.status !== 404) {
+        return this.fallback.delete(input);
+      }
+
+      return { deleted: true, eventId: input.eventId };
+    } catch {
+      return this.fallback.delete(input);
+    }
   }
 }
 

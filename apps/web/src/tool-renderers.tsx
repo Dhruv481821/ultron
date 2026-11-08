@@ -44,6 +44,22 @@ export function isWebEnvelope(data: unknown): data is UntrustedWebContentV1 {
 }
 
 /**
+ * Resolves a safe Google Calendar web URL that never returns Google 400 Bad Request.
+ */
+export function resolveCalendarUrl(htmlLink?: string, startStr?: string): string {
+  if (htmlLink && !htmlLink.includes('eid=evt-') && !htmlLink.includes('eid=mock')) {
+    return htmlLink;
+  }
+  if (startStr) {
+    const d = new Date(startStr);
+    if (!isNaN(d.getTime())) {
+      return `https://calendar.google.com/calendar/r/day/${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+    }
+  }
+  return 'https://calendar.google.com/calendar/r';
+}
+
+/**
  * Renders user-friendly, executive cards for proposed tool arguments
  * instead of raw JSON dumps.
  */
@@ -323,10 +339,15 @@ export function HumanToolResultCard({
               <span className="human-row-value">{location}</span>
             </div>
           )}
-          {htmlLink && (
+          {Boolean(htmlLink || start) && (
             <div className="human-card-row">
               <span className="human-row-label">🔗 Calendar Link:</span>
-              <a href={htmlLink} target="_blank" rel="noreferrer" className="human-link">
+              <a
+                href={resolveCalendarUrl(htmlLink, start)}
+                target="_blank"
+                rel="noreferrer"
+                className="human-link"
+              >
                 Open in Google Calendar ↗
               </a>
             </div>
@@ -354,17 +375,18 @@ export function HumanToolResultCard({
               <div key={idx} className="human-event-item">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="human-event-name">{String(e['summary'] || 'Meeting')}</span>
-                  {typeof e['htmlLink'] === 'string' && (
-                    <a
-                      href={e['htmlLink']}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="human-link"
-                      style={{ fontSize: '0.78rem' }}
-                    >
-                      Open in Calendar ↗
-                    </a>
-                  )}
+                  <a
+                    href={resolveCalendarUrl(
+                      typeof e['htmlLink'] === 'string' ? e['htmlLink'] : undefined,
+                      typeof e['start'] === 'string' ? e['start'] : undefined
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="human-link"
+                    style={{ fontSize: '0.78rem' }}
+                  >
+                    Open in Calendar ↗
+                  </a>
                 </div>
                 <div className="human-event-meta">
                   ⏰ {formatTimeRange(String(e['start'] || ''), String(e['end'] || ''))}
