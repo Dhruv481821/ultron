@@ -205,9 +205,13 @@ export function App() {
               type="button"
               className={`nav-icon-btn ${leftSidebarOpen ? 'active' : ''}`}
               onClick={() => setLeftSidebarOpen((prev) => !prev)}
-              title="Toggle Left Sidebar"
+              title={leftSidebarOpen ? 'Close left sidebar' : 'Open left sidebar'}
+              aria-label="Toggle Left Sidebar"
             >
-              ◫
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+              </svg>
             </button>
 
             {/* Breadcrumb Navigation */}
@@ -250,9 +254,12 @@ export function App() {
             type="button"
             className={`nav-toggle-btn ${rightSidebarOpen ? 'active' : ''}`}
             onClick={() => setRightSidebarOpen((prev) => !prev)}
-            title="Toggle Subsystems Navigation"
+            title={rightSidebarOpen ? 'Close Subsystems sidebar' : 'Open Subsystems sidebar'}
           >
-            <span>🎛️</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <line x1="15" y1="3" x2="15" y2="21" />
+            </svg>
             <span className="toggle-btn-label">Subsystems</span>
           </button>
         </div>
@@ -263,6 +270,26 @@ export function App() {
         {/* Left Sidebar (Projects, New Conversation, Settings) */}
         {leftSidebarOpen && (
           <aside className="ultron-left-sidebar">
+            {/* Sidebar Top Header with ChatGPT-Style Close Button */}
+            <div className="sidebar-top-header">
+              <div className="sidebar-top-brand">
+                <span className="brand-logo-icon">🛡️</span>
+                <span className="brand-title-text">ULTRON</span>
+              </div>
+              <button
+                type="button"
+                className="sidebar-close-toggle-btn"
+                onClick={() => setLeftSidebarOpen(false)}
+                title="Close sidebar"
+                aria-label="Close left sidebar"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <line x1="9" y1="3" x2="9" y2="21" />
+                </svg>
+              </button>
+            </div>
+
             {/* New chat Button (ChatGPT Style) */}
             <div className="sidebar-action-header">
               <button
@@ -375,6 +402,38 @@ export function App() {
 
         {/* Center Canvas */}
         <main className="ultron-center-canvas">
+          {/* Floating Toggle: Open Left Sidebar when collapsed */}
+          {!leftSidebarOpen && (
+            <button
+              type="button"
+              className="floating-sidebar-toggle left"
+              onClick={() => setLeftSidebarOpen(true)}
+              title="Open sidebar"
+              aria-label="Open left sidebar"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <line x1="9" y1="3" x2="9" y2="21" />
+              </svg>
+            </button>
+          )}
+
+          {/* Floating Toggle: Open Subsystems Sidebar when collapsed */}
+          {!rightSidebarOpen && (
+            <button
+              type="button"
+              className="floating-sidebar-toggle right"
+              onClick={() => setRightSidebarOpen(true)}
+              title="Open Subsystems sidebar"
+              aria-label="Open right sidebar"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <line x1="15" y1="3" x2="15" y2="21" />
+              </svg>
+            </button>
+          )}
+
           {activeTab === 'chat' && (
             <ChatPanel
               key={conversationId}
@@ -448,8 +507,22 @@ export function App() {
         {rightSidebarOpen && (
           <aside className="ultron-right-sidebar">
             <div className="subsystems-sidebar-header">
-              <span className="subsystems-header-label">SUBSYSTEMS</span>
-              <span className="subsystems-count-badge">9 Modules</span>
+              <div className="subsystems-header-title-group">
+                <span className="subsystems-header-label">SUBSYSTEMS</span>
+                <span className="subsystems-count-badge">9 Modules</span>
+              </div>
+              <button
+                type="button"
+                className="sidebar-close-toggle-btn"
+                onClick={() => setRightSidebarOpen(false)}
+                title="Close Subsystems sidebar"
+                aria-label="Close right sidebar"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <line x1="15" y1="3" x2="15" y2="21" />
+                </svg>
+              </button>
             </div>
 
             <nav className="ultron-sidebar-nav" aria-label="Main Subsystems">

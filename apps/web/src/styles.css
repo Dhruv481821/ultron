@@ -239,6 +239,87 @@ body,
   user-select: none;
 }
 
+/* Sidebar Top Header (ChatGPT Style) */
+.sidebar-top-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.65rem;
+  padding: 0.15rem 0.25rem 0.45rem 0.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-top-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.brand-title-text {
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #f1f5f9;
+}
+
+.sidebar-close-toggle-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8b949e;
+  padding: 0.25rem 0.35rem;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.sidebar-close-toggle-btn:hover {
+  background: #192233;
+  color: #38bdf8;
+  border-color: #27354f;
+}
+
+.subsystems-header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Floating edge sidebar toggles when collapsed */
+.floating-sidebar-toggle {
+  position: absolute;
+  top: 10px;
+  z-index: 35;
+  background: #141b27;
+  border: 1px solid #28354d;
+  color: #94a3b8;
+  padding: 6px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  transition: all 0.15s ease;
+}
+
+.floating-sidebar-toggle.left {
+  left: 10px;
+}
+
+.floating-sidebar-toggle.right {
+  right: 10px;
+}
+
+.floating-sidebar-toggle:hover {
+  background: #1e283b;
+  color: #38bdf8;
+  border-color: #38bdf8;
+  transform: scale(1.05);
+}
+
 .sidebar-action-header {
   margin-bottom: 0.75rem;
 }
