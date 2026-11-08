@@ -983,6 +983,13 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
           label: `Local Ollama (${config.ollamaModel})`,
           default: true
         });
+        if (config.ollamaVisionModel && config.ollamaVisionModel !== config.ollamaModel) {
+          availableModels.push({
+            provider: 'ollama',
+            model: config.ollamaVisionModel,
+            label: `Local Vision (${config.ollamaVisionModel})`
+          });
+        }
       }
     }
 

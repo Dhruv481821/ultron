@@ -139,6 +139,16 @@ export class MultiProviderRouter implements LLMProvider {
         label: `Local Ollama (${this.config.ollamaModel || 'llama3.2'})`,
         default: this.defaultProviderKey === 'ollama'
       });
+      if (
+        this.config.ollamaVisionModel &&
+        this.config.ollamaVisionModel !== this.config.ollamaModel
+      ) {
+        models.push({
+          provider: 'ollama',
+          model: this.config.ollamaVisionModel,
+          label: `Local Vision (${this.config.ollamaVisionModel})`
+        });
+      }
     }
 
     return models;
@@ -167,6 +177,13 @@ export class MultiProviderRouter implements LLMProvider {
         }
         if (this.providers.openai) {
           return { providerKey: 'openai', provider: this.providers.openai };
+        }
+        if (this.providers.ollama) {
+          return {
+            providerKey: 'ollama',
+            provider: this.providers.ollama,
+            model: this.config.ollamaVisionModel || 'llava'
+          };
         }
       }
 

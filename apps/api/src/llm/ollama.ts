@@ -144,7 +144,11 @@ export function createOllamaProvider(config: AppConfig): LLMProvider {
 
   return {
     async generate(request: GenerateRequest): Promise<GenerateResponse> {
-      const model = request.model ?? config.ollamaModel;
+      const model =
+        request.model ??
+        (request.images && request.images.length > 0
+          ? config.ollamaVisionModel || 'llava'
+          : config.ollamaModel);
 
       if (!OLLAMA_MODEL_PATTERN.test(model)) {
         throw new LLMProviderError('invalid_request', 'The model name is not acceptable');

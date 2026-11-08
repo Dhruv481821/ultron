@@ -95,6 +95,10 @@ const environmentSchema = z
       .string()
       .regex(OLLAMA_MODEL_PATTERN, 'must be a model name such as "llama3.2" or "library/model:tag"')
       .default('llama3.2'),
+    ULTRON_OLLAMA_VISION_MODEL: z
+      .string()
+      .regex(OLLAMA_MODEL_PATTERN, 'must be a model name such as "llava" or "minicpm-v"')
+      .default('llava'),
     // Cloud LLM Provider Credentials and Models (ADR-038)
     GEMINI_API_KEY: z.string().min(1).optional(),
     GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
@@ -257,6 +261,7 @@ export interface AppConfig {
   defaultCloudProvider: 'gemini' | 'anthropic' | 'openai' | 'ollama';
   ollamaBaseUrl: string;
   ollamaModel: string;
+  ollamaVisionModel: string;
   geminiApiKey?: string | undefined;
   geminiModel: string;
   anthropicApiKey?: string | undefined;
@@ -311,6 +316,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     // Normalised to scheme://host[:port]; validated in superRefine above.
     ollamaBaseUrl: new URL(parsed.data.ULTRON_OLLAMA_BASE_URL).origin,
     ollamaModel: parsed.data.ULTRON_OLLAMA_MODEL,
+    ollamaVisionModel: parsed.data.ULTRON_OLLAMA_VISION_MODEL,
     geminiApiKey: parsed.data.GEMINI_API_KEY,
     geminiModel: parsed.data.GEMINI_MODEL,
     anthropicApiKey: parsed.data.ANTHROPIC_API_KEY,
