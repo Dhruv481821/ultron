@@ -54,7 +54,7 @@ body,
   min-height: 48px;
   background: #0f131c;
   border-bottom: 1px solid #1c2436;
-  padding: 0 1rem;
+  padding: 0 0.75rem;
   user-select: none;
   z-index: 20;
 }
@@ -62,7 +62,8 @@ body,
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.55rem;
+  min-width: 0;
 }
 
 .ultron-brand-mark {
@@ -74,6 +75,7 @@ body,
   padding: 0.2rem 0.4rem;
   border-radius: 6px;
   transition: background 0.15s ease;
+  flex-shrink: 0;
 }
 
 .ultron-brand-mark:hover {
@@ -112,12 +114,14 @@ body,
   width: 1px;
   height: 20px;
   background: #1f283d;
+  flex-shrink: 0;
 }
 
 .topbar-nav-controls {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .nav-icon-btn {
@@ -132,6 +136,7 @@ body,
   align-items: center;
   justify-content: center;
   transition: all 0.15s ease;
+  flex-shrink: 0;
 }
 
 .nav-icon-btn:hover {
@@ -147,9 +152,13 @@ body,
 .topbar-breadcrumb {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  font-size: 0.825rem;
+  gap: 0.4rem;
+  font-size: 0.8rem;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .breadcrumb-root {
@@ -164,26 +173,30 @@ body,
 .breadcrumb-current {
   color: #f0f6fc;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .nav-toggle-btn {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.3rem 0.65rem;
+  padding: 0.25rem 0.55rem;
   border-radius: 6px;
   background: #151b27;
   border: 1px solid #232d42;
   color: #94a3b8;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .nav-toggle-btn:hover {
@@ -208,12 +221,15 @@ body,
   flex: 1;
   height: calc(100vh - 48px);
   overflow: hidden;
+  width: 100%;
 }
 
 /* Left Sidebar */
 .ultron-left-sidebar {
-  width: 240px;
-  min-width: 240px;
+  width: 220px;
+  min-width: 220px;
+  max-width: 220px;
+  flex-shrink: 0;
   background: #0f131c;
   border-right: 1px solid #1c2436;
   display: flex;
@@ -460,6 +476,7 @@ body,
 /* Center Canvas */
 .ultron-center-canvas {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: #0b0e14;
@@ -476,8 +493,10 @@ body,
 /* Right Subsystems Navigation Sidebar & Inspector */
 .ultron-right-sidebar,
 .ultron-right-inspector {
-  width: 250px;
-  min-width: 250px;
+  width: 220px;
+  min-width: 220px;
+  max-width: 220px;
+  flex-shrink: 0;
   background: #0f131c;
   border-left: 1px solid #1c2436;
   display: flex;
@@ -614,7 +633,7 @@ body,
   flex: 1;
   overflow-y: auto;
   scroll-behavior: smooth;
-  padding: 1.5rem 1.5rem 8.5rem 1.5rem;
+  padding: 1.25rem 1.25rem 11rem 1.25rem;
 }
 
 /* Clean Custom Scrollbars */
@@ -1239,11 +1258,12 @@ body,
    --------------------------------------------------------------------------- */
 
 .status-pill {
-  padding: 0.25rem 0.65rem;
+  padding: 0.15rem 0.5rem;
   background: #161922;
   border: 1px solid #2d333b;
   border-radius: 9999px;
-  font-size: 0.775rem;
+  font-size: 0.725rem;
+  white-space: nowrap;
 }
 
 .status-pill p {
@@ -1253,11 +1273,17 @@ body,
 .emergency-stop-box {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.25rem 0.65rem;
+  gap: 0.4rem;
+  padding: 0.15rem 0.45rem;
   border-radius: 0.4rem;
   border: 1px solid #2d333b;
   background: #161922;
+  white-space: nowrap;
+}
+
+.emergency-stop-box .btn {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.725rem;
 }
 
 .emergency-stop-box.is-stopped {
@@ -1268,8 +1294,8 @@ body,
 .stop-status-info {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.775rem;
+  gap: 0.35rem;
+  font-size: 0.725rem;
 }
 
 .status-indicator-dot {
@@ -3166,13 +3192,14 @@ body,
   border: 1px solid #334155;
   border-radius: 6px;
   color: #94a3b8;
-  padding: 0.35rem 0.65rem;
-  font-size: 0.85rem;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.75rem;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.3rem;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .notify-bell-btn:hover {

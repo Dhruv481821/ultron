@@ -498,6 +498,8 @@ export function ChatPanel({
             </div>
           )}
 
+          {/* Spacer so last message and tool card are never obscured by floating input */}
+          <div className="chat-bottom-spacer" style={{ height: '110px', flexShrink: 0 }} />
           <div ref={messagesEndRef} />
         </div>
       </div>

@@ -204,13 +204,13 @@ export function App() {
 
             <div className="sidebar-section-divider" />
 
-            {/* Projects Section */}
-            <div className="sidebar-section-label">Projects</div>
+            {/* Projects & Workspace Section */}
+            <div className="sidebar-section-label">Projects & Workspace</div>
             <div className="sidebar-projects-list">
               <div
                 className={`project-list-item ${activeTab === 'workspace' ? 'active' : ''}`}
                 onClick={() => setActiveTab('workspace')}
-                title="Ultron Local Confined Sandbox"
+                title="Ultron Local Confined Sandbox (/workspace)"
               >
                 <div className="project-item-top">
                   <span className="project-icon">📂</span>
@@ -221,20 +221,22 @@ export function App() {
                   <span className="project-active-indicator" title="Sandbox Connected">●</span>
                 </div>
               </div>
+            </div>
 
-              <div
-                className={`project-list-item ${activeTab === 'chat' ? 'active' : ''}`}
+            <div className="sidebar-section-divider" />
+
+            {/* Active Session Section */}
+            <div className="sidebar-section-label">Chat Session</div>
+            <div className="sidebar-projects-list">
+              <button
+                type="button"
+                className={`sidebar-nav-item ${activeTab === 'chat' ? 'active' : ''}`}
                 onClick={() => setActiveTab('chat')}
-                title="Active Chat & Planning Agent"
+                title="Switch to active chat conversation"
               >
-                <div className="project-item-top">
-                  <span className="project-icon">🛡️</span>
-                  <div className="project-texts">
-                    <span className="project-title">Ultron Assistant</span>
-                    <span className="project-tag">Default Project</span>
-                  </div>
-                </div>
-              </div>
+                <span className="item-icon">💬</span>
+                <span className="item-label">Current Conversation</span>
+              </button>
             </div>
 
             {/* Sidebar Footer with Settings at the bottom */}
@@ -312,14 +314,7 @@ export function App() {
           <aside className="ultron-right-sidebar">
             <div className="subsystems-sidebar-header">
               <span className="subsystems-header-label">SUBSYSTEMS</span>
-              <button
-                type="button"
-                className="nav-icon-btn"
-                onClick={() => setRightSidebarOpen(false)}
-                title="Close Subsystems Navigation"
-              >
-                ✕
-              </button>
+              <span className="subsystems-count-badge">8 Modules</span>
             </div>
 
             <nav className="ultron-sidebar-nav" aria-label="Main Subsystems">
