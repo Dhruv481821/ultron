@@ -1,12 +1,12 @@
 ' =========================================================================
 ' ULTRON Silent Background Auto-Start (Iron Man / JARVIS Mode)
 ' Launches ULTRON API + Web Server silently on Windows Login
-' Opens the ULTRON Voice HUD in the default browser
+' Waits until the server is ready, then opens the UI in default browser
 ' =========================================================================
 
 Option Explicit
 
-Dim WshShell, fso, projectDir, startupCmd
+Dim WshShell, fso, projectDir, startupCmd, http, attempts
 
 Set WshShell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -14,14 +14,33 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 projectDir = "D:\VS_code\Projects\Ultron"
 
 If fso.FolderExists(projectDir) Then
-    ' Start ULTRON in development mode silently (0 = hide command window, False = asynchronous)
+    ' 1. Start ULTRON (Fastify API on 3000 + Vite Web on 5173) in hidden background window
     startupCmd = "cmd.exe /c cd /d """ & projectDir & """ && npm run dev"
     WshShell.Run startupCmd, 0, False
 
-    ' Wait 6 seconds for Fastify API and Vite dev server to bind ports 3000 and 5173
-    WScript.Sleep 6000
+    ' 2. Wait until the server is responsive (poll every 1.5s, up to 30s)
+    attempts = 0
+    Do While attempts < 20
+        WScript.Sleep 1500
+        attempts = attempts + 1
+        On Error Resume Next
+        Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+        If http Is Nothing Then Set http = CreateObject("MSXML2.XMLHTTP")
+        http.Open "GET", "http://127.0.0.1:5173", False
+        http.setTimeouts 1000, 1000, 1000, 1000
+        http.Send
+        If Err.Number = 0 Then
+            If http.Status = 200 Then
+                Set http = Nothing
+                Exit Do
+            End If
+        End If
+        Err.Clear
+        On Error GoTo 0
+        Set http = Nothing
+    Loop
 
-    ' Open the ULTRON Interface in default web browser
+    ' 3. Open the ULTRON Voice & Code Studio Interface in default browser
     WshShell.Run "http://127.0.0.1:5173", 1, False
 End If
 
