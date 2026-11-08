@@ -63,6 +63,72 @@ export function ChatPanel({
       .catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    const pendingMsgs = messages.filter(
+      (m) =>
+        m.response &&
+        m.response.outcome === 'approval_required' &&
+        m.response.toolInvocation?.invocationId
+    );
+    if (pendingMsgs.length === 0) return;
+
+    let mounted = true;
+    const interval = setInterval(async () => {
+      let changed = false;
+      const updated = await Promise.all(
+        messages.map(async (msg) => {
+          if (
+            msg.response &&
+            msg.response.outcome === 'approval_required' &&
+            msg.response.toolInvocation?.invocationId
+          ) {
+            try {
+              const res = await fetch(
+                `/api/v1/approvals/${msg.response.toolInvocation.invocationId}`
+              );
+              if (res.ok) {
+                const record = (await res.json()) as { status: string };
+                if (record.status === 'executed') {
+                  changed = true;
+                  return {
+                    ...msg,
+                    response: {
+                      ...msg.response,
+                      outcome: 'tool_executed' as const,
+                      details: 'Owner approval was granted. Tool executed successfully.'
+                    }
+                  };
+                } else if (record.status === 'rejected') {
+                  changed = true;
+                  return {
+                    ...msg,
+                    response: {
+                      ...msg.response,
+                      outcome: 'tool_blocked' as const,
+                      details: 'Owner rejected this tool invocation.'
+                    }
+                  };
+                }
+              }
+            } catch {
+              // Ignore network blips
+            }
+          }
+          return msg;
+        })
+      );
+
+      if (mounted && changed) {
+        setMessages(updated);
+      }
+    }, 2000);
+
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, [messages]);
+
   const scrollToBottom = () => {
     if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });

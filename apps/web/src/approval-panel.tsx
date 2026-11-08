@@ -300,6 +300,50 @@ export function ApprovalPanel({ isEmergencyStopped }: Props) {
           })}
         </div>
       )}
+
+      {Object.keys(decisionResults).length > 0 && (
+        <div className="recent-decisions-section" style={{ marginTop: '1.75rem' }}>
+          <h3
+            style={{
+              color: '#94a3b8',
+              fontSize: '0.9rem',
+              marginBottom: '0.75rem',
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em'
+            }}
+          >
+            Recent Execution Results
+          </h3>
+          <div className="approval-list">
+            {Object.entries(decisionResults).map(([id, res]) => (
+              <div
+                key={id}
+                className="card approval-card"
+                style={{ borderColor: 'rgba(34, 197, 94, 0.4)' }}
+              >
+                <div className="card-header">
+                  <span className="badge badge-success">✓ Executed: {res.toolId}</span>
+                  <span className="timestamp">ID: {id}</span>
+                </div>
+                <div className="card-body">
+                  <div className="meta-row">
+                    <strong>Status:</strong>
+                    <span style={{ color: '#22c55e', fontWeight: 600 }}>Executed Successfully</span>
+                  </div>
+                  {res.toolResult && (
+                    <div className="meta-row">
+                      <strong>Tool Output:</strong>
+                      <pre className="tool-json-preview" style={{ maxHeight: '200px', overflowY: 'auto' }}>
+                        {JSON.stringify(res.toolResult.data ?? res.toolResult, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
