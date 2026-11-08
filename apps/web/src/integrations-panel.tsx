@@ -19,6 +19,7 @@ export interface IntegrationsPanelProps {
 
 interface GoogleAuthStatus {
   connected: boolean;
+  configured?: boolean;
   email?: string;
   scopes?: string[];
   expiresAt?: string;
@@ -124,6 +125,12 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
   const handleStartGoogleOAuth = async () => {
     try {
       setError(null);
+      if (googleStatus && googleStatus.configured === false) {
+        setError(
+          'Google Workspace OAuth is not yet configured. Please set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from Google Cloud Console in your .env file to enable Calendar & Gmail linking.'
+        );
+        return;
+      }
       const headers: Record<string, string> = {};
       if (apiToken) {
         headers['Authorization'] = `Bearer ${apiToken}`;
@@ -621,6 +628,35 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
                     🔗 Connect Google Workspace
                   </button>
                 </div>
+
+                {googleStatus?.configured === false && (
+                  <div
+                    className="oauth-setup-notice"
+                    style={{
+                      marginTop: '0.85rem',
+                      padding: '0.65rem 0.85rem',
+                      background: 'rgba(56, 189, 248, 0.08)',
+                      borderRadius: '8px',
+                      border: '1px solid rgba(56, 189, 248, 0.25)',
+                      fontSize: '0.83rem',
+                      color: '#94a3b8',
+                      lineHeight: '1.45'
+                    }}
+                  >
+                    ℹ️ <strong>Google Cloud Credentials Required:</strong> To enable real Calendar &amp; Gmail sync, add your{' '}
+                    <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> to{' '}
+                    <code>.env</code> from{' '}
+                    <a
+                      href="https://console.cloud.google.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: '#38bdf8' }}
+                    >
+                      Google Cloud Console
+                    </a>{' '}
+                    (Web application with redirect URI <code>http://localhost:5173/auth/callback</code>).
+                  </div>
+                )}
 
                 {authUrl && (
                   <form onSubmit={handleExchangeCode} className="oauth-code-exchange-form">

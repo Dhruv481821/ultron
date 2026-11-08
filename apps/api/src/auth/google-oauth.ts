@@ -136,10 +136,17 @@ export class GoogleOAuthService {
     return await this.tokenVault.isConnected('google');
   }
 
-  async getStatus(): Promise<{ connected: boolean; scopes: string[] }> {
+  async getStatus(): Promise<{ connected: boolean; configured: boolean; scopes: string[] }> {
     const tokens = await this.tokenVault.loadTokens('google');
+    const configured = Boolean(
+      this.config.clientId &&
+        !this.config.clientId.startsWith('ultron-local') &&
+        this.config.clientSecret &&
+        this.config.clientSecret !== 'local-secret'
+    );
     return {
       connected: tokens !== null,
+      configured,
       scopes: tokens ? tokens.scopes : []
     };
   }
