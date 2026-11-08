@@ -59,8 +59,18 @@ export function App() {
     path?: string | undefined;
     content?: string | undefined;
   } | null>(null);
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return false;
+    }
+    return true;
+  });
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      return false;
+    }
+    return true;
+  });
   const [notificationPermission, setNotificationPermission] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
   );
@@ -267,6 +277,17 @@ export function App() {
 
       {/* 2. Main Workspace Layout */}
       <div className="ultron-workspace-body">
+        {/* Mobile/Tablet Backdrop Overlay when any sidebar is open */}
+        {(leftSidebarOpen || rightSidebarOpen) && (
+          <div
+            className="sidebar-backdrop"
+            onClick={() => {
+              setLeftSidebarOpen(false);
+              setRightSidebarOpen(false);
+            }}
+            aria-label="Close sidebars"
+          />
+        )}
         {/* Left Sidebar (Projects, New Conversation, Settings) */}
         {leftSidebarOpen && (
           <aside className="ultron-left-sidebar">

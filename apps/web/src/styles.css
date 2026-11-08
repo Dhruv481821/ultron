@@ -4377,3 +4377,271 @@ body,
   color: #22c55e;
 }
 
+/* ===========================================================================
+   RESPONSIVE LAYOUT & MEDIA QUERIES (Mobile, Tablet, Desktop)
+   =========================================================================== */
+
+/* Backdrop overlay for mobile & tablet drawer */
+.sidebar-backdrop {
+  display: none;
+}
+
+/* TABLET & MOBILE VIEWPORTS (< 1024px) */
+@media (max-width: 1024px) {
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    top: 48px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(2px);
+    z-index: 45;
+  }
+
+  /* Sidebars convert to slide-over off-canvas drawers */
+  .ultron-left-sidebar {
+    position: fixed;
+    top: 48px;
+    bottom: 0;
+    left: 0;
+    width: 280px;
+    max-width: 85vw;
+    z-index: 50;
+    background: #0f131c;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.7);
+    animation: slideInLeft 0.18s ease-out;
+  }
+
+  .ultron-right-sidebar {
+    position: fixed;
+    top: 48px;
+    bottom: 0;
+    right: 0;
+    width: 280px;
+    max-width: 85vw;
+    z-index: 50;
+    background: #0f131c;
+    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.7);
+    animation: slideInRight 0.18s ease-out;
+  }
+
+  @keyframes slideInLeft {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes slideInRight {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  .ultron-center-canvas {
+    width: 100%;
+  }
+}
+
+/* MEDIUM SCREENS & CODE STUDIO (< 900px) */
+@media (max-width: 900px) {
+  .studio-split-container {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .studio-left-pane {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    height: 50%;
+    min-height: 280px;
+    flex: 1 1 auto;
+    border-right: none;
+    border-bottom: 2px solid #1c2436;
+  }
+
+  .studio-right-pane {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    height: 50%;
+    min-height: 280px;
+    flex: 1 1 auto;
+  }
+
+  .studio-topbar {
+    height: auto;
+    min-height: 48px;
+    padding: 6px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .studio-subtitle {
+    display: none;
+  }
+
+  .browser-chrome-bar {
+    height: auto;
+    min-height: 40px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .browser-address-bar {
+    order: 3;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .studio-bottom-terminal-drawer {
+    height: 230px;
+    max-height: 50vh;
+  }
+
+  .terminal-drawer-header {
+    height: auto;
+    min-height: 38px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+/* MOBILE PHONES (< 768px) */
+@media (max-width: 768px) {
+  .ultron-topbar {
+    padding: 0 0.5rem;
+    gap: 0.35rem;
+  }
+
+  .topbar-breadcrumb {
+    display: none;
+  }
+
+  .topbar-divider {
+    display: none;
+  }
+
+  .topbar-left {
+    gap: 0.35rem;
+  }
+
+  .topbar-right {
+    gap: 0.35rem;
+  }
+
+  .panel-tab-wrapper {
+    padding: 0.85rem 0.65rem;
+  }
+
+  .ultron-chat-canvas {
+    padding: 0.75rem 0.5rem 8.5rem 0.5rem;
+  }
+
+  .ultron-messages-stream {
+    gap: 1rem;
+  }
+
+  .user-bubble {
+    max-width: 92%;
+  }
+
+  .ultron-floating-input-wrapper {
+    bottom: 0.65rem;
+  }
+
+  .ultron-floating-input-box {
+    margin: 0 0.5rem;
+    padding: 0.55rem 0.75rem 0.5rem 0.75rem;
+    border-radius: 12px;
+  }
+
+  .ultron-input-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .model-pill {
+    display: none;
+  }
+
+  .status-indicator-pill {
+    display: none;
+  }
+
+  .editor-action-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .editor-meta {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .human-card-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .human-row-label {
+    min-width: 0;
+    font-size: 0.75rem;
+  }
+}
+
+/* SMALL MOBILE SCREENS (< 520px) */
+@media (max-width: 520px) {
+  .brand-badge {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 0.95rem;
+  }
+
+  .notify-bell-btn span:last-child {
+    display: none;
+  }
+
+  .toggle-btn-label {
+    display: none;
+  }
+
+  .status-pill {
+    display: none;
+  }
+
+  .stop-status-info {
+    display: none;
+  }
+
+  .emergency-stop-box {
+    padding: 0.15rem 0.35rem;
+  }
+
+  .terminal-quick-pills {
+    display: none;
+  }
+
+  .viewport-toggle-group {
+    display: none;
+  }
+
+  .studio-btn.primary {
+    display: none;
+  }
+}
+
