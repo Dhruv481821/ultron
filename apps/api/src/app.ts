@@ -1746,7 +1746,18 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     tokenVault
   );
 
-  app.get('/v1/auth/google/url', async () => {
+  app.get('/v1/auth/google/url', async (request, reply) => {
+    const status = await googleOAuth.getStatus();
+    if (!status.configured) {
+      return reply.status(400).send({
+        error: {
+          code: 'oauth_not_configured',
+          message:
+            'Google OAuth credentials are not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env, or use the Sandbox mode for offline testing.',
+          requestId: request.id
+        }
+      });
+    }
     return googleOAuth.generateAuthUrl();
   });
 
