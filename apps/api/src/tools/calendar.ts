@@ -164,6 +164,30 @@ export class MockCalendarProvider implements CalendarProvider {
   }
 }
 
+function toRfc3339DateTime(isoStr?: string): string | undefined {
+  if (!isoStr) return undefined;
+  const trimmed = isoStr.trim();
+  if (trimmed.endsWith('Z') || /[+-]\d{2}(:?\d{2})?$/.test(trimmed)) {
+    return trimmed;
+  }
+  const d = new Date(trimmed);
+  if (!isNaN(d.getTime())) {
+    return d.toISOString();
+  }
+  return `${trimmed}Z`;
+}
+
+function toGoogleEventDateTime(isoStr: string) {
+  const trimmed = isoStr.trim();
+  const userTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+
+  if (trimmed.endsWith('Z') || /[+-]\d{2}(:?\d{2})?$/.test(trimmed)) {
+    return { dateTime: trimmed, timeZone: userTimeZone };
+  }
+
+  return { dateTime: trimmed, timeZone: userTimeZone };
+}
+
 /**
  * GoogleCalendarProvider:
  * Real Google Calendar REST API v3 provider powered by authenticated OAuth tokens.
@@ -186,8 +210,14 @@ export class GoogleCalendarProvider implements CalendarProvider {
         singleEvents: 'true',
         orderBy: 'startTime'
       });
-      if (input.timeMin) params.set('timeMin', input.timeMin);
-      if (input.timeMax) params.set('timeMax', input.timeMax);
+      if (input.timeMin) {
+        const rfcMin = toRfc3339DateTime(input.timeMin);
+        if (rfcMin) params.set('timeMin', rfcMin);
+      }
+      if (input.timeMax) {
+        const rfcMax = toRfc3339DateTime(input.timeMax);
+        if (rfcMax) params.set('timeMax', rfcMax);
+      }
       if (input.maxResults) params.set('maxResults', String(Math.min(input.maxResults, 50)));
 
       const res = await fetch(
@@ -201,6 +231,8 @@ export class GoogleCalendarProvider implements CalendarProvider {
       );
 
       if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(`[GoogleCalendarProvider] list failed: HTTP ${res.status} ${errText}`);
         return this.fallback.list(input);
       }
 
@@ -302,8 +334,8 @@ export class GoogleCalendarProvider implements CalendarProvider {
       const body = {
         summary: input.summary,
         description: input.description,
-        start: { dateTime: input.start },
-        end: { dateTime: input.end },
+        start: toGoogleEventDateTime(input.start),
+        end: toGoogleEventDateTime(input.end),
         location: input.location,
         attendees: input.attendees?.map((email) => ({ email })),
         reminders: {
@@ -326,6 +358,8 @@ export class GoogleCalendarProvider implements CalendarProvider {
       );
 
       if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(`[GoogleCalendarProvider] create failed: HTTP ${res.status} ${errText}`);
         return this.fallback.create(input);
       }
 
@@ -351,7 +385,8 @@ export class GoogleCalendarProvider implements CalendarProvider {
         location: created.location ?? input.location,
         htmlLink: created.htmlLink || buildSafeCalendarUrl(start)
       };
-    } catch {
+    } catch (err) {
+      console.error('[GoogleCalendarProvider] create network error:', err);
       return this.fallback.create(input);
     }
   }
@@ -367,8 +402,8 @@ export class GoogleCalendarProvider implements CalendarProvider {
       if (input.summary) body['summary'] = input.summary;
       if (input.description) body['description'] = input.description;
       if (input.location) body['location'] = input.location;
-      if (input.start) body['start'] = { dateTime: input.start };
-      if (input.end) body['end'] = { dateTime: input.end };
+      if (input.start) body['start'] = toGoogleEventDateTime(input.start);
+      if (input.end) body['end'] = toGoogleEventDateTime(input.end);
 
       const res = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(input.eventId)}`,
@@ -383,7 +418,11 @@ export class GoogleCalendarProvider implements CalendarProvider {
         }
       );
 
-      if (!res.ok) return this.fallback.update(input);
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(`[GoogleCalendarProvider] update failed: HTTP ${res.status} ${errText}`);
+        return this.fallback.update(input);
+      }
 
       const item = (await res.json()) as {
         id: string;
