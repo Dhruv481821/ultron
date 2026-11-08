@@ -961,11 +961,9 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       let stderr = '';
 
       const isWindows = process.platform === 'win32';
-      const isCmdBuiltin =
-        isWindows &&
-        /^(dir|cls|copy|del|erase|md|mkdir|rd|rmdir|ren|rename|type|ver|vol)$/i.test(binary);
-      const spawnBin = isCmdBuiltin ? 'cmd.exe' : binary;
-      const spawnArgs = isCmdBuiltin ? ['/d', '/s', '/c', trimmed] : args;
+      const isDirectExe = isWindows && /^(node|python|py|git)$/i.test(binary);
+      const spawnBin = isWindows && !isDirectExe ? 'cmd.exe' : binary;
+      const spawnArgs = isWindows && !isDirectExe ? ['/d', '/s', '/c', trimmed] : args;
 
       return new Promise((resolveResult) => {
         let child: ReturnType<typeof spawn>;
