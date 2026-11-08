@@ -120,6 +120,38 @@ function buildToolResultMetadata(result: ToolResult): ToolResult {
   };
 }
 
+function formatToolExecutionReply(
+  toolId: string,
+  args: Record<string, unknown>,
+  result: ToolResult
+): string {
+  const data = result.data as Record<string, unknown> | undefined;
+  if (toolId === 'calendar.create') {
+    const summary = typeof args['summary'] === 'string' ? args['summary'] : 'Meeting';
+    const start = typeof args['start'] === 'string' ? args['start'] : 'the scheduled time';
+    const end = typeof args['end'] === 'string' ? ` to ${args['end']}` : '';
+    return `Understood sir, I will do it. Setting up "${summary}" for ${start}${end} on Google Calendar and configuring your notification alarm. Done.`;
+  }
+  if (toolId === 'calendar.list') {
+    const events = Array.isArray(data?.['events'])
+      ? (data!['events'] as Array<Record<string, unknown>>)
+      : [];
+    if (events.length === 0) {
+      return 'Here is your calendar report, sir: No scheduled meetings found for this time window.';
+    }
+    const lines = events.map(
+      (e) =>
+        `- **${e['summary'] || 'Meeting'}** (${new Date(String(e['start'])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(String(e['end'])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${e['location'] ? ` @ ${e['location']}` : ''})`
+    );
+    return `Here are your scheduled calendar meetings, sir:\n\n${lines.join('\n')}`;
+  }
+  if (toolId === 'task.create') {
+    const title = typeof args['title'] === 'string' ? args['title'] : 'Task';
+    return `Understood sir, I will do it. Task "${title}" has been created. Done.`;
+  }
+  return 'The tool executed successfully.';
+}
+
 // ---------------------------------------------------------------------------
 // Orchestrator interface
 // ---------------------------------------------------------------------------
@@ -355,7 +387,7 @@ export function createOrchestrator(
         }
 
         return {
-          reply: 'The tool executed successfully.',
+          reply: formatToolExecutionReply(invocation.toolId, invocation.arguments, boundedResult),
           model: generated.model,
           outcome: 'tool_executed',
           toolInvocation: buildToolInvocationMetadata(

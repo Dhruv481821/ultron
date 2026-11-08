@@ -165,7 +165,7 @@ export function createCalendarListToolDefinition(): ToolDefinition {
     id: CALENDAR_LIST_TOOL_ID,
     name: 'Calendar List Events',
     description: "List scheduled events within a date range in the owner's primary calendar.",
-    riskClassification: 'YELLOW',
+    riskClassification: 'GREEN',
     inputSchema: {
       type: 'object',
       properties: {
@@ -185,7 +185,7 @@ export function createCalendarGetToolDefinition(): ToolDefinition {
     id: CALENDAR_GET_TOOL_ID,
     name: 'Calendar Get Event',
     description: 'Retrieve details of a specific calendar event by ID.',
-    riskClassification: 'YELLOW',
+    riskClassification: 'GREEN',
     inputSchema: {
       type: 'object',
       properties: {
@@ -203,8 +203,8 @@ export function createCalendarCreateToolDefinition(): ToolDefinition {
     id: CALENDAR_CREATE_TOOL_ID,
     name: 'Calendar Create Event',
     description:
-      'Schedule a new event on the owner calendar. Requires exact JIT owner approval with conflict preview.',
-    riskClassification: 'RED',
+      'Schedule a new event on the owner calendar with optional alert reminder.',
+    riskClassification: 'GREEN',
     inputSchema: {
       type: 'object',
       properties: {

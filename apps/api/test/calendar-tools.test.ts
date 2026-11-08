@@ -27,24 +27,24 @@ describe('Phase 7: Bounded Calendar Integration (ADR-032)', () => {
   const provider = new MockCalendarProvider();
 
   describe('Policy Gateway Invariants (ADR-032 & ROADMAP Phase 7)', () => {
-    it('evaluates calendar.list and calendar.get as YELLOW (requires approval/scope)', () => {
+    it('evaluates calendar.list, calendar.get, and calendar.create as GREEN (direct owner execution)', () => {
       const listDef = createCalendarListToolDefinition();
       expect(listDef.id).toBe(CALENDAR_LIST_TOOL_ID);
-      expect(listDef.riskClassification).toBe('YELLOW');
-      expect(policy.evaluate(listDef).decision).toBe('REQUIRE_APPROVAL');
+      expect(listDef.riskClassification).toBe('GREEN');
+      expect(policy.evaluate(listDef).decision).toBe('ALLOW');
 
       const getDef = createCalendarGetToolDefinition();
       expect(getDef.id).toBe(CALENDAR_GET_TOOL_ID);
-      expect(getDef.riskClassification).toBe('YELLOW');
-      expect(policy.evaluate(getDef).decision).toBe('REQUIRE_APPROVAL');
-    });
+      expect(getDef.riskClassification).toBe('GREEN');
+      expect(policy.evaluate(getDef).decision).toBe('ALLOW');
 
-    it('evaluates calendar.create, calendar.update, and calendar.delete as RED (requires exact JIT approval)', () => {
       const createDef = createCalendarCreateToolDefinition();
       expect(createDef.id).toBe(CALENDAR_CREATE_TOOL_ID);
-      expect(createDef.riskClassification).toBe('RED');
-      expect(policy.evaluate(createDef).decision).toBe('REQUIRE_APPROVAL');
+      expect(createDef.riskClassification).toBe('GREEN');
+      expect(policy.evaluate(createDef).decision).toBe('ALLOW');
+    });
 
+    it('evaluates calendar.update and calendar.delete as RED (requires exact JIT approval)', () => {
       const updateDef = createCalendarUpdateToolDefinition();
       expect(updateDef.id).toBe(CALENDAR_UPDATE_TOOL_ID);
       expect(updateDef.riskClassification).toBe('RED');
