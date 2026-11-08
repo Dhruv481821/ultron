@@ -4997,3 +4997,74 @@ body,
   font-style: italic;
 }
 
+/* Standby Wake-Word Pill & JARVIS Hands-Free Mode */
+.jarvis-standby-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.75rem;
+  margin-bottom: 0.4rem;
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.08), rgba(15, 23, 42, 0.65));
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  color: #94a3b8;
+  animation: fadeIn 0.2s ease-in-out;
+}
+
+.standby-pill-left {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.standby-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #00f0ff;
+  box-shadow: 0 0 6px #00f0ff, 0 0 12px rgba(0, 240, 255, 0.5);
+  animation: arcReactorPulse 2s infinite ease-in-out;
+}
+
+.standby-text {
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+.standby-text strong {
+  color: #00f0ff;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.standby-quick-mic-btn {
+  background: rgba(0, 240, 255, 0.12);
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  color: #00f0ff;
+  border-radius: 9999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.18rem 0.55rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.standby-quick-mic-btn:hover {
+  background: rgba(0, 240, 255, 0.25);
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.3);
+  transform: translateY(-1px);
+}
+
+.toolbar-btn.wake-word-btn {
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.toolbar-btn.wake-word-btn.wake-active {
+  border-color: #00f0ff !important;
+  color: #00f0ff !important;
+  background: rgba(0, 240, 255, 0.12) !important;
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.25);
+}
+
+

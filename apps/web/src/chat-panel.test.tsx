@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatPanel } from './chat-panel.js';
 
@@ -90,5 +90,91 @@ describe('ChatPanel', () => {
     fireEvent.click(voiceBtn);
 
     expect(screen.getByText(/Voice recognition is not supported in this browser/i)).toBeTruthy();
+  });
+
+  it('renders JARVIS standby wake-word pill and toggles wake-word listening', () => {
+    render(<ChatPanel />);
+
+    // Verify standby pill is visible on initial load
+    expect(screen.getByTestId('jarvis-standby-pill')).toBeTruthy();
+    expect(screen.getByText(/Standby: Say/i)).toBeTruthy();
+
+    const wakeWordToggleBtn = screen.getByRole('button', { name: /Wake Word ON/i });
+    expect(wakeWordToggleBtn).toBeTruthy();
+
+    // Toggle OFF
+    fireEvent.click(wakeWordToggleBtn);
+    expect(screen.queryByTestId('jarvis-standby-pill')).toBeNull();
+    expect(screen.getByRole('button', { name: /Wake Word OFF/i })).toBeTruthy();
+
+    // Toggle back ON
+    fireEvent.click(screen.getByRole('button', { name: /Wake Word OFF/i }));
+    expect(screen.getByTestId('jarvis-standby-pill')).toBeTruthy();
+  });
+
+  it('activates JARVIS command HUD when wake word "Ultron" is spoken', () => {
+    let capturedOnResult: ((e: unknown) => void) | null = null;
+
+    class MockSpeechRec {
+      continuous = false;
+      interimResults = false;
+      lang = '';
+      onstart: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onerror: ((e: { error: string }) => void) | null = null;
+      onresult: ((e: unknown) => void) | null = null;
+
+      start() {
+        capturedOnResult = this.onresult;
+        if (this.onstart) this.onstart();
+      }
+      stop() {
+        if (this.onend) this.onend();
+      }
+      abort() {
+        if (this.onend) this.onend();
+      }
+    }
+
+    vi.stubGlobal('SpeechRecognition', MockSpeechRec);
+    (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = MockSpeechRec;
+
+    const mockSpeak = vi.fn();
+    (window as unknown as { speechSynthesis?: unknown }).speechSynthesis = {
+      speak: mockSpeak,
+      cancel: vi.fn(),
+      getVoices: () => []
+    };
+    vi.stubGlobal('SpeechSynthesisUtterance', class {
+      text = '';
+      rate = 1;
+      pitch = 1;
+      voice = null;
+      constructor(t: string) {
+        this.text = t;
+      }
+    });
+
+    render(<ChatPanel />);
+
+    // Ultron starts in standby mode
+    expect(screen.getByTestId('jarvis-standby-pill')).toBeTruthy();
+    expect(screen.queryByTestId('jarvis-voice-hud')).toBeNull();
+
+    // Simulate user speaking wake word "Ultron"
+    expect(capturedOnResult).not.toBeNull();
+    act(() => {
+      capturedOnResult!({
+        resultIndex: 0,
+        results: [
+          [{ transcript: 'Ultron' }]
+        ]
+      });
+    });
+
+    // Verify HUD is activated
+    expect(screen.getByTestId('jarvis-voice-hud')).toBeTruthy();
+    // Verify Ultron responds verbally: "Yes sir, how can I help you?"
+    expect(mockSpeak).toHaveBeenCalled();
   });
 });

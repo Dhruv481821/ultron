@@ -83,6 +83,12 @@ export function ChatPanel({
     }
     return true;
   });
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return localStorage.getItem('ultron_wake_word_enabled') !== 'false';
+    }
+    return true;
+  });
   const [autoSendVoice, setAutoSendVoice] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [audioVolume, setAudioVolume] = useState<number>(0);
@@ -97,6 +103,11 @@ export function ChatPanel({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const isSubmittingRef = useRef<boolean>(false);
+  const isSpeakingRef = useRef<boolean>(false);
+  const wakeWordEnabledRef = useRef<boolean>(true);
+  wakeWordEnabledRef.current = wakeWordEnabled;
+  const isListeningRef = useRef(false);
+  isListeningRef.current = isListening;
 
   // Persist messages in localStorage on every state change
   useEffect(() => {
@@ -343,12 +354,28 @@ export function ChatPanel({
         utterance.voice = bestVoice;
       }
 
-      utterance.onstart = () => setIsSpeaking(true);
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
+      utterance.onstart = () => {
+        isSpeakingRef.current = true;
+        setIsSpeaking(true);
+      };
+      utterance.onend = () => {
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (wakeWordEnabledRef.current && !isListeningRef.current) {
+          void startListening(true);
+        }
+      };
+      utterance.onerror = () => {
+        isSpeakingRef.current = false;
+        setIsSpeaking(false);
+        if (wakeWordEnabledRef.current && !isListeningRef.current) {
+          void startListening(true);
+        }
+      };
 
       window.speechSynthesis.speak(utterance);
     } catch {
+      isSpeakingRef.current = false;
       setIsSpeaking(false);
     }
   };
@@ -361,6 +388,7 @@ export function ChatPanel({
         // ignore
       }
     }
+    isSpeakingRef.current = false;
     setIsSpeaking(false);
   };
 
@@ -402,26 +430,34 @@ export function ChatPanel({
     );
   };
 
-  const startListening = async () => {
+  const startListening = async (standbyOnly: boolean = false) => {
+    const isStandby = standbyOnly === true;
     const SpeechRecClass = getSpeechRecognitionClass() as
       | { new (): any }
       | null;
 
     if (!SpeechRecClass) {
-      setError(
-        'Voice recognition is not supported in this browser. Please use Google Chrome, Microsoft Edge, or Safari.'
-      );
+      if (!isStandby) {
+        setError(
+          'Voice recognition is not supported in this browser. Please use Google Chrome, Microsoft Edge, or Safari.'
+        );
+      }
       return;
     }
 
-    stopSpeaking();
-    setError(null);
-    setLiveTranscript('');
-    isListeningRef.current = true;
-    setIsListening(true);
+    if (!isStandby) {
+      stopSpeaking();
+      setError(null);
+      setLiveTranscript('');
+      isListeningRef.current = true;
+      setIsListening(true);
+    } else {
+      isListeningRef.current = false;
+      setIsListening(false);
+    }
 
-    // 1. Prompt browser microphone access via getUserMedia & bind real audio visualizer
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+    // 1. Prompt browser microphone access via getUserMedia & bind real audio visualizer (only needed when active HUD is open)
+    if (!isStandby && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaStreamRef.current = stream;
@@ -485,10 +521,19 @@ export function ChatPanel({
           : 'en-US';
 
       recognition.onstart = () => {
-        setIsListening(true);
+        if (isListeningRef.current) {
+          setIsListening(true);
+        }
       };
 
+      const wakeWordRegex = /\b(?:hey\s+|hi\s+|ok\s+|hello\s+)?(?:ultron|ultra|oltron|eltron|altron)\b/i;
+
       recognition.onresult = (event: any) => {
+        // Prevent feedback loop: If Ultron is currently speaking through TTS, ignore microphone transcripts
+        if (isSpeakingRef.current) {
+          return;
+        }
+
         let interim = '';
         let final = '';
 
@@ -502,17 +547,57 @@ export function ChatPanel({
         }
 
         const activeText = (final || interim).trim();
-        setLiveTranscript(activeText);
+        if (!activeText) return;
+
+        // Mode 1: In Standby mode (quiet wake word listener)
+        if (!isListeningRef.current) {
+          if (wakeWordRegex.test(activeText)) {
+            // Wake word detected!
+            const parts = activeText.split(wakeWordRegex);
+            const commandRemainder = (parts[parts.length - 1] || '')
+              .replace(/^[,\s.!?:;-]+/, '')
+              .trim();
+
+            if (commandRemainder.length >= 3) {
+              // User spoke wake word and command together: "Ultron open antigravity"
+              setIsListening(true);
+              isListeningRef.current = true;
+              setInput(commandRemainder);
+              setLiveTranscript(commandRemainder);
+              speakResponse('Yes sir, right away.');
+              if (autoSendVoice) {
+                if (autoSendTimerRef.current) clearTimeout(autoSendTimerRef.current);
+                autoSendTimerRef.current = setTimeout(() => {
+                  stopListening();
+                  void handleSubmit(commandRemainder);
+                }, 1200);
+              }
+            } else {
+              // User called Ultron: "Ultron" or "Hey Ultron" -> Prompt "Yes sir, how can I help you?"
+              speakResponse('Yes sir, how can I help you?');
+              setIsListening(true);
+              isListeningRef.current = true;
+              setLiveTranscript('');
+              setInput('');
+            }
+          }
+          return;
+        }
+
+        // Mode 2: In Active Command HUD mode
+        const cleanCommand =
+          activeText.replace(wakeWordRegex, '').replace(/^[,\s.!?:;-]+/, '').trim() || activeText;
+        setLiveTranscript(cleanCommand);
 
         if (final.trim()) {
-          const finalClean = final.trim();
+          const finalClean = cleanCommand;
           setInput(finalClean);
           if (textareaRef.current) {
             textareaRef.current.style.height = 'auto';
             textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
           }
 
-          if (autoSendVoice) {
+          if (autoSendVoice && finalClean) {
             if (autoSendTimerRef.current) clearTimeout(autoSendTimerRef.current);
             autoSendTimerRef.current = setTimeout(() => {
               stopListening();
@@ -520,47 +605,63 @@ export function ChatPanel({
             }, 1400);
           }
         } else if (interim.trim()) {
-          setInput(interim.trim());
+          setInput(cleanCommand);
         }
       };
 
       recognition.onerror = (event: any) => {
         console.warn('Speech recognition error:', event.error);
         if (event.error === 'no-speech') {
-          // User paused speaking; keep listening without terminating
           return;
         }
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setError(
-            'Microphone permission blocked. Please enable microphone permissions in your browser address bar.'
-          );
+          if (!isStandby) {
+            setError(
+              'Microphone permission blocked. Please enable microphone permissions in your browser address bar.'
+            );
+          }
           stopListening();
           return;
         }
         if (event.error === 'network') {
-          setError(
-            'Browser speech recognition network error. In Brave, go to Settings > Privacy and enable "Google services for speech recognition", or use Google Chrome/Microsoft Edge.'
-          );
+          if (!isStandby) {
+            setError(
+              'Browser speech recognition network error. In Brave, go to Settings > Privacy and enable "Google services for speech recognition", or use Google Chrome/Microsoft Edge.'
+            );
+          }
           stopListening();
           return;
         }
         if (event.error === 'audio-capture') {
-          setError(
-            'Microphone audio capture failed. Ensure a microphone is connected and not occupied by another app.'
-          );
+          if (!isStandby) {
+            setError(
+              'Microphone audio capture failed. Ensure a microphone is connected and not occupied by another app.'
+            );
+          }
           stopListening();
           return;
         }
-        setError(`Speech recognition encountered: ${event.error}. Click Voice to retry.`);
+        if (!isStandby) {
+          setError(`Speech recognition encountered: ${event.error}. Click Voice to retry.`);
+        }
         stopListening();
       };
 
       recognition.onend = () => {
+        if (isSpeakingRef.current) {
+          return;
+        }
         if (isListeningRef.current && !isSubmittingRef.current) {
           try {
             recognition.start();
           } catch {
             setIsListening(false);
+          }
+        } else if (wakeWordEnabledRef.current && !isSubmittingRef.current) {
+          try {
+            recognition.start();
+          } catch {
+            // ignore
           }
         } else {
           setIsListening(false);
@@ -571,13 +672,16 @@ export function ChatPanel({
       recognition.start();
     } catch (err) {
       console.error('Failed to start speech recognition:', err);
-      setError('Could not start speech recognition. Please check browser microphone permissions.');
+      if (!isStandby) {
+        setError('Could not start speech recognition. Please check browser microphone permissions.');
+      }
       stopListening();
     }
   };
 
   const stopListening = () => {
     isListeningRef.current = false;
+    setIsListening(false);
     if (autoSendTimerRef.current) {
       clearTimeout(autoSendTimerRef.current);
       autoSendTimerRef.current = null;
@@ -590,7 +694,39 @@ export function ChatPanel({
       }
     }
     stopMediaStream();
-    setIsListening(false);
+    if (wakeWordEnabledRef.current && !isSubmittingRef.current && !isSpeakingRef.current) {
+      setTimeout(() => {
+        if (wakeWordEnabledRef.current && !isListeningRef.current && !isSpeakingRef.current) {
+          void startListening(true);
+        }
+      }, 500);
+    }
+  };
+
+  const toggleWakeWord = () => {
+    setWakeWordEnabled((prev) => {
+      const next = !prev;
+      wakeWordEnabledRef.current = next;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem('ultron_wake_word_enabled', String(next));
+      }
+      if (!next) {
+        if (!isListeningRef.current) {
+          if (recognitionRef.current) {
+            try {
+              recognitionRef.current.stop();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } else {
+        if (!isListeningRef.current) {
+          void startListening(true);
+        }
+      }
+      return next;
+    });
   };
 
   const toggleVoiceOutput = () => {
@@ -613,8 +749,15 @@ export function ChatPanel({
     }
   }, [isEmergencyStopped]);
 
-  const isListeningRef = useRef(false);
-  isListeningRef.current = isListening;
+  useEffect(() => {
+    if (wakeWordEnabled) {
+      void startListening(true);
+    }
+    return () => {
+      stopListening();
+      stopSpeaking();
+    };
+  }, []);
 
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -623,7 +766,7 @@ export function ChatPanel({
         if (isListeningRef.current) {
           stopListening();
         } else {
-          startListening();
+          void startListening(false);
         }
       }
     };
@@ -740,6 +883,9 @@ export function ChatPanel({
     } finally {
       setLoading(false);
       isSubmittingRef.current = false;
+      if (!voiceOutputEnabled && wakeWordEnabledRef.current && !isListeningRef.current) {
+        void startListening(true);
+      }
     }
   };
 
@@ -944,6 +1090,26 @@ export function ChatPanel({
       {/* Modern Floating Bottom Input Bar */}
       <div className="ultron-floating-input-wrapper">
         <div className={`ultron-floating-input-box ${isListening ? 'listening-glow' : ''}`}>
+          {/* JARVIS Standby Wake-Word Pill */}
+          {wakeWordEnabled && !isListening && (
+            <div className="jarvis-standby-pill" data-testid="jarvis-standby-pill">
+              <div className="standby-pill-left">
+                <span className="standby-pulse-dot" />
+                <span className="standby-text">
+                  Standby: Say <strong>"Ultron"</strong> to activate
+                </span>
+              </div>
+              <button
+                type="button"
+                className="standby-quick-mic-btn"
+                onClick={() => void startListening(false)}
+                title="Activate Voice Command immediately (or say 'Ultron')"
+              >
+                🎙️ Speak Now
+              </button>
+            </div>
+          )}
+
           {/* JARVIS Speaking Pill Indicator */}
           {isSpeaking && (
             <div className="jarvis-speaking-pill" data-testid="jarvis-speaking-pill">
@@ -1051,7 +1217,7 @@ export function ChatPanel({
                   <span className="live-transcript-prompt">
                     {audioVolume > 5
                       ? '🎙️ Hearing audio, transcribing command…'
-                      : 'Listening… Speak your command naturally (e.g. "Create a red box", "What is my name?").'}
+                      : 'Yes sir, how can I help you? Speak your command naturally…'}
                   </span>
                 )}
               </div>
@@ -1144,7 +1310,7 @@ export function ChatPanel({
                     ? 'Stop Voice Command (Alt+V)'
                     : 'Voice Command - Talk to Ultron (Alt+V)'
                 }
-                onClick={isListening ? stopListening : startListening}
+                onClick={isListening ? stopListening : () => void startListening(false)}
               >
                 <span className={`btn-icon ${isListening ? 'pulse-mic' : ''}`}>
                   {isListening ? '🔴' : '🎙️'}
@@ -1164,6 +1330,20 @@ export function ChatPanel({
               >
                 <span className="btn-icon">{voiceOutputEnabled ? '🔊' : '🔇'}</span>
                 <span className="tts-label">{voiceOutputEnabled ? 'Voice ON' : 'Voice OFF'}</span>
+              </button>
+              <button
+                type="button"
+                className={`toolbar-btn wake-word-btn ${wakeWordEnabled ? 'wake-active' : ''}`}
+                aria-label={wakeWordEnabled ? 'Wake Word ON ("Ultron")' : 'Wake Word OFF'}
+                title={
+                  wakeWordEnabled
+                    ? 'Hands-Free Wake Word Active: Say "Ultron" anytime to activate Ultron - Click to Disable'
+                    : 'Wake Word Inactive - Click to enable hands-free "Ultron" activation'
+                }
+                onClick={toggleWakeWord}
+              >
+                <span className="btn-icon">⚡</span>
+                <span className="wake-label">{wakeWordEnabled ? 'Wake: "Ultron"' : 'Wake: OFF'}</span>
               </button>
               {availableModels.length > 0 ? (
                 <div className="model-select-wrapper" title="Choose AI Provider / Model">
