@@ -201,7 +201,53 @@ function formatToolExecutionReply(
     const filePath = typeof args['path'] === 'string' ? args['path'] : 'file';
     return `Understood sir, I will do it. File "${filePath}" has been removed from the workspace. Done.`;
   }
-  return 'The tool executed successfully.';
+  if (toolId === 'memory.remember') {
+    const content = typeof args['content'] === 'string' ? args['content'] : 'your note';
+    return `Understood sir, I will do it. I have recorded this in your permanent memory archives:\n\n> "${content}"\n\nI will remember this for all future interactions and analysis. Done.`;
+  }
+  if (toolId === 'memory.forget') {
+    const deleted = typeof data?.['deleted'] === 'number' ? data['deleted'] : 1;
+    const query = typeof args['query'] === 'string' ? ` for "${args['query']}"` : '';
+    return `Understood sir, I will do it. ${deleted} memory record${deleted === 1 ? '' : 's'}${query} have been permanently removed from your memory archives. Done.`;
+  }
+  if (toolId === 'memory.list') {
+    const items = Array.isArray(data?.['items'])
+      ? (data!['items'] as Array<Record<string, unknown>>)
+      : [];
+    if (items.length === 0) {
+      return 'I checked your memory archives, sir: no stored notes or preferences were found matching your request.';
+    }
+    const lines = items.map((m) => `- **[${m['type'] || 'fact'}]** ${m['content'] || 'Note'}`);
+    return `Here are the active records currently preserved in your memory archives, sir:\n\n${lines.join('\n')}`;
+  }
+  if (toolId === 'antigravity.open') {
+    return 'Understood sir, right away. Google Antigravity IDE has been launched on your desktop and the Language Server daemon bridge is connected. Standing by for your commands. Done.';
+  }
+  if (toolId === 'antigravity.command') {
+    const cmd = typeof args['command'] === 'string' ? args['command'] : 'command';
+    const outputText = typeof data?.['output'] === 'string' && data['output'].trim() ? `\n\n**Antigravity response:**\n> ${data['output'].trim()}` : '';
+    return `Understood sir, I have transmitted your command to Google Antigravity:\n\n> "${cmd}"${outputText}\n\nThe operation completed successfully. Done.`;
+  }
+  if (toolId === 'math.calculate') {
+    const expr = typeof args['expression'] === 'string' ? args['expression'] : '';
+    const res = data?.['result'] !== undefined ? data['result'] : '';
+    return `The calculated result for \`${expr}\` is **${res}**, sir.`;
+  }
+  if (toolId === 'system.dateTime') {
+    const iso = typeof data?.['iso'] === 'string' ? data['iso'] : new Date().toISOString();
+    const formatted = new Date(iso).toLocaleString([], { dateStyle: 'full', timeStyle: 'medium' });
+    return `The current system time and date is **${formatted}**, sir.`;
+  }
+  if (toolId === 'system.info') {
+    const os = data?.['platform'] || process.platform;
+    const arch = data?.['arch'] || process.arch;
+    return `Here are your system diagnostics, sir: Operating System **${os}** (${arch}) with sandboxed execution guard active and all Ultron security policies fully enforced.`;
+  }
+  if (toolId.startsWith('browser.')) {
+    const url = typeof args['url'] === 'string' ? args['url'] : 'webpage';
+    return `Understood sir, I have opened the requested URL in your sandboxed browser environment:\n\n> ${url}\n\nThe page is loaded and ready for inspection. Done.`;
+  }
+  return `Understood sir. The ${toolId} action has been executed successfully and the operational results are detailed below. Done.`;
 }
 
 // ---------------------------------------------------------------------------

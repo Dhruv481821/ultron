@@ -65,7 +65,7 @@ export function createMemoryForgetToolDefinition(): ToolDefinition {
     id: MEMORY_FORGET_TOOL_ID,
     name: 'Forget Memory',
     description:
-      'Removes a stored fact, preference, or note from memory by its id or by searching keyword content.',
+      'Permanently deletes a stored fact, preference, or note from memory by its id or keyword query. ONLY use this when the user explicitly commands to forget, delete, or erase a memory. NEVER use this to answer questions or lookup information.',
     riskClassification: 'GREEN',
     inputSchema: {
       type: 'object',
