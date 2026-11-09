@@ -92,6 +92,15 @@ STOP_REGEX = re.compile(
     re.IGNORECASE
 )
 
+# Full-Duplex Interruption & Barge-in keywords
+INTERRUPT_REGEX = re.compile(
+    r'\b('
+    r'wait|stop|hold\s*on|listen|no|pause|quiet|shut\s*up|cancel|never\s*mind|wrong|'
+    r'this\s+is\s+wrong|i\s+want|tell\s+me|change\s+that|instead|ultron|hey'
+    r')\b',
+    re.IGNORECASE
+)
+
 # Negation, denial, or protest phrasing
 NEGATION_REGEX = re.compile(
     r'\b('
@@ -123,11 +132,179 @@ def is_hallucinated_repetition(text: str) -> bool:
     return False
 
 
+def is_self_speech_echo(transcribed: str, speech_ref: str) -> bool:
+    """Return True if transcribed text is acoustic echo from laptop speakers."""
+    if not speech_ref or not transcribed:
+        return False
+
+    clean_t = re.sub(r'[^a-zA-Z0-9\s]', '', transcribed.lower()).strip()
+    clean_ref = re.sub(r'[^a-zA-Z0-9\s]', '', speech_ref.lower()).strip()
+
+    if not clean_t or not clean_ref:
+        return False
+
+    # Strong interruption keywords: if any of these are present and were NOT in the reference speech,
+    # it is guaranteed to be a human user interrupting, NOT an echo!
+    STRONG_INTERRUPT_WORDS = {'wait', 'stop', 'hold', 'listen', 'wrong', 'cancel', 'pause', 'shut', 'instead'}
+    t_words = clean_t.split()
+    ref_words = set(clean_ref.split())
+
+    user_has_interrupt_keyword = any(w in STRONG_INTERRUPT_WORDS for w in t_words if w not in ref_words)
+    if user_has_interrupt_keyword:
+        return False
+
+    # Exact substring match: e.g. "background systems online" inside "ultron background systems online sir standing by"
+    if clean_t in clean_ref:
+        return True
+
+    # Trigram match: if 3 consecutive words appear in clean_ref and no interrupt word
+    for i in range(len(t_words) - 2):
+        trigram = f"{t_words[i]} {t_words[i+1]} {t_words[i+2]}"
+        if trigram in clean_ref:
+            return True
+
+    # Word overlap check: what fraction of the transcribed words appear in the reference speech?
+    matching_count = sum(1 for w in t_words if w in ref_words)
+    overlap_ratio = matching_count / len(t_words) if t_words else 0.0
+
+    # If 50% or more words are from Ultron's own speech and there are no novel command keywords:
+    if overlap_ratio >= 0.5:
+        novel_words = [w for w in t_words if w not in ref_words]
+        # Ignore common filler/stop words
+        meaningful_novel = [
+            w for w in novel_words
+            if w not in {'the', 'a', 'an', 'and', 'or', 'is', 'it', 'to', 'in', 'of', 'for', 'you', 'i', 'my', 'your', 'me', 'sir', 'please'}
+        ]
+        if len(meaningful_novel) == 0:
+            return True
+
+    return False
+
+
+class SpeechWorker(threading.Thread):
+    """Asynchronous SAPI TTS engine supporting instant barge-in / interruption."""
+
+    def __init__(self):
+        super().__init__(name="SpeechWorker", daemon=True)
+        self.speech_queue = queue.Queue()
+        self.speaker = None
+        self._is_speaking = False
+        self.interrupted = threading.Event()
+        self.stop_event = threading.Event()
+        self.current_text = ""
+        self.last_speech_text = ""
+        self.last_speech_end_time = 0.0
+
+    @property
+    def is_speaking(self) -> bool:
+        if self._is_speaking:
+            return True
+        if self.speaker:
+            try:
+                return self.speaker.Status.RunningState != 1
+            except Exception:
+                pass
+        return False
+
+    def get_recent_speech(self) -> str:
+        """Return the current or recently spoken text for acoustic echo verification."""
+        if self.is_speaking:
+            return self.current_text or self.last_speech_text
+        if (time.time() - self.last_speech_end_time) < 2.5:
+            return self.last_speech_text
+        return ""
+
+    def wait_until_done(self, timeout: float = 6.0):
+        """Wait until current speech and queued items finish speaking."""
+        start = time.time()
+        time.sleep(0.05)
+        while time.time() - start < timeout:
+            if not self.speech_queue.empty() or self._is_speaking:
+                time.sleep(0.05)
+                continue
+            if self.speaker and self.speaker.Status.RunningState != 1:
+                time.sleep(0.05)
+                continue
+            break
+
+    def run(self):
+        pythoncom.CoInitialize()
+        try:
+            self.speaker = win32com.client.Dispatch("SAPI.SpVoice")
+            voices = self.speaker.GetVoices()
+            for i in range(voices.Count):
+                v = voices.Item(i)
+                if "david" in v.GetDescription().lower():
+                    self.speaker.Voice = v
+                    break
+            self.speaker.Rate = 1
+            self.speaker.Volume = 100
+
+            while not self.stop_event.is_set():
+                try:
+                    text = self.speech_queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+
+                if not text:
+                    continue
+
+                self.current_text = text
+                self.last_speech_text = text
+                self.interrupted.clear()
+                self._is_speaking = True
+                logger.info(f"Ultron Speaking: {text}")
+
+                # SVSFlagsAsync = 1 (Async output so we can interrupt mid-sentence)
+                self.speaker.Speak(text, 1)
+
+                while not self.stop_event.is_set():
+                    if self.interrupted.is_set():
+                        # SVSFPurgeBeforeSpeak (2) | SVSFlagsAsync (1) = 3
+                        self.speaker.Speak("", 3)
+                        logger.info("[BARGE-IN]: Speech interrupted and purged.")
+                        break
+                    # RunningState == 1 means playback is complete
+                    if self.speaker.Status.RunningState == 1:
+                        break
+                    time.sleep(0.03)
+
+                self._is_speaking = False
+                self.current_text = ""
+                self.last_speech_end_time = time.time()
+                self.speech_queue.task_done()
+        except Exception as e:
+            logger.error(f"SpeechWorker error: {e}")
+        finally:
+            pythoncom.CoUninitialize()
+
+    def speak(self, text: str):
+        if text and text.strip():
+            self.speech_queue.put(text.strip())
+
+    def interrupt(self):
+        self.interrupted.set()
+        while not self.speech_queue.empty():
+            try:
+                self.speech_queue.get_nowait()
+                self.speech_queue.task_done()
+            except Exception:
+                break
+        if self.speaker:
+            try:
+                self.speaker.Speak("", 3)
+            except Exception:
+                pass
+        self._is_speaking = False
+        self.current_text = ""
+        self.last_speech_end_time = time.time()
+
+
 class VoiceDaemon:
     def __init__(self, debug=False):
         self.debug = debug
         self.running = False
-        self.is_speaking = False
+        self.speech_worker = SpeechWorker()
         self.audio_queue = queue.Queue()
         self.whisper_model = None
         self.mic_index = None
@@ -137,6 +314,10 @@ class VoiceDaemon:
         self.block_size = 1600  # 100ms per block at 16000Hz
         self.ambient_rms = 0.005
         self.conversation_id = "jarvis-daemon-session"
+
+    @property
+    def is_speaking(self) -> bool:
+        return self.speech_worker.is_speaking
 
     def _read_api_token(self) -> str:
         if os.path.exists(TOKEN_PATH):
@@ -195,39 +376,11 @@ class VoiceDaemon:
         return text
 
     def speak(self, text: str, acknowledge_first=False):
-        """Speak text aloud using native Windows SAPI (Microsoft David)."""
+        """Speak text aloud via background SpeechWorker supporting instant barge-in."""
         clean_text = self.clean_text_for_speech(text)
         if not clean_text:
             return
-
-        logger.info(f"Ultron Speaking: {clean_text}")
-        self.is_speaking = True
-        try:
-            pythoncom.CoInitialize()
-            speaker = win32com.client.Dispatch("SAPI.SpVoice")
-            # Select David voice if available
-            voices = speaker.GetVoices()
-            for i in range(voices.Count):
-                v = voices.Item(i)
-                if "david" in v.GetDescription().lower():
-                    speaker.Voice = v
-                    break
-            speaker.Rate = 1  # Crisp, slightly energetic pace
-            speaker.Volume = 100
-            speaker.Speak(clean_text)
-            pythoncom.CoUninitialize()
-        except Exception as e:
-            logger.error(f"SAPI Speak error: {e}")
-        finally:
-            # Short cooldown so microphone doesn't capture speaker echo
-            time.sleep(0.35)
-            # Clear any buffered audio captured during speech
-            while not self.audio_queue.empty():
-                try:
-                    self.audio_queue.get_nowait()
-                except queue.Empty:
-                    break
-            self.is_speaking = False
+        self.speech_worker.speak(clean_text)
 
     def play_wake_chime(self):
         """Play a subtle high-tech wake chime."""
@@ -321,16 +474,20 @@ class VoiceDaemon:
             return f"An error occurred while executing your command, sir: {str(e)}"
 
     def record_command_utterance(self, timeout_sec=6.5, silence_sec=0.45) -> str:
-        """Listen actively for a voice command utterance after wake word."""
-        self.play_listen_chime()
-        logger.info(f"Listening for command (timeout={timeout_sec}s)...")
+        """Listen actively for a voice command utterance after wake word or follow-up prompt."""
+        # Ensure any active TTS finishes speaking before recording user response
+        self.speech_worker.wait_until_done(timeout=5.0)
+        time.sleep(0.35)  # Acoustic cooldown for speaker reverberation to die out
 
-        # Drain old queue frames
+        # Drain audio queue so no speech echo is buffered
         while not self.audio_queue.empty():
             try:
                 self.audio_queue.get_nowait()
             except queue.Empty:
                 break
+
+        self.play_listen_chime()
+        logger.info(f"Listening for command (timeout={timeout_sec}s)...")
 
         frames = []
         speech_started = False
@@ -374,11 +531,74 @@ class VoiceDaemon:
         return match.group(0), after_text
 
     def process_utterance(self, audio_data: np.ndarray, rms: float):
-        """Transcribe utterance, enforce strict wake word, and handle actions."""
+        """Transcribe utterance, handle full-duplex interruption, enforce wake word, and execute."""
         transcribed = self.transcribe_audio(audio_data)
         if not transcribed:
             return
 
+        recent_speech = self.speech_worker.get_recent_speech()
+        is_active_speech = self.is_speaking
+
+        # -------------------------------------------------------------------
+        # 1. Acoustic Speaker Echo Suppression
+        # -------------------------------------------------------------------
+        if recent_speech and is_self_speech_echo(transcribed, recent_speech):
+            if self.debug:
+                logger.debug(f"[SPEAKER ECHO IGNORED]: '{transcribed}'")
+            return
+
+        # -------------------------------------------------------------------
+        # 2. Full-Duplex Barge-In / Interruption Handler (When Speaking)
+        # -------------------------------------------------------------------
+        if is_active_speech:
+            logger.info(f"[BARGE-IN]: Interrupted active speech with: '{transcribed}'")
+            # Immediately cut off speech
+            self.speech_worker.interrupt()
+            time.sleep(0.08)
+
+            # Clear echo frames from audio queue
+            while not self.audio_queue.empty():
+                try:
+                    self.audio_queue.get_nowait()
+                except queue.Empty:
+                    break
+
+            # Case A: User said a pure stop/cancel command
+            if STOP_REGEX.search(transcribed):
+                self.speak("Understood sir, stopping.")
+                return
+
+            # Case B: User said a correction or new topic ("wait this is wrong i want info on X", "wait tell me about Y")
+            clean_cmd = re.sub(
+                r'^(?:(?:hey\s+)?ultron[,\s]*)?(?:wait|hold\s*on|listen|no|stop|pause)[,\s]*(?:(?:this|that)\s+is\s+wrong[,\s]*)?(?:instead[,\s]*)?',
+                '',
+                transcribed,
+                flags=re.IGNORECASE
+            ).strip()
+
+            if len(clean_cmd.split()) >= 2:
+                logger.info(f"[BARGE-IN REDIRECT]: Pivoting to command: '{clean_cmd}'")
+                reply = self.dispatch_to_orchestrator(clean_cmd)
+                self.speak(reply)
+            else:
+                self.speak("Yes sir, I am listening. Please go ahead.")
+                cmd = self.record_command_utterance(timeout_sec=7.5)
+                if cmd:
+                    logger.info(f"Recorded follow-up command: '{cmd}'")
+                    if STOP_REGEX.search(cmd):
+                        self.speak("Understood sir, stopping.")
+                    elif NEGATION_REGEX.search(cmd):
+                        self.speak("Understood sir, my apologies. Standing by.")
+                    else:
+                        reply = self.dispatch_to_orchestrator(cmd)
+                        self.speak(reply)
+                else:
+                    self.speak("Standing by, sir.")
+            return
+
+        # -------------------------------------------------------------------
+        # 3. Normal Processing (When Not Speaking)
+        # -------------------------------------------------------------------
         wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
 
         if not wake_match:
@@ -429,11 +649,10 @@ class VoiceDaemon:
         """Sounddevice stream callback running in audio thread."""
         if status and self.debug:
             logger.debug(f"Audio stream status: {status}")
-        if not self.is_speaking:
-            self.audio_queue.put(indata.copy())
+        self.audio_queue.put(indata.copy())
 
     def run(self):
-        """Main listening loop."""
+        """Main listening loop with full-duplex barge-in support."""
         self.running = True
         with open(PID_PATH, "w") as f:
             f.write(str(os.getpid()))
@@ -443,16 +662,21 @@ class VoiceDaemon:
         logger.info(f"PID: {os.getpid()} | Python: {sys.version.split()[0]}")
         logger.info("=" * 60)
 
-        # 1. Initialize Whisper
+        # 1. Start Background Speech Worker
+        self.speech_worker.start()
+
+        # 2. Initialize Whisper
         self.init_whisper()
 
-        # 2. Select Microphone
+        # 3. Select Microphone
         self.mic_index = self.find_best_microphone()
 
-        # 3. Startup Greeting via TTS
+        # 4. Startup Greeting via TTS
         self.speak("Ultron background systems online, sir. Standing by.")
+        self.speech_worker.wait_until_done(timeout=6.0)
+        time.sleep(0.4)  # Let acoustic reverberation settle before opening listening stream
 
-        # 4. Open audio input stream
+        # 5. Open audio input stream
         ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.4s)
         max_ring = 4
         in_speech = False
@@ -470,27 +694,24 @@ class VoiceDaemon:
         )
 
         with stream:
-            logger.info("[READY] Listening continuously for wake word 'Ultron'...")
+            logger.info("[READY] Listening continuously for wake word 'Ultron' (Barge-in enabled)...")
             while self.running:
                 try:
                     block = self.audio_queue.get(timeout=0.2)
                 except queue.Empty:
                     continue
 
-                if self.is_speaking:
-                    ring_buffer.clear()
-                    speech_frames.clear()
-                    in_speech = False
-                    continue
-
                 rms = float(np.sqrt(np.mean(block**2)))
 
-                # Update adaptive ambient noise floor during quiet periods
-                if not in_speech:
-                    self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
-                    wake_threshold = max(0.0008, self.ambient_rms * 1.8)
+                # Dynamic wake threshold: higher during speech playback to ignore speaker bleed
+                if self.is_speaking:
+                    wake_threshold = max(0.0030, self.ambient_rms * 1.5)
                 else:
-                    wake_threshold = max(0.0005, self.ambient_rms * 1.4)
+                    if not in_speech:
+                        self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
+                        wake_threshold = max(0.0008, self.ambient_rms * 1.8)
+                    else:
+                        wake_threshold = max(0.0005, self.ambient_rms * 1.4)
 
                 if rms > wake_threshold:
                     if not in_speech:
@@ -501,7 +722,7 @@ class VoiceDaemon:
                     else:
                         speech_frames.append(block)
                         silence_blocks = 0
-                        # Hard cap: prevent continuous background noise (music, anime) from buffering forever
+                        # Hard cap: prevent continuous background sound from buffering forever
                         if len(speech_frames) >= 45: # ~4.5s max utterance
                             in_speech = False
                             silence_blocks = 0
