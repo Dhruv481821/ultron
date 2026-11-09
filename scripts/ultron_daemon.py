@@ -237,15 +237,11 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized tiny.en Whisper model onto GPU/CPU."""
-        logger.info("Initializing offline Whisper engine on RTX GPU...")
-        try:
-            self.whisper_model = WhisperModel("tiny.en", device="cuda", compute_type="float16")
-            logger.info("[OK] Whisper engine initialized with CUDA float16 acceleration on NVIDIA RTX GPU.")
-        except Exception as e:
-            logger.warning(f"CUDA initialization failed ({e}), falling back to CPU (int8)...")
-            self.whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
-            logger.info("[OK] Whisper engine initialized on CPU fallback.")
+        """Load quantized tiny.en Whisper model onto CPU (safe, ultra-low latency)."""
+        logger.info("Initializing offline Whisper engine (tiny.en, int8)...")
+        # Python 3.14 on Windows lacks standalone cublas64_12.dll; CPU int8 executes in ~150ms with zero DLL dependencies.
+        self.whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=4)
+        logger.info("[OK] Whisper engine initialized successfully on CPU (4 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
         """Transcribe float32 16kHz audio array with peak normalization and phonetic priming."""
@@ -253,8 +249,8 @@ class VoiceDaemon:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard against pure silence, background hiss or digital noise hallucinations
-        if rms < 0.0010 or peak < 0.005:
+        # Guard against pure digital silence
+        if rms < 0.0002 or peak < 0.001:
             return ""
         try:
             # Peak normalize to standard speech volume to boost low mic sensitivity
