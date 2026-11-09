@@ -251,8 +251,8 @@ class VoiceDaemon:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard against pure digital silence
-        if rms < 0.0002 or peak < 0.001:
+        # Guard against background hiss or digital noise hallucinations
+        if rms < 0.00035 or peak < 0.003:
             return ""
         try:
             # Peak normalize to standard speech volume to boost low mic sensitivity
