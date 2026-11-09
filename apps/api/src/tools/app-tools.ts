@@ -214,14 +214,47 @@ function copyToClipboard(text: string): void {
 
 export function extractMathExpression(target: string | undefined): string | null {
   if (!target || !target.trim()) return null;
-  const cleaned = target
+  let cleaned = target
     .trim()
     .replace(/^(?:please\s+)?(?:what\s+is\s+|calculate\s+|compute\s+|add\s+|sum\s+of\s+|do\s+|evaluate\s+)/i, '')
     .replace(/[?=\s]+$/g, '')
     .trim();
 
+  // Normalize verbal words and common speech-to-text mishearings
+  cleaned = cleaned.replace(/\bmultipliers\s+force\b/gi, '* 4');
+  cleaned = cleaned.replace(/\bmultipliers\s+four\b/gi, '* 4');
+  cleaned = cleaned.replace(/\bmultiplied\s+by\b/gi, '*');
+  cleaned = cleaned.replace(/\bmultiply\s+by\b/gi, '*');
+  cleaned = cleaned.replace(/\bmultiply\b/gi, '*');
+  cleaned = cleaned.replace(/\btimes\b/gi, '*');
+  cleaned = cleaned.replace(/\binto\b/gi, '*');
+  cleaned = cleaned.replace(/\bdivided\s+by\b/gi, '/');
+  cleaned = cleaned.replace(/\bdivide\s+by\b/gi, '/');
+  cleaned = cleaned.replace(/\bdivide\b/gi, '/');
+  cleaned = cleaned.replace(/\bover\b/gi, '/');
+  cleaned = cleaned.replace(/\bplus\b/gi, '+');
+  cleaned = cleaned.replace(/\badd\b/gi, '+');
+  cleaned = cleaned.replace(/\bminus\b/gi, '-');
+  cleaned = cleaned.replace(/\bsubtract\b/gi, '-');
+
+  const words: Record<string, string> = {
+    zero: '0', one: '1', two: '2', three: '3', four: '4',
+    five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+    ten: '10', eleven: '11', twelve: '12', thirteen: '13',
+    fourteen: '14', fifteen: '15', sixteen: '16', seventeen: '17',
+    eighteen: '18', nineteen: '19', twenty: '20', thirty: '30',
+    forty: '40', fifty: '50', sixty: '60', seventy: '70',
+    eighty: '80', ninety: '90', hundred: '100'
+  };
+
+  for (const [w, n] of Object.entries(words)) {
+    cleaned = cleaned.replace(new RegExp(`\\b${w}\\b`, 'gi'), n);
+  }
+
+  cleaned = cleaned.replace(/[^0-9+\-*/%^().\s]/g, '').replace(/\s+/g, '').trim();
+
   if (/[0-9]/.test(cleaned) && /[\+\-\*\/\%\^]/.test(cleaned)) {
-    if (/^[0-9+\-*/%^().\s]+$/.test(cleaned)) {
+    if (/^[0-9+\-*/%^().]+$/.test(cleaned)) {
       return cleaned;
     }
   }

@@ -270,7 +270,7 @@ class VoiceDaemon:
                 without_timestamps=True,
                 language="en",
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, Ultron assistant, yes sir, open chrome, open notepad, open youtube, what time is it, what is my name, battery level."
+                initial_prompt="Ultron, hey Ultron, Ultron assistant, yes sir, open chrome, open notepad, open youtube, what time is it, what is my name, battery level, 10 plus 2, 25 times 4, 25 multiplied by 4, calculate, add, multiply, divide, 50 plus 50."
             )
             text = " ".join([s.text for s in segments]).strip()
             return text

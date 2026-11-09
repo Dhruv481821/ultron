@@ -12,6 +12,7 @@ import { ProposalValidationError, type ProposalValidator } from '../tools/propos
 import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 import type { ToolCapabilityView } from '../tools/capability.js';
 import type { PermissionGateway } from '../tools/approval.js';
+import { extractMathExpression } from '../tools/app-tools.js';
 
 // ---------------------------------------------------------------------------
 // Input validation
@@ -286,24 +287,23 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
   const trimmed = input.trim();
   const lower = trimmed.toLowerCase();
 
-  // 0a. Calculator with Math: "open calculator and add 10+2", "open calc and calculate 5*20"
+  // 0a. Calculator with Math: "open calculator and add 10+2", "open calc and 25*4", "open calculator and 25 multipliers force"
   const calcWithMathMatch = lower.match(
-    /^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(?:calculator|calc)\s+(?:and\s+)?(?:to\s+)?(?:add|calculate|compute|do|sum)?\s*[:\s]?\s*([0-9+\-*/^%().\s]+)$/i
+    /^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(?:calculator|calc)\s+(?:and\s+)?(?:to\s+)?(?:add|calculate|compute|do|sum)?\s*[:\s]?\s*(.+)$/i
   );
-  if (
-    calcWithMathMatch &&
-    calcWithMathMatch[1]?.trim() &&
-    /[0-9]/.test(calcWithMathMatch[1]) &&
-    /[\+\-\*\/\%\^]/.test(calcWithMathMatch[1])
-  ) {
-    return {
-      proposalId: `fast-${Date.now()}`,
-      toolId: 'app.open',
-      arguments: {
-        app: 'calculator',
-        target: calcWithMathMatch[1].trim()
-      }
-    };
+  if (calcWithMathMatch && calcWithMathMatch[1]?.trim()) {
+    const rawTarget = calcWithMathMatch[1].trim();
+    const mathExpr = extractMathExpression(rawTarget);
+    if (mathExpr) {
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'app.open',
+        arguments: {
+          app: 'calculator',
+          target: mathExpr
+        }
+      };
+    }
   }
 
   // 0b. Pure Math: "add 10+2", "what is 10+2", "calculate 10*5", "10 + 2", "10+2"
