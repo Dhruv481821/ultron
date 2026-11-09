@@ -663,7 +663,39 @@ export function createOrchestrator(
           };
         }
 
-        // SAFETY & POLICY GUARD: Prevent hallucinated memory deletions on questions or non-delete inputs
+        // SAFETY & POLICY GUARD: Prevent hallucinated tool calls on identity queries or memory deletions on questions
+        const isNameQuery =
+          /\b(what(?:'s|\s+is)\s+my\s+name|who\s+am\s+i|tell\s+me\s+my\s+name|do\s+you\s+know\s+my\s+name|what\s+is\s+my\s+identity)\b/i.test(
+            lowerInput
+          );
+        if (isNameQuery) {
+          const nameItem = memories.find(
+            (m) =>
+              /\b(?:name\s+is|call\s+me|user\s+name\s+is)\b/i.test(m.content) ||
+              /\bDhruv\b/i.test(m.content)
+          );
+          const nameMatch = nameItem?.content.match(
+            /(?:(?:my\s+name\s+is|user\s+name\s+is|call\s+me)\s+|^)([a-zA-Z\s'-]+?)(?:\s*,|\s+engineer|\s+is|\.|$)/i
+          );
+          const userName =
+            nameMatch?.[1]?.trim() ||
+            (nameItem?.content.includes('Dhruv') ? 'Dhruv Sharma' : undefined);
+
+          if (userName) {
+            const profileItem = memories.find(
+              (m) => m.content !== nameItem?.content && m.content.toLowerCase().includes('engineer')
+            );
+            const extraInfo = profileItem
+              ? ` You are recorded in my archives as an ${profileItem.content.replace(/^.*?,\s*/, '')}.`
+              : '';
+            return {
+              reply: `Your name is **${userName}**, sir.${extraInfo}\n\nAll your preferences and memories are securely preserved in your permanent memory archives. Done.`,
+              model: modelName,
+              outcome: 'text'
+            };
+          }
+        }
+
         if (toolProposal.toolId === 'memory.forget') {
           const isExplicitDeletion = /\b(forget|delete|remove|erase|clear|purge|drop)\b/i.test(lowerInput);
           const isQuestion =
@@ -671,35 +703,6 @@ export function createOrchestrator(
             lowerInput.includes('?');
 
           if (!isExplicitDeletion || isQuestion) {
-            const isNameQuery = /\b(name|who am i|identity)\b/i.test(lowerInput);
-            if (isNameQuery) {
-              const nameItem = memories.find(
-                (m) =>
-                  /\b(?:name\s+is|call\s+me|user\s+name\s+is)\b/i.test(m.content) ||
-                  /\bDhruv\b/i.test(m.content)
-              );
-              const nameMatch = nameItem?.content.match(
-                /(?:(?:my\s+name\s+is|user\s+name\s+is|call\s+me)\s+|^)([a-zA-Z\s'-]+?)(?:\s*,|\s+engineer|\s+is|\.|$)/i
-              );
-              const userName =
-                nameMatch?.[1]?.trim() ||
-                (nameItem?.content.includes('Dhruv') ? 'Dhruv Sharma' : undefined);
-
-              if (userName) {
-                const profileItem = memories.find(
-                  (m) => m.content !== nameItem?.content && m.content.toLowerCase().includes('engineer')
-                );
-                const extraInfo = profileItem
-                  ? ` You are recorded in my archives as an ${profileItem.content.replace(/^.*?,\s*/, '')}.`
-                  : '';
-                return {
-                  reply: `Your name is **${userName}**, sir.${extraInfo}\n\nAll your preferences and memories are securely preserved in your permanent memory archives. Done.`,
-                  model: modelName,
-                  outcome: 'text'
-                };
-              }
-            }
-
             return {
               reply:
                 memories.length > 0
@@ -746,6 +749,18 @@ export function createOrchestrator(
         invocation = proposalValidator.validate(toolProposal);
       } catch (error) {
         if (error instanceof ProposalValidationError) {
+          const isQuestion =
+            /\b(what|who|where|when|why|how|which|whose|tell me|do you know|can you find)\b/i.test(lowerInput) ||
+            lowerInput.includes('?');
+
+          if (isQuestion && memories.length > 0) {
+            return {
+              reply: `Here is what I have preserved in your memory archives, sir:\n\n${memories.map((m) => `- **[${m.type}]** ${m.content}`).join('\n')}`,
+              model: modelName,
+              outcome: 'text'
+            };
+          }
+
           return {
             reply: 'The model proposed an invalid tool invocation.',
             model: modelName,
