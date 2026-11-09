@@ -1,10 +1,9 @@
 """
-ULTRON Autonomous Desktop Mouse & Calculator Robot
-Controls the Windows Calculator on the interactive desktop and animates the physical mouse pointer.
+ULTRON Autonomous Desktop Calculator Robot
+Directly controls the Windows Calculator on the interactive desktop without seizing the user's mouse pointer.
 """
 import sys
 import time
-import math
 import subprocess
 import os
 import re
@@ -16,7 +15,7 @@ try:
     import win32service
     _desk = win32service.OpenDesktop('default', 0, False, 0x10000000 | 0x01FF)
     _desk.SetThreadDesktop()
-    print("[*] Successfully attached to physical interactive desktop (WinSta0\\default).")
+    print("[*] Attached to physical interactive desktop (WinSta0\\default).")
 except Exception as _e:
     print(f"[!] Desktop attach notice: {_e}")
 
@@ -47,40 +46,27 @@ def speak(text, silent=False):
         except Exception:
             pass
 
-def perform_pointer_spin(center_x, center_y, radius=110, steps=25):
-    """Animate the physical mouse cursor in a smooth robotic circular spin."""
-    if not pyautogui:
-        return
-    print("[*] Ultron pointer spinning into action on physical screen...")
-    for i in range(steps + 1):
-        angle = (2 * math.pi * i) / steps
-        x = int(center_x + radius * math.cos(angle))
-        y = int(center_y + radius * math.sin(angle))
-        pyautogui.moveTo(x, y, duration=0.012)
-
 def find_calculator_window():
     """Find the HWND of the Windows Calculator on the interactive desktop."""
     if not win32gui:
-        return None, None
+        return None
     found_hwnd = None
-    found_rect = None
 
     def enum_cb(hwnd, _):
-        nonlocal found_hwnd, found_rect
+        nonlocal found_hwnd
         if win32gui.IsWindowVisible(hwnd):
             title = win32gui.GetWindowText(hwnd)
             if title.strip().lower() == "calculator":
                 r = win32gui.GetWindowRect(hwnd)
                 if (r[2] - r[0]) > 100 and (r[3] - r[1]) > 100:
                     found_hwnd = hwnd
-                    found_rect = r
 
     try:
         win32gui.EnumWindows(enum_cb, None)
     except Exception:
         pass
 
-    return found_hwnd, found_rect
+    return found_hwnd
 
 def normalize_math_expression(raw_expr: str) -> str:
     """Convert spoken words like 'ten plus two' to '10+2'."""
@@ -105,33 +91,21 @@ def normalize_math_expression(raw_expr: str) -> str:
 
 def calculate_with_pointer(expression="10+2", silent=False):
     cleaned = normalize_math_expression(expression)
-    speak(f"Accessing desktop workstation. Opening Calculator for expression {cleaned}, sir.", silent=silent)
+    speak(f"Opening Calculator for expression {cleaned}, sir.", silent=silent)
 
     # 1. Check if Calculator is already open; if not, launch it
-    calc_hwnd, calc_rect = find_calculator_window()
+    calc_hwnd = find_calculator_window()
     if not calc_hwnd:
         subprocess.Popen(["cmd.exe", "/c", "start calc.exe"], shell=True)
         for _ in range(20):
-            time.sleep(0.15)
-            calc_hwnd, calc_rect = find_calculator_window()
+            time.sleep(0.12)
+            calc_hwnd = find_calculator_window()
             if calc_hwnd:
                 break
 
-    time.sleep(0.4)
+    time.sleep(0.3)
 
-    # 2. Get Calculator coordinates or fall back to screen center
-    if pyautogui:
-        sw, sh = pyautogui.size()
-    else:
-        sw, sh = 1920, 1080
-
-    if calc_rect:
-        cx = (calc_rect[0] + calc_rect[2]) // 2
-        cy = (calc_rect[1] + calc_rect[3]) // 2
-    else:
-        cx, cy = sw // 2, sh // 2
-
-    # 3. Bring Calculator to foreground and focus it
+    # 2. Bring Calculator directly to foreground (zero mouse interruption)
     if calc_hwnd and win32gui:
         try:
             win32gui.ShowWindow(calc_hwnd, win32con.SW_RESTORE)
@@ -139,23 +113,13 @@ def calculate_with_pointer(expression="10+2", silent=False):
         except Exception:
             pass
 
-    # 4. Robotic Pointer Animation: Spin around the calculator window
-    perform_pointer_spin(cx, cy, radius=130, steps=25)
+    time.sleep(0.15)
 
-    # 5. Move to Calculator window and click inside to ensure keyboard focus
+    # 3. Direct Seamless Keystroke Input (Pointer remains completely untouched)
+    print(f"[*] Seamless direct calculation: {cleaned}")
     if pyautogui:
-        pyautogui.moveTo(cx, cy, duration=0.25)
-        time.sleep(0.1)
-        pyautogui.click(cx, cy)
-        time.sleep(0.2)
-
-    # 6. Type each character with humanized pacing & physical movement
-    print(f"[*] Physical keystroke typing: {cleaned}")
-    for char in cleaned:
-        time.sleep(0.2)
-        if pyautogui:
-            pyautogui.moveRel(3, 2, duration=0.03)
-            pyautogui.moveRel(-3, -2, duration=0.03)
+        for char in cleaned:
+            time.sleep(0.08)
             if char == '+':
                 pyautogui.hotkey('shift', '=')
             elif char == '*':
@@ -166,15 +130,14 @@ def calculate_with_pointer(expression="10+2", silent=False):
                 pyautogui.press('-')
             else:
                 pyautogui.press(char)
-        print(f"  -> Pressed: '{char}'")
+            print(f"  -> Input: '{char}'")
 
-    time.sleep(0.3)
-    if pyautogui:
+        time.sleep(0.12)
         pyautogui.press('enter')
         pyautogui.press('=')
-    print("  -> Pressed: '='")
+        print("  -> Input: '='")
 
-    # 7. Evaluate result safely and copy to clipboard
+    # 4. Evaluate result safely and copy to clipboard
     try:
         val = eval(compile(cleaned, "<string>", "eval"), {"__builtins__": {}})
     except Exception:
