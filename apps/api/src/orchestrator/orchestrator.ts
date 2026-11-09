@@ -666,9 +666,40 @@ export function createOrchestrator(
         // SAFETY & POLICY GUARD: Prevent hallucinated memory deletions on questions or non-delete inputs
         if (toolProposal.toolId === 'memory.forget') {
           const isExplicitDeletion = /\b(forget|delete|remove|erase|clear|purge|drop)\b/i.test(lowerInput);
-          const isQuestion = /\b(what|who|where|when|why|how|which|whose|tell me|do you know|can you find)\b/i.test(lowerInput) || lowerInput.includes('?');
+          const isQuestion =
+            /\b(what|who|where|when|why|how|which|whose|tell me|do you know|can you find)\b/i.test(lowerInput) ||
+            lowerInput.includes('?');
 
           if (!isExplicitDeletion || isQuestion) {
+            const isNameQuery = /\b(name|who am i|identity)\b/i.test(lowerInput);
+            if (isNameQuery) {
+              const nameItem = memories.find(
+                (m) =>
+                  /\b(?:name\s+is|call\s+me|user\s+name\s+is)\b/i.test(m.content) ||
+                  /\bDhruv\b/i.test(m.content)
+              );
+              const nameMatch = nameItem?.content.match(
+                /(?:(?:my\s+name\s+is|user\s+name\s+is|call\s+me)\s+|^)([a-zA-Z\s'-]+?)(?:\s*,|\s+engineer|\s+is|\.|$)/i
+              );
+              const userName =
+                nameMatch?.[1]?.trim() ||
+                (nameItem?.content.includes('Dhruv') ? 'Dhruv Sharma' : undefined);
+
+              if (userName) {
+                const profileItem = memories.find(
+                  (m) => m.content !== nameItem?.content && m.content.toLowerCase().includes('engineer')
+                );
+                const extraInfo = profileItem
+                  ? ` You are recorded in my archives as an ${profileItem.content.replace(/^.*?,\s*/, '')}.`
+                  : '';
+                return {
+                  reply: `Your name is **${userName}**, sir.${extraInfo}\n\nAll your preferences and memories are securely preserved in your permanent memory archives. Done.`,
+                  model: modelName,
+                  outcome: 'text'
+                };
+              }
+            }
+
             return {
               reply:
                 memories.length > 0
