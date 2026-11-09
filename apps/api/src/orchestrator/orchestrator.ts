@@ -712,6 +712,19 @@ export function createOrchestrator(
         };
       }
 
+      // Casual reactions, exclamations, or remarks (e.g. "look at that", "oh, shit", "wow", "cool", "nice", "awesome")
+      if (
+        /^(?:hey,?\s+)?(?:look\s+at\s+that|oh,?\s*(?:shit|god|lord|my\s+god|no)|damn|oops|whoops|wow|cool|awesome|nice|great|neat|alright|ok|okay|got\s+it|understood|i\s+see|interesting|haha|lol)[.!]?$/i.test(
+          lowerInput
+        )
+      ) {
+        return {
+          reply: 'Indeed, sir. How may I assist you further?',
+          model: 'ultron:fast-path',
+          outcome: 'text'
+        };
+      }
+
       // ---------------------------------------------------------------------
       // 3. Fast-Path Intent Optimization or Model Generation
       // ---------------------------------------------------------------------
@@ -769,6 +782,24 @@ export function createOrchestrator(
             model: modelName,
             outcome: 'text'
           };
+        }
+
+        // INTENT GUARD: Prevent hallucinated calendar actions when user did not mention calendar or meetings
+        if (toolProposal.toolId.startsWith('calendar.')) {
+          const isCalendarIntent =
+            /\b(calendar|meeting|appointment|schedule|event|remind|reminder|sync|call|catch\s*up)\b/i.test(
+              lowerInput
+            );
+          if (!isCalendarIntent) {
+            return {
+              reply:
+                generated.text.trim().startsWith('{') || generated.text.trim().startsWith('```')
+                  ? 'Understood sir. How may I assist you?'
+                  : generated.text,
+              model: modelName,
+              outcome: 'text'
+            };
+          }
         }
 
         // SAFETY & POLICY GUARD: Prevent hallucinated tool calls on identity queries or memory deletions on questions
