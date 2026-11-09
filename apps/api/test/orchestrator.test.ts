@@ -687,4 +687,42 @@ describe('POST /v1/orchestrate', () => {
     expect(result).not.toHaveProperty('response');
     expect(result).not.toHaveProperty('done');
   });
+
+  describe('Negation and Stop Command Protection', () => {
+    it('handles "stop" and "cancel" via immediate conversational fast-path without invoking tools', async () => {
+      const orchestrator = createOrchestrator(makeSuccessProvider('Should not call provider'));
+
+      const stopResult = await orchestrator.handle({ input: 'stop' });
+      expect(stopResult.outcome).toBe('text');
+      expect(stopResult.model).toBe('ultron:fast-path');
+      expect(stopResult.reply).toContain('stopping immediately');
+
+      const cancelResult = await orchestrator.handle({ input: 'ultron cancel' });
+      expect(cancelResult.outcome).toBe('text');
+      expect(cancelResult.reply).toContain('stopping immediately');
+
+      const quietResult = await orchestrator.handle({ input: 'be quiet' });
+      expect(quietResult.outcome).toBe('text');
+      expect(quietResult.reply).toContain('stopping immediately');
+    });
+
+    it('intercepts and suppresses tool proposals when user input contains negation or protest', async () => {
+      // Even if LLM proposes to open youtube:
+      const rogueProposalJson = JSON.stringify({
+        proposalId: 'prop-123',
+        toolId: 'app.open',
+        arguments: { app: 'youtube' }
+      });
+      const orchestrator = createOrchestrator(makeSuccessProvider(rogueProposalJson, 'gemini-flash'));
+
+      const result = await orchestrator.handle({
+        input: "Ultron, I don't even give you any kind of command by youtube, do it."
+      });
+
+      expect(result.outcome).toBe('text');
+      expect(result.reply).toContain('my apologies');
+      expect(result.reply).toContain('will not open anything');
+      expect(result).not.toHaveProperty('toolInvocation');
+    });
+  });
 });

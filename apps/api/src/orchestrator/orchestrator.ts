@@ -293,6 +293,17 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
   const trimmed = input.trim();
   const lower = trimmed.toLowerCase();
 
+  // Negation & protest guard: Never fast-path an action if input expresses denial, negation, or complaint
+  if (
+    /\b(?:don'?t|didn'?t|never)\s+(?:open|launch|start|run|play|calculate|do)\b/i.test(lower) ||
+    /\b(?:i\s+didn'?t|i\s+don'?t)\s+(?:even\s+)?(?:give\s+you\s+(?:any\s+(?:kind\s+of\s+)?command|permission)|tell\s+you\s+to|ask\s+you\s+to|want\s+you\s+to)\b/i.test(
+      lower
+    ) ||
+    /\b(?:why\s+(?:did\s+you|are\s+you)\s+(?:open|launch|start|calculate|do))\b/i.test(lower)
+  ) {
+    return undefined;
+  }
+
   // 0a. Calculator with Math: "open calculator and add 10+2", "open calc and 25*4", "open calculator and 25 multipliers force"
   const calcWithMathMatch = lower.match(
     /^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(?:calculator|calc)\s+(?:and\s+)?(?:to\s+)?(?:add|calculate|compute|do|sum)?\s*[:\s]?\s*(.+)$/i
@@ -649,8 +660,24 @@ export function createOrchestrator(
       const lowerInput = trimmedInput.toLowerCase();
 
       // ---------------------------------------------------------------------
-      // 2b. Direct Conversational Fast-Paths (Wake-Word Call & Presence)
+      // 2b. Direct Conversational Fast-Paths (Wake-Word Call, Presence & Stop)
       // ---------------------------------------------------------------------
+
+      // Stop or cancel command (e.g. "stop", "cancel", "shut up", "be quiet", "halt", "pause", "never mind")
+      if (
+        /^(?:please\s+)?(?:stop|cancel|halt|be\s+quiet|shut\s+up|never\s*mind|abort|pause|hush)[.!]?$/i.test(
+          lowerInput
+        ) ||
+        /^(?:ultron\s+)?(?:stop|cancel|halt|be\s+quiet|shut\s+up|never\s*mind|abort|pause|hush)[.!]?$/i.test(
+          lowerInput
+        )
+      ) {
+        return {
+          reply: 'Understood sir, stopping immediately. Standing by for your instructions.',
+          model: 'ultron:fast-path',
+          outcome: 'text'
+        };
+      }
 
       // Greeting or wake-word presence check (e.g. "Ultron", "Hey Ultron", "Ultron are you there", "are you listening")
       if (
@@ -702,6 +729,24 @@ export function createOrchestrator(
         if (toolProposal === undefined) {
           return {
             reply: generated.text,
+            model: modelName,
+            outcome: 'text'
+          };
+        }
+
+        // SAFETY & POLICY GUARD: Prevent tool calls when input expresses negation, denial, or protest
+        const isNegatedOrProtest =
+          /\b(?:i\s+didn'?t|i\s+don'?t|never)\s+(?:even\s+)?(?:give\s+you\s+(?:any\s+(?:kind\s+of\s+)?command|permission)|tell\s+you\s+to|ask\s+you\s+to|want\s+you\s+to)\b/i.test(
+            lowerInput
+          ) ||
+          /\b(?:why\s+(?:did\s+you|are\s+you)\s+(?:open|launch|start|calculate|do))\b/i.test(lowerInput) ||
+          /\b(?:don'?t\s+(?:open|launch|start|run|play|calculate|do))\b/i.test(lowerInput) ||
+          /\b(?:i\s+don'?t\s+even\s+give\s+you\s+any\s+kind\s+of\s+command)\b/i.test(lowerInput);
+
+        if (isNegatedOrProtest) {
+          return {
+            reply:
+              'Understood sir, my apologies. I have cancelled the action and will not open anything. Standing by for your instructions.',
             model: modelName,
             outcome: 'text'
           };

@@ -77,44 +77,50 @@ except ImportError:
     sys.exit(1)
 
 
-# Wake word regex matching variants (including common Whisper phonetic mishearings)
+# Wake word regex matching variants (strictly phonetic variants of Ultron)
 WAKE_REGEX = re.compile(
     r'\b('
-    r'ultron|altron|alltron|eltron|ultra|oldtron|old\s*tron|'
-    r'will\s*turn|i\s*will\s*turn|we\s*will\s*turn|you\s*turn|'
-    r'all\s*turn|all\s*right\s*turn|are\s*you\s*drawn|are\s*you\s*down|'
-    r'i\s*drown|i\s*will\s*draw|hold\s*on\s*turn|whole\s*turn|'
+    r'ultron|altron|alltron|eltron|oltron|'
     r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron'
     r')\b',
     re.IGNORECASE
 )
 
-# Common direct assistant commands that can execute even if wake word was mumbled
-DIRECT_COMMAND_REGEX = re.compile(
+# Immediate interrupt / stop command handler
+STOP_REGEX = re.compile(
+    r'\b(stop|cancel|shut\s*up|be\s*quiet|halt|never\s*mind|abort|pause|hush|silence|don\'?t\s+do\s+anything|stop\s+listening|stop\s+it)\b',
+    re.IGNORECASE
+)
+
+# Negation, denial, or protest phrasing
+NEGATION_REGEX = re.compile(
     r'\b('
-    r'what\s+is\s+my\s+name|'
-    r'what\s+time\s+is\s+it|'
-    r'what\s+is\s+the\s+time|'
-    r'battery\s+level|battery\s+percentage|what\s+is\s+my\s+battery|'
-    r'open\s+chrome|'
-    r'open\s+notepad|'
-    r'open\s+vs\s*code|open\s+code|'
-    r'open\s+calculator(\s+(and\s+)?(add|calculate|compute)\s+.+)?|'
-    r'open\s+downloads|open\s+documents|'
-    r'open\s+antigravity|'
-    r'open\s+browser|'
-    r'open\s+youtube|'
-    r'close\s+chrome|close\s+notepad|close\s+calculator|'
-    r'lock\s+(my\s+)?(laptop|screen|workstation)|'
-    r'play\s+.+|'
-    r'listen\s+to\s+.+|'
-    r'add\s+[0-9]+|'
-    r'calculate\s+.+|'
-    r'[0-9]+(?:\.[0-9]+)?\s*[\+\-\*\/\^%]\s*[0-9]+|'
-    r'(?:one|two|three|four|five|six|seven|eight|nine|ten|[0-9]+)\s+(?:plus|minus|times|multiplied\s+by|divided\s+by)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|[0-9]+)'
+    r"don'?t|didn'?t|never|"
+    r"why\s+(?:did\s+you|are\s+you)|"
+    r"i\s+didn'?t\s+(?:ask|say|tell|give)|"
+    r"i\s+don'?t\s+even\s+give\s+you|"
+    r"no\s+command"
     r')\b',
     re.IGNORECASE
 )
+
+
+def is_hallucinated_repetition(text: str) -> bool:
+    """Detect Whisper looping hallucinations (e.g. repeated 3+ times phrases)."""
+    if not text:
+        return False
+    words = text.lower().strip().split()
+    if len(words) >= 6:
+        for window in range(2, 7):
+            for i in range(len(words) - window * 2 + 1):
+                phrase = words[i:i + window]
+                next_phrase = words[i + window:i + window * 2]
+                if phrase == next_phrase:
+                    if i + window * 3 <= len(words):
+                        third_phrase = words[i + window * 2:i + window * 3]
+                        if phrase == third_phrase:
+                            return True
+    return False
 
 
 class VoiceDaemon:
@@ -251,8 +257,8 @@ class VoiceDaemon:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard against background hiss or digital noise hallucinations
-        if rms < 0.00035 or peak < 0.003:
+        # Guard against background hiss, faint white noise, or digital noise hallucinations
+        if rms < 0.0007 or peak < 0.005:
             return ""
         try:
             # Peak normalize to standard speech volume to boost low mic sensitivity
@@ -267,12 +273,17 @@ class VoiceDaemon:
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
+                compression_ratio_threshold=2.2,
+                no_speech_threshold=0.6,
                 without_timestamps=True,
                 language="en",
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, Ultron assistant, yes sir, open chrome, open notepad, open youtube, what time is it, what is my name, battery level, 10 plus 2, 25 times 4, 25 multiplied by 4, calculate, add, multiply, divide, 50 plus 50."
+                initial_prompt="Ultron, hey Ultron, sir."
             )
-            text = " ".join([s.text for s in segments]).strip()
+            text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.6]).strip()
+            if is_hallucinated_repetition(text):
+                logger.warning(f"Discarding Whisper repetition hallucination: '{text[:80]}...'")
+                return ""
             return text
         except Exception as e:
             logger.error(f"Transcription error: {e}")
@@ -362,6 +373,58 @@ class VoiceDaemon:
         after_text = text[match.end():].strip().lstrip(',.:;?!- ')
         return match.group(0), after_text
 
+    def process_utterance(self, audio_data: np.ndarray, rms: float):
+        """Transcribe utterance, enforce strict wake word, and handle actions."""
+        transcribed = self.transcribe_audio(audio_data)
+        if not transcribed:
+            return
+
+        wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
+
+        if not wake_match:
+            # Wake word was not spoken. Drop silently to prevent phantom triggers.
+            if self.debug:
+                logger.debug(f"[NO WAKE WORD - DROPPED]: '{transcribed}' (RMS: {rms:.4f})")
+            return
+
+        logger.info(f"Heard: '{transcribed}' (RMS: {rms:.4f})")
+        logger.info(f"[WAKE WORD DETECTED]: '{wake_match}'")
+        self.play_wake_chime()
+
+        # 1. Stop / Interruption guard: immediately cease actions
+        if STOP_REGEX.search(embedded_cmd):
+            logger.info(f"Stop command intercepted: '{embedded_cmd}'")
+            self.speak("Understood sir, stopping.")
+            return
+
+        # 2. Negation / protest guard: user says e.g. "I didn't tell you to..."
+        if NEGATION_REGEX.search(embedded_cmd):
+            logger.info(f"Negation / complaint intercepted: '{embedded_cmd}'")
+            self.speak("Understood sir, my apologies. I have cancelled the action and will not open anything. Standing by.")
+            return
+
+        # Case A: User said "Ultron <command>" all in one sentence
+        words = embedded_cmd.strip().split()
+        if len(words) >= 2:
+            logger.info(f"Direct command detected: '{embedded_cmd}'")
+            reply = self.dispatch_to_orchestrator(embedded_cmd)
+            self.speak(reply)
+        else:
+            # Case B: User called "Ultron" to wake him up
+            self.speak("Yes sir, how can I help you?")
+            cmd = self.record_command_utterance(timeout_sec=7.5)
+            if cmd:
+                logger.info(f"Recorded command: '{cmd}'")
+                if STOP_REGEX.search(cmd):
+                    self.speak("Understood sir, stopping.")
+                elif NEGATION_REGEX.search(cmd):
+                    self.speak("Understood sir, my apologies. Standing by.")
+                else:
+                    reply = self.dispatch_to_orchestrator(cmd)
+                    self.speak(reply)
+            else:
+                self.speak("Standing by, sir.")
+
     def audio_callback(self, indata, frames, time_info, status):
         """Sounddevice stream callback running in audio thread."""
         if status and self.debug:
@@ -425,9 +488,9 @@ class VoiceDaemon:
                 # Update adaptive ambient noise floor during quiet periods
                 if not in_speech:
                     self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
-                    wake_threshold = max(0.0006, self.ambient_rms * 1.8)
+                    wake_threshold = max(0.0008, self.ambient_rms * 1.8)
                 else:
-                    wake_threshold = max(0.0004, self.ambient_rms * 1.4)
+                    wake_threshold = max(0.0005, self.ambient_rms * 1.4)
 
                 if rms > wake_threshold:
                     if not in_speech:
@@ -438,52 +501,27 @@ class VoiceDaemon:
                     else:
                         speech_frames.append(block)
                         silence_blocks = 0
+                        # Hard cap: prevent continuous background noise (music, anime) from buffering forever
+                        if len(speech_frames) >= 45: # ~4.5s max utterance
+                            in_speech = False
+                            silence_blocks = 0
+                            audio_data = np.concatenate(speech_frames, axis=0).flatten()
+                            speech_frames = []
+                            ring_buffer.clear()
+                            self.process_utterance(audio_data, rms)
                 else:
                     if in_speech:
                         speech_frames.append(block)
                         silence_blocks += 1
 
-                        # Utterance complete
-                        if silence_blocks >= silence_limit or len(speech_frames) >= 50: # ~5s max
+                        # Utterance complete due to silence or length cap
+                        if silence_blocks >= silence_limit or len(speech_frames) >= 45:
                             in_speech = False
                             silence_blocks = 0
                             audio_data = np.concatenate(speech_frames, axis=0).flatten()
                             speech_frames = []
-
-                            # Transcribe
-                            transcribed = self.transcribe_audio(audio_data)
-                            if transcribed:
-                                logger.info(f"Heard: '{transcribed}' (RMS: {rms:.4f})")
-                                wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
-
-                                if wake_match:
-                                    logger.info(f"[WAKE WORD DETECTED]: '{wake_match}'")
-                                    self.play_wake_chime()
-
-                                    # Case A: User said "Ultron <command>" all in one sentence
-                                    words = embedded_cmd.strip().split()
-                                    if len(words) >= 2:
-                                        logger.info(f"Direct command detected: '{embedded_cmd}'")
-                                        reply = self.dispatch_to_orchestrator(embedded_cmd)
-                                        self.speak(reply)
-                                    else:
-                                        # Case B: User called "Ultron" to wake him up
-                                        self.speak("Yes sir, how can I help you?")
-                                        cmd = self.record_command_utterance(timeout_sec=7.5)
-                                        if cmd:
-                                            logger.info(f"Recorded command: '{cmd}'")
-                                            reply = self.dispatch_to_orchestrator(cmd)
-                                            self.speak(reply)
-                                        else:
-                                            self.speak("Standing by, sir.")
-                                elif DIRECT_COMMAND_REGEX.search(transcribed):
-                                    logger.info(f"[DIRECT QUERY DETECTED]: '{transcribed}'")
-                                    self.play_wake_chime()
-                                    reply = self.dispatch_to_orchestrator(transcribed)
-                                    self.speak(reply)
-
-                            # Reset ring buffer
                             ring_buffer.clear()
+                            self.process_utterance(audio_data, rms)
                     else:
                         # Keep rolling pre-speech buffer
                         ring_buffer.append(block)
