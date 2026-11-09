@@ -88,7 +88,26 @@ WAKE_REGEX = re.compile(
 
 # Immediate interrupt / stop command handler
 STOP_REGEX = re.compile(
-    r'\b(stop|cancel|shut\s*up|be\s*quiet|halt|never\s*mind|abort|pause|hush|silence|don\'?t\s+do\s+anything|stop\s+listening|stop\s+it)\b',
+    r'\b('
+    r'stop|cancel|shut\s*up|be\s*quiet|halt|never\s*mind|abort|pause|hush|silence|'
+    r'don\'?t\s+do\s+anything|stop\s+listening|stop\s+it|stop\s+talking|enough'
+    r')\b',
+    re.IGNORECASE
+)
+
+# Conversational acknowledgments that should NOT be dispatched as LLM queries
+ACKNOWLEDGMENT_REGEX = re.compile(
+    r'^(?:(?:hey\s+)?ultron[,\s]*)?'
+    r'(?:all\s+right|alright|okay|ok|got\s+it|fine|cool|understood|i\s+see|yeah|yes|sure|thank\s+you|thanks)[.!?]?$',
+    re.IGNORECASE
+)
+
+# Question and action intent indicator keywords
+INTENT_REGEX = re.compile(
+    r'\b('
+    r'what|why|how|who|when|where|which|tell|show|explain|search|find|calculate|open|'
+    r'close|launch|remember|forget|note|info|about|instead|give|help|want|play|check'
+    r')\b',
     re.IGNORECASE
 )
 
@@ -548,7 +567,31 @@ class VoiceDaemon:
             return
 
         # -------------------------------------------------------------------
-        # 2. Full-Duplex Barge-In / Interruption Handler (When Speaking)
+        # 2. Universal Emergency Stop (Works ALWAYS, with or without wake word)
+        # -------------------------------------------------------------------
+        if STOP_REGEX.search(transcribed):
+            logger.info(f"[EMERGENCY STOP]: Intercepted stop command: '{transcribed}'")
+            self.speech_worker.interrupt()
+            time.sleep(0.08)
+            while not self.audio_queue.empty():
+                try:
+                    self.audio_queue.get_nowait()
+                except queue.Empty:
+                    break
+            self.speak("Understood sir, stopping.")
+            return
+
+        # -------------------------------------------------------------------
+        # 3. Conversational Acknowledgment Handler (e.g. "All right", "Okay", "Got it")
+        # -------------------------------------------------------------------
+        if ACKNOWLEDGMENT_REGEX.search(transcribed):
+            logger.info(f"[ACKNOWLEDGMENT]: Heard conversational acknowledgment: '{transcribed}'")
+            if is_active_speech:
+                self.speech_worker.interrupt()
+            return
+
+        # -------------------------------------------------------------------
+        # 4. Full-Duplex Barge-In / Interruption Handler (When Speaking)
         # -------------------------------------------------------------------
         if is_active_speech:
             logger.info(f"[BARGE-IN]: Interrupted active speech with: '{transcribed}'")
@@ -563,12 +606,7 @@ class VoiceDaemon:
                 except queue.Empty:
                     break
 
-            # Case A: User said a pure stop/cancel command
-            if STOP_REGEX.search(transcribed):
-                self.speak("Understood sir, stopping.")
-                return
-
-            # Case B: User said a correction or new topic ("wait this is wrong i want info on X", "wait tell me about Y")
+            # Check if user gave an actionable redirected query / topic
             clean_cmd = re.sub(
                 r'^(?:(?:hey\s+)?ultron[,\s]*)?(?:wait|hold\s*on|listen|no|stop|pause)[,\s]*(?:(?:this|that)\s+is\s+wrong[,\s]*)?(?:instead[,\s]*)?',
                 '',
@@ -576,7 +614,10 @@ class VoiceDaemon:
                 flags=re.IGNORECASE
             ).strip()
 
-            if len(clean_cmd.split()) >= 2:
+            has_intent = bool(INTENT_REGEX.search(clean_cmd))
+            word_count = len(clean_cmd.split())
+
+            if word_count >= 2 and has_intent:
                 logger.info(f"[BARGE-IN REDIRECT]: Pivoting to command: '{clean_cmd}'")
                 reply = self.dispatch_to_orchestrator(clean_cmd)
                 self.speak(reply)
@@ -589,6 +630,8 @@ class VoiceDaemon:
                         self.speak("Understood sir, stopping.")
                     elif NEGATION_REGEX.search(cmd):
                         self.speak("Understood sir, my apologies. Standing by.")
+                    elif ACKNOWLEDGMENT_REGEX.search(cmd):
+                        pass
                     else:
                         reply = self.dispatch_to_orchestrator(cmd)
                         self.speak(reply)
@@ -597,14 +640,13 @@ class VoiceDaemon:
             return
 
         # -------------------------------------------------------------------
-        # 3. Normal Processing (When Not Speaking)
+        # 5. Normal Processing (When Not Speaking)
         # -------------------------------------------------------------------
         wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
 
         if not wake_match:
-            # Wake word was not spoken. Drop silently to prevent phantom triggers.
-            if self.debug:
-                logger.debug(f"[NO WAKE WORD - DROPPED]: '{transcribed}' (RMS: {rms:.4f})")
+            # Wake word was not spoken.
+            logger.info(f"[AMBIENT / NO WAKE WORD]: '{transcribed}' (RMS: {rms:.4f})")
             return
 
         logger.info(f"Heard: '{transcribed}' (RMS: {rms:.4f})")
