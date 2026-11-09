@@ -44,7 +44,8 @@ const inputSchema = z.object({
     .refine((s) => s.trim().length > 0, 'input must not be whitespace only'),
   history: z.array(chatMessageSchema).max(20).optional(),
   model: z.string().max(128).optional(),
-  images: z.array(imageAttachmentSchema).max(5).optional()
+  images: z.array(imageAttachmentSchema).max(5).optional(),
+  conversationId: z.string().max(128).optional()
 });
 
 // ---------------------------------------------------------------------------
@@ -533,6 +534,29 @@ export interface MemoryContext {
   retrieve(input: string): ReadonlyArray<PromptMemoryItem>;
 }
 
+const INFORMATIONAL_TOOLS = new Set([
+  'file.read',
+  'file.list_directory',
+  'task.list',
+  'calendar.list',
+  'calendar.get',
+  'memory.list',
+  'crm.client_lookup',
+  'crm.generate_report',
+  'shell.execute',
+  'system.info'
+]);
+
+function shouldSynthesizeObservation(toolId: string, input: string): boolean {
+  if (INFORMATIONAL_TOOLS.has(toolId)) return true;
+  const lower = input.toLowerCase();
+  return (
+    /\b(what|who|where|when|why|how|which|explain|tell me|show me|describe|analyze|summarize|status|report|list)\b/i.test(
+      lower
+    ) || lower.includes('?')
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
@@ -804,6 +828,8 @@ export function createOrchestrator(
             invocation.toolId.startsWith('task.') ||
             invocation.toolId.startsWith('memory.') ||
             invocation.toolId === 'file.write' ||
+            invocation.toolId === 'file.read' ||
+            invocation.toolId === 'file.list_directory' ||
             invocation.toolId === 'file.delete')
         ) {
           permissions.grant(invocation);
@@ -828,8 +854,59 @@ export function createOrchestrator(
           };
         }
 
+        let replyText = formatToolExecutionReply(
+          invocation.toolId,
+          invocation.arguments,
+          boundedResult
+        );
+
+        // -------------------------------------------------------------------
+        // ReAct Observation Synthesis Pass (ADR-040 Brain Intelligence Upgrade)
+        //
+        // When an informational or inspection tool executes and returns data,
+        // feed the observation data back to the LLM to generate an articulate,
+        // context-rich response tailored to the owner's request.
+        // -------------------------------------------------------------------
+        if (
+          result.data !== undefined &&
+          shouldSynthesizeObservation(invocation.toolId, parsed.data.input)
+        ) {
+          try {
+            const dataString = JSON.stringify(result.data, null, 2);
+            const truncatedData =
+              dataString.length > 3500 ? `${dataString.slice(0, 3500)}\n...[truncated]` : dataString;
+
+            const synthPrompt =
+              `You are ULTRON, the owner's highly intelligent, loyal personal AI assistant.\n` +
+              `The owner's request: "${parsed.data.input}"\n\n` +
+              `Tool "${invocation.toolId}" was executed with arguments:\n` +
+              `${JSON.stringify(invocation.arguments, null, 2)}\n\n` +
+              `Tool Observation Data:\n${truncatedData}\n\n` +
+              `Now, as ULTRON, formulate your final comprehensive, articulate, polite response to the owner. ` +
+              `Address the owner respectfully as "sir", be concise yet thorough, and directly answer their request using this observation data. ` +
+              `Do NOT generate any JSON tool proposals. Respond in clean markdown prose.`;
+
+            const synthGen = await provider.generate({
+              prompt: synthPrompt,
+              ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {})
+            });
+
+            const textCandidate = synthGen.text.trim();
+            if (
+              textCandidate.length > 0 &&
+              !textCandidate.startsWith('{') &&
+              !textCandidate.startsWith('```json')
+            ) {
+              replyText = textCandidate;
+              modelName = synthGen.model;
+            }
+          } catch {
+            // Gracefully keep formatToolExecutionReply if synthesis fails or is mocked
+          }
+        }
+
         return {
-          reply: formatToolExecutionReply(invocation.toolId, invocation.arguments, boundedResult),
+          reply: replyText,
           model: modelName,
           outcome: 'tool_executed',
           toolInvocation: buildToolInvocationMetadata(

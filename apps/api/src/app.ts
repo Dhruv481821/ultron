@@ -270,7 +270,8 @@ const orchestrateSchema = z.object({
     .refine((s) => s.trim().length > 0, 'input must not be whitespace only'),
   history: z.array(chatMessageSchema).max(20).optional(),
   model: z.string().max(128).optional(),
-  images: z.array(imageAttachmentSchema).max(5).optional()
+  images: z.array(imageAttachmentSchema).max(5).optional(),
+  conversationId: z.string().max(128).optional()
 });
 
 /*
@@ -1064,12 +1065,62 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       }
 
       try {
+        const convId = parsed.data.conversationId;
+        let effectiveHistory = parsed.data.history;
+
+        // Load conversation history from SQLite when conversationId is provided and history was not explicitly passed
+        if (!effectiveHistory && convId) {
+          try {
+            const recent = database.db
+              .prepare(
+                'SELECT sender, text FROM chat_messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 10'
+              )
+              .all(convId) as Array<{ sender: string; text: string }>;
+
+            if (recent.length > 0) {
+              effectiveHistory = recent.reverse().map((r) => ({
+                role: r.sender === 'assistant' ? ('assistant' as const) : ('user' as const),
+                content: r.text
+              }));
+            }
+          } catch {
+            // Non-blocking in ephemeral/mock DB environments
+          }
+        }
+
         const result = await orchestrator.handle({
           input: parsed.data.input,
-          ...(parsed.data.history !== undefined ? { history: parsed.data.history } : {}),
+          ...(effectiveHistory !== undefined ? { history: effectiveHistory } : {}),
           ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
-          ...(parsed.data.images !== undefined ? { images: parsed.data.images } : {})
+          ...(parsed.data.images !== undefined ? { images: parsed.data.images } : {}),
+          ...(convId !== undefined ? { conversationId: convId } : {})
         });
+
+        // Persist cross-turn dialogue history when conversationId is provided
+        if (convId && result.reply) {
+          try {
+            const nowIso = new Date().toISOString();
+            const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const userMsgId = `msg-${Date.now()}-u-${Math.random().toString(36).slice(2, 6)}`;
+            const asstMsgId = `msg-${Date.now()}-a-${Math.random().toString(36).slice(2, 6)}`;
+
+            database.db
+              .prepare(
+                `INSERT INTO chat_messages (id, conversation_id, sender, timestamp, text, response_json, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+              )
+              .run(userMsgId, convId, 'user', timeStr, parsed.data.input, null, nowIso);
+
+            database.db
+              .prepare(
+                `INSERT INTO chat_messages (id, conversation_id, sender, timestamp, text, response_json, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+              )
+              .run(asstMsgId, convId, 'assistant', timeStr, result.reply, JSON.stringify(result), new Date().toISOString());
+          } catch {
+            // Non-blocking
+          }
+        }
 
         return reply.status(200).send(result);
       } catch (error) {

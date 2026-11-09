@@ -149,6 +149,9 @@ export interface OrchestrateRequest {
 
   /** Optional image attachments for multimodal perception (ADR-039). */
   images?: ImageAttachment[] | undefined;
+
+  /** Optional conversation identifier for cross-turn dialogue continuity and message persistence. */
+  conversationId?: string | undefined;
 }
 
 /**

@@ -97,7 +97,27 @@ export function createProposalValidator(registry: ToolRegistry): ProposalValidat
       // registry schema (never a schema supplied by the proposal). The same
       // function is used again by ToolRunner, which is the authoritative check.
       // ------------------------------------------------------------------
-      const violation = findArgumentViolation(tool, proposal.arguments);
+      const sanitizedArgs = { ...proposal.arguments };
+      if (proposal.toolId === 'memory.remember' && !sanitizedArgs['content']) {
+        const val = sanitizedArgs['value'] ?? sanitizedArgs['fact'] ?? sanitizedArgs['note'] ?? sanitizedArgs['statement'] ?? sanitizedArgs['text'];
+        if (typeof val === 'string') {
+          sanitizedArgs['content'] = typeof sanitizedArgs['query'] === 'string' ? `${sanitizedArgs['query']}: ${val}` : val;
+        }
+      } else if (proposal.toolId === 'file.read' && !sanitizedArgs['path']) {
+        const p = sanitizedArgs['file'] ?? sanitizedArgs['filepath'] ?? sanitizedArgs['filename'];
+        if (typeof p === 'string') sanitizedArgs['path'] = p;
+      } else if (proposal.toolId === 'file.write') {
+        if (!sanitizedArgs['path']) {
+          const p = sanitizedArgs['file'] ?? sanitizedArgs['filepath'] ?? sanitizedArgs['filename'];
+          if (typeof p === 'string') sanitizedArgs['path'] = p;
+        }
+        if (!sanitizedArgs['content']) {
+          const c = sanitizedArgs['code'] ?? sanitizedArgs['text'] ?? sanitizedArgs['data'];
+          if (typeof c === 'string') sanitizedArgs['content'] = c;
+        }
+      }
+
+      const violation = findArgumentViolation(tool, sanitizedArgs);
 
       if (violation !== undefined) {
         switch (violation.code) {
@@ -133,7 +153,7 @@ export function createProposalValidator(registry: ToolRegistry): ProposalValidat
       return {
         invocationId: randomUUID(),
         toolId: tool.id, // trusted registry identity, not raw proposal string
-        arguments: { ...proposal.arguments }
+        arguments: sanitizedArgs
       };
     }
   };
