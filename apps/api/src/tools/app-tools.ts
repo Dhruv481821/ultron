@@ -103,15 +103,56 @@ const KNOWN_APPS: KnownApp[] = [
       'C:\\Windows\\System32\\cmd.exe'
     ],
     processName: 'cmd.exe'
+  },
+  {
+    names: ['youtube', 'yt'],
+    executableCandidates: [
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+      join(LOCAL_APP_DATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+    ],
+    processName: 'chrome.exe',
+    defaultProtocol: 'https://www.youtube.com'
   }
 ];
 
-function resolveSpecialTarget(target: string | undefined): string | null {
-  if (!target || !target.trim()) return null;
+export function resolveSpecialTarget(target: string | undefined, app?: string): string | null {
+  const isYoutube = app === 'youtube' || (app !== undefined && ['youtube', 'yt'].includes(app.toLowerCase()));
+  if (!target || !target.trim()) {
+    if (isYoutube) return 'https://www.youtube.com';
+    return null;
+  }
   const t = target.trim();
   const lower = t.toLowerCase();
 
-  // Known folder shortcuts
+  // 1. Direct URL
+  if (t.startsWith('http://') || t.startsWith('https://')) {
+    return t;
+  }
+
+  // 2. Play on YouTube / Music on YouTube / Music query
+  if (
+    isYoutube ||
+    lower.includes('youtube') ||
+    lower.startsWith('play ') ||
+    lower.startsWith('listen to ') ||
+    lower.startsWith('music') ||
+    lower.startsWith('songs')
+  ) {
+    if (lower === 'youtube' || lower === 'yt') {
+      return 'https://www.youtube.com';
+    }
+    const clean = t
+      .replace(/^(?:please\s+)?(?:play|listen\s+to|search\s+for|search)\s+/i, '')
+      .replace(/\s+(?:on|in|using)\s+(?:youtube|yt|chrome|browser).*$/i, '')
+      .replace(/\s+(?:on|in|using)\s+(?:chrome|browser).*$/i, '')
+      .trim();
+    const query = clean || 'music';
+    return `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  }
+
+  // 3. Known folder shortcuts
   if (lower === 'downloads' || lower === 'download') {
     return join(USER_PROFILE, 'Downloads');
   }
@@ -131,10 +172,7 @@ function resolveSpecialTarget(target: string | undefined): string | null {
     return join(USER_PROFILE, 'Videos');
   }
 
-  // URL shortcuts
-  if (lower === 'youtube' || lower === 'yt') {
-    return 'https://www.youtube.com';
-  }
+  // 4. URL shortcuts
   if (lower === 'google') {
     return 'https://www.google.com';
   }
@@ -145,15 +183,17 @@ function resolveSpecialTarget(target: string | undefined): string | null {
     return 'https://mail.google.com';
   }
 
-  // Search query heuristic: e.g. "search for ..." or "search ..."
+  // 5. Search query heuristic: e.g. "search for ..." or "search ..."
   if (lower.startsWith('search for ') || lower.startsWith('search ')) {
     const query = t.replace(/^search\s+(for\s+)?/i, '').trim();
     return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
   }
 
-  // Direct URL
-  if (t.startsWith('http://') || t.startsWith('https://')) {
-    return t;
+  // 6. If target is for Chrome / Edge / browser and not an existing local file, treat as Google search
+  if (app === 'chrome' || app === 'edge' || app === 'browser') {
+    if (!existsSync(t)) {
+      return `https://www.google.com/search?q=${encodeURIComponent(t)}`;
+    }
   }
 
   return t;
@@ -220,7 +260,7 @@ export function createAppOpenImplementation(): ToolImplementation {
   return async (args): Promise<Record<string, unknown>> => {
     const requestedApp = String(args['app'] ?? '').trim().toLowerCase();
     const rawTarget = typeof args['target'] === 'string' ? args['target'] : undefined;
-    const resolvedTarget = resolveSpecialTarget(rawTarget);
+    const resolvedTarget = resolveSpecialTarget(rawTarget, requestedApp);
 
     if (!requestedApp) {
       return {
@@ -290,12 +330,16 @@ export function createAppOpenImplementation(): ToolImplementation {
         let startCmd: string;
         if (isCalc) {
           startCmd = 'start calc.exe';
-        } else if (match?.defaultProtocol) {
+        } else if (match?.defaultProtocol && !resolvedTarget) {
           startCmd = `start ${match.defaultProtocol}`;
         } else if (match?.names[0] === 'settings') {
           startCmd = 'start ms-settings:';
         } else if (resolvedTarget) {
-          startCmd = `start "" "${requestedApp}" "${resolvedTarget}"`;
+          if (resolvedTarget.startsWith('http://') || resolvedTarget.startsWith('https://')) {
+            startCmd = `start "" "${resolvedTarget}"`;
+          } else {
+            startCmd = `start "" "${requestedApp}" "${resolvedTarget}"`;
+          }
         } else {
           startCmd = `start "" "${requestedApp}"`;
         }

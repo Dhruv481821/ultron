@@ -106,6 +106,8 @@ DIRECT_COMMAND_REGEX = re.compile(
     r'open\s+youtube|'
     r'close\s+chrome|close\s+notepad|close\s+calculator|'
     r'lock\s+(my\s+)?(laptop|screen|workstation)|'
+    r'play\s+.+|'
+    r'listen\s+to\s+.+|'
     r'add\s+[0-9]+|'
     r'calculate\s+.+'
     r')\b',

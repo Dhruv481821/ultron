@@ -252,6 +252,9 @@ function formatToolExecutionReply(
       return `Understood sir, right away. I have launched the Calculator on your desktop, and calculated **${expr} = ${calcResult}** for you (copied to clipboard). Done.`;
     }
     if (target) {
+      if (app === 'youtube' || target.includes('youtube.com')) {
+        return `Understood sir, right away. I have opened YouTube on Chrome to play your music. Done.`;
+      }
       return `Understood sir, right away. I have launched **${app}** navigating to **${target}** on your desktop. Done.`;
     }
     return `Understood sir, right away. I have launched **${app}** on your desktop. Standing by for your commands. Done.`;
@@ -356,9 +359,48 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 0e. Play Media & Music: "play music on youtube on chrome browser", "play music on youtube", "play songs", "play believer on youtube"
+  const playMatch = lower.match(
+    /^(?:please\s+)?(?:play|listen\s+to)\s+(.+?)(?:\s+(?:on|in|using)\s+(youtube|spotify|chrome|google|browser))?(?:\s+(?:on|in|using)\s+(?:chrome|browser))?$/i
+  );
+  if (playMatch) {
+    const rawQuery = playMatch[1]?.trim() ?? '';
+    const platform = playMatch[2]?.toLowerCase() ?? (lower.includes('spotify') ? 'spotify' : 'youtube');
+
+    let query = rawQuery
+      .replace(/\s+(?:on|in|using)\s+(?:youtube|spotify|chrome|google|browser).*$/i, '')
+      .replace(/^(?:music|songs?|videos?)\s+on\s+(?:youtube|spotify|chrome)/i, 'music')
+      .replace(/^(?:some\s+)?(?:music|songs?)\b/i, 'music')
+      .trim();
+
+    if (!query) query = 'music';
+
+    if (platform === 'spotify') {
+      const spotifyTarget = `https://open.spotify.com/search/${encodeURIComponent(query)}`;
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'app.open',
+        arguments: {
+          app: 'spotify',
+          target: spotifyTarget
+        }
+      };
+    } else {
+      const ytTarget = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'app.open',
+        arguments: {
+          app: 'chrome',
+          target: ytTarget
+        }
+      };
+    }
+  }
+
   // 1. App Open: "open chrome", "open notepad", "open youtube", "open vs code", etc.
   const openMatch = lower.match(
-    /^(?:please\s+)?(?:open|launch|start)\s+(chrome|google\s+chrome|browser|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|navigating\s+to|to)\s+(.+))?$/i
+    /^(?:please\s+)?(?:open|launch|start)\s+(chrome|google\s+chrome|browser|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?$/i
   );
   if (openMatch) {
     const rawApp = openMatch[1]!.trim().toLowerCase();
@@ -374,7 +416,9 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
 
     if (app === 'youtube') {
       app = 'chrome';
-      target = 'https://www.youtube.com';
+      target = target
+        ? `https://www.youtube.com/results?search_query=${encodeURIComponent(target.replace(/^(?:play|search\s+for|search)\s+/i, '').trim() || 'music')}`
+        : 'https://www.youtube.com';
     } else if (app === 'gmail') {
       app = 'chrome';
       target = 'https://mail.google.com';

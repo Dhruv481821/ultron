@@ -133,5 +133,42 @@ describe('Desktop Application & Laptop Control Tools (JARVIS Desktop Suite)', ()
     expect(forName).toBeDefined();
     expect(forName?.toolId).toBe('memory.forget');
     expect(forName?.arguments).toEqual({ query: 'name' });
+
+    // Play music on youtube / chrome
+    const ytMusic = matchFastPathProposal('play music on youtube on chrome browser');
+    expect(ytMusic).toBeDefined();
+    expect(ytMusic?.toolId).toBe('app.open');
+    expect(ytMusic?.arguments).toEqual({
+      app: 'chrome',
+      target: 'https://www.youtube.com/results?search_query=music'
+    });
+
+    const ytBeliever = matchFastPathProposal('play believer on youtube');
+    expect(ytBeliever).toBeDefined();
+    expect(ytBeliever?.toolId).toBe('app.open');
+    expect(ytBeliever?.arguments).toEqual({
+      app: 'chrome',
+      target: 'https://www.youtube.com/results?search_query=believer'
+    });
+
+    // Play music on spotify
+    const spotifyPlay = matchFastPathProposal('play lofi on spotify');
+    expect(spotifyPlay).toBeDefined();
+    expect(spotifyPlay?.toolId).toBe('app.open');
+    expect(spotifyPlay?.arguments).toEqual({
+      app: 'spotify',
+      target: 'https://open.spotify.com/search/lofi'
+    });
+  });
+
+  it('handles app.open for youtube queries gracefully', async () => {
+    const openImpl = createAppOpenImplementation();
+
+    const resYt = await openImpl(
+      { app: 'youtube', target: 'play music' },
+      { signal: new AbortController().signal }
+    );
+    expect(resYt['opened']).toBe(true);
+    expect(resYt['target']).toBe('https://www.youtube.com/results?search_query=music');
   });
 });
