@@ -80,13 +80,15 @@ def normalize_math_expression(raw_expr: str) -> str:
         'divided by': '/', 'over': '/'
     }
     s = raw_expr.lower().strip()
-    s = re.sub(r'^(?:please\s+)?(?:open|launch|start)?\s*(?:the\s+)?(?:calculator|calc)?\s*(?:and\s+)?(?:to\s+)?(?:add|calculate|compute|do|sum)?\s*[:\s]?', '', s)
+    s = re.sub(r'^(?:please\s+)?(?:\x27s\s+)?(?:open|launch|start)?\s*(?:the\s+)?(?:calculator|calc)?\s*(?:and\s+)?(?:to\s+)?(?:add|calculate|compute|do|sum)?\s*[:\s]?', '', s)
     s = s.replace('?', '').replace('=', '').strip()
 
     for word, sym in word_map.items():
         s = re.sub(rf'\b{re.escape(word)}\b', sym, s)
 
     s = re.sub(r'[^0-9+\-*/^%().]', '', s)
+    s = re.sub(r'^[+*/^%]+', '', s)
+    s = s.strip('.')
     return s if s else "10+2"
 
 def calculate_with_pointer(expression="10+2", silent=False):
@@ -97,29 +99,39 @@ def calculate_with_pointer(expression="10+2", silent=False):
     calc_hwnd = find_calculator_window()
     if not calc_hwnd:
         subprocess.Popen(["cmd.exe", "/c", "start calc.exe"], shell=True)
-        for _ in range(20):
+        for _ in range(25):
             time.sleep(0.12)
             calc_hwnd = find_calculator_window()
             if calc_hwnd:
                 break
 
-    time.sleep(0.3)
+    time.sleep(0.25)
 
-    # 2. Bring Calculator directly to foreground (zero mouse interruption)
+    # 2. Bring Calculator directly to foreground with Alt-event bypass (zero mouse interruption)
     if calc_hwnd and win32gui:
         try:
+            import ctypes
+            ctypes.windll.user32.keybd_event(0x12, 0, 0, 0)
             win32gui.ShowWindow(calc_hwnd, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(calc_hwnd)
-        except Exception:
-            pass
+            win32gui.BringWindowToTop(calc_hwnd)
+            ctypes.windll.user32.keybd_event(0x12, 0, 2, 0)
+        except Exception as e:
+            print(f"[!] Foreground bypass notice: {e}")
 
-    time.sleep(0.15)
+    time.sleep(0.2)
 
     # 3. Direct Seamless Keystroke Input (Pointer remains completely untouched)
     print(f"[*] Seamless direct calculation: {cleaned}")
     if pyautogui:
+        # Reset any previous state on the calculator
+        pyautogui.press('esc')
+        time.sleep(0.05)
+        pyautogui.press('esc')
+        time.sleep(0.08)
+
         for char in cleaned:
-            time.sleep(0.08)
+            time.sleep(0.06)
             if char == '+':
                 pyautogui.hotkey('shift', '=')
             elif char == '*':
@@ -128,14 +140,22 @@ def calculate_with_pointer(expression="10+2", silent=False):
                 pyautogui.press('/')
             elif char == '-':
                 pyautogui.press('-')
-            else:
+            elif char == '.':
+                pyautogui.press('.')
+            elif char == '(':
+                pyautogui.hotkey('shift', '9')
+            elif char == ')':
+                pyautogui.hotkey('shift', '0')
+            elif char == '^':
+                pyautogui.hotkey('shift', '6')
+            elif char in '0123456789':
                 pyautogui.press(char)
             print(f"  -> Input: '{char}'")
 
         time.sleep(0.12)
+        # Single Enter evaluates the calculation; avoiding double-equals
         pyautogui.press('enter')
-        pyautogui.press('=')
-        print("  -> Input: '='")
+        print("  -> Evaluated with Enter")
 
     # 4. Evaluate result safely and copy to clipboard
     try:

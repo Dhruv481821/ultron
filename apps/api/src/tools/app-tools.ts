@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
 import type { ToolImplementation } from './runner.js';
-import { evaluateArithmetic } from './calculator.js';
+import { evaluateArithmetic, resolveCalculatorBotScript } from './calculator.js';
 
 export const APP_OPEN_TOOL_ID = 'app.open';
 export const APP_CLOSE_TOOL_ID = 'app.close';
@@ -339,8 +339,8 @@ export function createAppOpenImplementation(): ToolImplementation {
     try {
       if (executablePath) {
         // When user asks to open calculator with a math problem, trigger the Ultron Desktop Mouse & Calculator Robot
-        const robotScript = join(process.cwd(), 'scripts', 'ultron_calculator_bot.py');
-        if (isCalc && mathExpression && existsSync(robotScript) && process.env.NODE_ENV !== 'test') {
+        const robotScript = resolveCalculatorBotScript();
+        if (isCalc && mathExpression && robotScript && process.env.NODE_ENV !== 'test') {
           const robot = spawn('python', [robotScript, mathExpression, '--silent'], {
             detached: true,
             stdio: 'ignore',
@@ -373,8 +373,8 @@ export function createAppOpenImplementation(): ToolImplementation {
         // Fallback: Use Windows Shell `cmd.exe /c start`
         let startCmd: string;
         if (isCalc) {
-          const robotScript = join(process.cwd(), 'scripts', 'ultron_calculator_bot.py');
-          if (mathExpression && existsSync(robotScript) && process.env.NODE_ENV !== 'test') {
+          const robotScript = resolveCalculatorBotScript();
+          if (mathExpression && robotScript && process.env.NODE_ENV !== 'test') {
             const robot = spawn('python', [robotScript, mathExpression, '--silent'], {
               detached: true,
               stdio: 'ignore',

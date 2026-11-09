@@ -246,6 +246,21 @@ export function evaluateArithmetic(expression: string): number {
   return result;
 }
 
+export function resolveCalculatorBotScript(): string | null {
+  const candidates = [
+    resolve(process.cwd(), 'scripts', 'ultron_calculator_bot.py'),
+    resolve(process.cwd(), '..', '..', 'scripts', 'ultron_calculator_bot.py'),
+    resolve(process.cwd(), '..', 'scripts', 'ultron_calculator_bot.py'),
+    'D:\\VS_code\\Projects\\Ultron\\scripts\\ultron_calculator_bot.py'
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) {
+      return c;
+    }
+  }
+  return null;
+}
+
 export const calculatorToolImplementation: ToolImplementation = async (args) => {
   const expression = args['expression'];
 
@@ -263,8 +278,8 @@ export const calculatorToolImplementation: ToolImplementation = async (args) => 
 
   // Trigger Ultron Desktop Mouse & Calculator Robot on Windows screen
   try {
-    const scriptPath = resolve(process.cwd(), 'scripts', 'ultron_calculator_bot.py');
-    if (existsSync(scriptPath) && process.env.NODE_ENV !== 'test') {
+    const scriptPath = resolveCalculatorBotScript();
+    if (scriptPath && process.env.NODE_ENV !== 'test') {
       const bot = spawn('python', [scriptPath, expression, '--silent'], {
         detached: true,
         stdio: 'ignore',
