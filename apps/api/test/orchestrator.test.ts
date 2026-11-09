@@ -9,6 +9,7 @@ import {
   OrchestrationError,
   buildPrompt,
   createOrchestrator,
+  matchFastPathProposal,
   MAX_INPUT_LENGTH
 } from '../src/orchestrator/index.js';
 
@@ -723,6 +724,15 @@ describe('POST /v1/orchestrate', () => {
       expect(result.reply).toContain('my apologies');
       expect(result.reply).toContain('will not open anything');
       expect(result).not.toHaveProperty('toolInvocation');
+    });
+
+    it('fast-paths general "remember that..." statements into memory.remember', () => {
+      const prop = matchFastPathProposal(
+        'remember that my favorite car is a Porsche 911 GT3 RS and I am building an autonomous AI system'
+      );
+      expect(prop).toBeDefined();
+      expect(prop?.toolId).toBe('memory.remember');
+      expect(prop?.arguments['content']).toContain('my favorite car is a Porsche 911 GT3 RS');
     });
   });
 });

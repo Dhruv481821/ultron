@@ -694,4 +694,47 @@ describe('Integration — proposal → validation → runner → audit', () => {
     expect(cap?.id).toBe(ECHO_TOOL_ID);
     expect(cap?.riskClassification).toBe('GREEN');
   });
+
+  it('normalizes memory.remember argument variations including facts array and synonyms', () => {
+    const ts = createToolSystem(undefined, undefined, {
+      memoryWriter: () => ({ id: '1', recorded: true })
+    });
+
+    // Case 1: facts array of objects
+    const prop1: ToolProposal = {
+      proposalId: randomUUID(),
+      toolId: 'memory.remember',
+      arguments: {
+        facts: [
+          { fact: 'favorite car: Porsche 911 GT3 RS' },
+          { fact: 'building autonomous AI: true' }
+        ]
+      }
+    };
+    const inv1 = ts.proposalValidator.validate(prop1);
+    expect(inv1.arguments['content']).toContain('favorite car: Porsche 911 GT3 RS');
+    expect(inv1.arguments['content']).toContain('building autonomous AI: true');
+
+    // Case 2: facts array of strings
+    const prop2: ToolProposal = {
+      proposalId: randomUUID(),
+      toolId: 'memory.remember',
+      arguments: {
+        facts: ['User loves coffee', 'User works remotely']
+      }
+    };
+    const inv2 = ts.proposalValidator.validate(prop2);
+    expect(inv2.arguments['content']).toBe('User loves coffee; User works remotely');
+
+    // Case 3: single fact synonym
+    const prop3: ToolProposal = {
+      proposalId: randomUUID(),
+      toolId: 'memory.remember',
+      arguments: {
+        fact: 'Lives in Tokyo'
+      }
+    };
+    const inv3 = ts.proposalValidator.validate(prop3);
+    expect(inv3.arguments['content']).toBe('Lives in Tokyo');
+  });
 });

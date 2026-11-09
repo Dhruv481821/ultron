@@ -99,9 +99,55 @@ export function createProposalValidator(registry: ToolRegistry): ProposalValidat
       // ------------------------------------------------------------------
       const sanitizedArgs = { ...proposal.arguments };
       if (proposal.toolId === 'memory.remember' && !sanitizedArgs['content']) {
-        const val = sanitizedArgs['value'] ?? sanitizedArgs['fact'] ?? sanitizedArgs['note'] ?? sanitizedArgs['statement'] ?? sanitizedArgs['text'];
-        if (typeof val === 'string') {
-          sanitizedArgs['content'] = typeof sanitizedArgs['query'] === 'string' ? `${sanitizedArgs['query']}: ${val}` : val;
+        const val =
+          sanitizedArgs['value'] ??
+          sanitizedArgs['fact'] ??
+          sanitizedArgs['note'] ??
+          sanitizedArgs['statement'] ??
+          sanitizedArgs['text'] ??
+          sanitizedArgs['memory'] ??
+          sanitizedArgs['data'] ??
+          sanitizedArgs['info'] ??
+          sanitizedArgs['details'];
+        if (typeof val === 'string' && val.trim()) {
+          sanitizedArgs['content'] =
+            typeof sanitizedArgs['query'] === 'string' ? `${sanitizedArgs['query']}: ${val}` : val;
+        } else if (
+          Array.isArray(sanitizedArgs['facts']) ||
+          Array.isArray(sanitizedArgs['items']) ||
+          Array.isArray(sanitizedArgs['notes']) ||
+          Array.isArray(val)
+        ) {
+          const arr = (sanitizedArgs['facts'] ??
+            sanitizedArgs['items'] ??
+            sanitizedArgs['notes'] ??
+            val) as unknown[];
+          const extracted: string[] = [];
+          for (const item of arr) {
+            if (typeof item === 'string' && item.trim()) {
+              extracted.push(item.trim());
+            } else if (item && typeof item === 'object') {
+              const obj = item as Record<string, unknown>;
+              const textVal =
+                obj['fact'] ?? obj['content'] ?? obj['text'] ?? obj['note'] ?? obj['value'];
+              if (typeof textVal === 'string' && textVal.trim()) {
+                extracted.push(textVal.trim());
+              } else {
+                const entries = Object.entries(obj).map(([k, v]) => `${k}: ${v}`);
+                if (entries.length > 0) extracted.push(entries.join(', '));
+              }
+            }
+          }
+          if (extracted.length > 0) {
+            sanitizedArgs['content'] = extracted.join('; ');
+          }
+        } else if (sanitizedArgs['facts'] && typeof sanitizedArgs['facts'] === 'object') {
+          const entries = Object.entries(sanitizedArgs['facts'] as Record<string, unknown>).map(
+            ([k, v]) => `${k}: ${v}`
+          );
+          if (entries.length > 0) {
+            sanitizedArgs['content'] = entries.join('; ');
+          }
         }
       } else if (proposal.toolId === 'file.read' && !sanitizedArgs['path']) {
         const p = sanitizedArgs['file'] ?? sanitizedArgs['filepath'] ?? sanitizedArgs['filename'];

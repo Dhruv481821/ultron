@@ -362,6 +362,25 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     }
   }
 
+  // 0c-2. General Remember / Note: "remember that my favorite car is X", "remember X", "note that X", "save note X"
+  const generalRememberMatch = trimmed.match(
+    /^(?:please\s+)?(?:remember\s+(?:that\s+)?|note\s+(?:that\s+)?|take\s+note\s+(?:that\s+)?|save\s+(?:this\s+)?note\s*:?\s*)(.+)$/i
+  );
+  if (generalRememberMatch && generalRememberMatch[1]?.trim()) {
+    const rawNote = generalRememberMatch[1].trim();
+    // Do not match if asking a question ("remember when X", "remember what X", "do you remember")
+    if (!/^(?:when|what|who|where|how|if|whether)\b/i.test(rawNote) && !rawNote.endsWith('?')) {
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'memory.remember',
+        arguments: {
+          content: rawNote,
+          type: 'fact'
+        }
+      };
+    }
+  }
+
   // 0d. Explicit Forget Name: "forget my name", "delete my name", "clear my name"
   const forgetNameMatch = lower.match(
     /^(?:please\s+)?(?:forget|delete|remove|erase|clear)\s+(?:my\s+)?name$/i
