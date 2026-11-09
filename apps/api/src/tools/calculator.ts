@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
 import type { ToolImplementation } from './runner.js';
 
@@ -257,5 +260,21 @@ export const calculatorToolImplementation: ToolImplementation = async (args) => 
   }
 
   const result = evaluateArithmetic(expression);
+
+  // Trigger Ultron Desktop Mouse & Calculator Robot on Windows screen
+  try {
+    const scriptPath = resolve(process.cwd(), 'scripts', 'ultron_calculator_bot.py');
+    if (existsSync(scriptPath) && process.env.NODE_ENV !== 'test') {
+      const bot = spawn('python', [scriptPath, expression, '--silent'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      });
+      bot.unref();
+    }
+  } catch {
+    // Non-blocking in headless or test environments
+  }
+
   return { result };
 };

@@ -109,7 +109,9 @@ DIRECT_COMMAND_REGEX = re.compile(
     r'play\s+.+|'
     r'listen\s+to\s+.+|'
     r'add\s+[0-9]+|'
-    r'calculate\s+.+'
+    r'calculate\s+.+|'
+    r'[0-9]+(?:\.[0-9]+)?\s*[\+\-\*\/\^%]\s*[0-9]+|'
+    r'(?:one|two|three|four|five|six|seven|eight|nine|ten|[0-9]+)\s+(?:plus|minus|times|multiplied\s+by|divided\s+by)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|[0-9]+)'
     r')\b',
     re.IGNORECASE
 )

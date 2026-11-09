@@ -305,14 +305,25 @@ export function createAppOpenImplementation(): ToolImplementation {
 
     try {
       if (executablePath) {
-        // Do not pass target arguments into calc.exe (Windows Calculator does not support CLI math input)
-        const spawnArgs = isCalc ? [] : resolvedTarget ? [resolvedTarget] : [];
-        const child = spawn(executablePath, spawnArgs, {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false
-        });
-        child.unref();
+        // When user asks to open calculator with a math problem, trigger the Ultron Desktop Mouse & Calculator Robot
+        const robotScript = join(process.cwd(), 'scripts', 'ultron_calculator_bot.py');
+        if (isCalc && mathExpression && existsSync(robotScript) && process.env.NODE_ENV !== 'test') {
+          const robot = spawn('python', [robotScript, mathExpression, '--silent'], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false
+          });
+          robot.unref();
+        } else {
+          // Do not pass target arguments into calc.exe (Windows Calculator does not support CLI math input)
+          const spawnArgs = isCalc ? [] : resolvedTarget ? [resolvedTarget] : [];
+          const child = spawn(executablePath, spawnArgs, {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false
+          });
+          child.unref();
+        }
 
         return {
           success: true,
@@ -329,7 +340,18 @@ export function createAppOpenImplementation(): ToolImplementation {
         // Fallback: Use Windows Shell `cmd.exe /c start`
         let startCmd: string;
         if (isCalc) {
-          startCmd = 'start calc.exe';
+          const robotScript = join(process.cwd(), 'scripts', 'ultron_calculator_bot.py');
+          if (mathExpression && existsSync(robotScript) && process.env.NODE_ENV !== 'test') {
+            const robot = spawn('python', [robotScript, mathExpression, '--silent'], {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: false
+            });
+            robot.unref();
+            startCmd = '';
+          } else {
+            startCmd = 'start calc.exe';
+          }
         } else if (match?.defaultProtocol && !resolvedTarget) {
           startCmd = `start ${match.defaultProtocol}`;
         } else if (match?.names[0] === 'settings') {
