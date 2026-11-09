@@ -175,6 +175,11 @@ import {
   createAppCloseImplementation,
   createSystemControlImplementation
 } from './app-tools.js';
+import {
+  WEB_SEARCH_TOOL_ID,
+  createWebSearchToolDefinition,
+  createWebSearchImplementation
+} from './web-search.js';
 
 export { type AuditService } from './audit.js';
 export { type PermissionGateway } from './approval.js';
@@ -234,6 +239,11 @@ export {
   TASK_DELETE_TOOL_ID
 } from './task-tools.js';
 export {
+  WEB_SEARCH_TOOL_ID,
+  createWebSearchToolDefinition,
+  createWebSearchImplementation
+} from './web-search.js';
+export {
   MEMORY_REMEMBER_TOOL_ID,
   MEMORY_FORGET_TOOL_ID,
   MEMORY_LIST_TOOL_ID,
@@ -260,6 +270,11 @@ export {
   createAppCloseImplementation,
   createSystemControlImplementation
 } from './app-tools.js';
+import {
+  WEB_SEARCH_TOOL_ID,
+  createWebSearchToolDefinition,
+  createWebSearchImplementation
+} from './web-search.js';
 export {
   BROWSER_TOOL_ID,
   browserOpenToolDefinition,
@@ -371,6 +386,7 @@ export function createToolSystem(
   registry.register(createAppOpenToolDefinition());
   registry.register(createAppCloseToolDefinition());
   registry.register(createSystemControlToolDefinition());
+  registry.register(createWebSearchToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -509,6 +525,7 @@ export function createToolSystem(
   runner.registerImplementation(APP_OPEN_TOOL_ID, createAppOpenImplementation());
   runner.registerImplementation(APP_CLOSE_TOOL_ID, createAppCloseImplementation());
   runner.registerImplementation(SYSTEM_CONTROL_TOOL_ID, createSystemControlImplementation());
+  runner.registerImplementation(WEB_SEARCH_TOOL_ID, createWebSearchImplementation());
 
   if (options.tasks) {
     runner.registerImplementation(

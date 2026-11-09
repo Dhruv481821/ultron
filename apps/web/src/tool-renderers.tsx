@@ -1090,6 +1090,40 @@ export function HumanToolResultCard({
     );
   }
 
+  if (toolId === 'web.search') {
+    const query = String(args?.['query'] || record['query'] || 'web search');
+    const results = Array.isArray(record['results'])
+      ? (record['results'] as Array<{ title?: string; url?: string; snippet?: string }>)
+      : [];
+    return (
+      <div className="human-card-generic">
+        <div className="human-card-header">
+          <span className="human-card-title">🔍 Web Search: "{query}"</span>
+          <span className="human-badge human-badge-green">{results.length} Sources Found</span>
+        </div>
+        <div className="human-card-rows" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {results.slice(0, 4).map((r, i) => (
+            <div key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: '6px' }}>
+              <a
+                href={r.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                style={{ color: '#60a5fa', fontWeight: 600, textDecoration: 'none', fontSize: '0.9rem' }}
+              >
+                {r.title || r.url} ↗
+              </a>
+              {r.snippet && (
+                <div style={{ color: 'rgba(255,255,255,0.7)', fontSize: '0.8rem', marginTop: '2px', lineHeight: 1.4 }}>
+                  {r.snippet}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   // Generic summary card
   const entries = Object.entries(record);
   if (entries.length === 0 && (typeof data === 'string' || typeof data === 'number')) {

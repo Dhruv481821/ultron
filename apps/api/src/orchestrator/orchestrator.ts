@@ -281,6 +281,11 @@ function formatToolExecutionReply(
     const url = typeof args['url'] === 'string' ? args['url'] : 'webpage';
     return `Understood sir, I have opened the requested URL in your sandboxed browser environment:\n\n> ${url}\n\nThe page is loaded and ready for inspection. Done.`;
   }
+  if (toolId === 'web.search') {
+    const q = typeof args['query'] === 'string' ? args['query'] : 'the web';
+    const count = typeof data?.['count'] === 'number' ? data['count'] : 0;
+    return `Sir, I searched the web for "${q}" and retrieved ${count} result${count === 1 ? '' : 's'}.`;
+  }
   return `Understood sir. The ${toolId} action has been executed successfully and the operational results are detailed below. Done.`;
 }
 
@@ -397,6 +402,20 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
         }
       };
     }
+  }
+
+  // 0f. Web Search: "search the web for X", "web search for X", "search online for X", "search the internet for X"
+  const searchMatch = lower.match(
+    /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|internet|online)\s+for|web\s+search\s+for|search\s+online\s+for|search\s+google\s+for)\s+(.+)$/i
+  );
+  if (searchMatch && searchMatch[1]?.trim()) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'web.search',
+      arguments: {
+        query: searchMatch[1].trim()
+      }
+    };
   }
 
   // 1. App Open: "open chrome", "open notepad", "open youtube", "open vs code", etc.
@@ -544,7 +563,8 @@ const INFORMATIONAL_TOOLS = new Set([
   'crm.client_lookup',
   'crm.generate_report',
   'shell.execute',
-  'system.info'
+  'system.info',
+  'web.search'
 ]);
 
 function shouldSynthesizeObservation(toolId: string, input: string): boolean {
@@ -828,8 +848,6 @@ export function createOrchestrator(
             invocation.toolId.startsWith('task.') ||
             invocation.toolId.startsWith('memory.') ||
             invocation.toolId === 'file.write' ||
-            invocation.toolId === 'file.read' ||
-            invocation.toolId === 'file.list_directory' ||
             invocation.toolId === 'file.delete')
         ) {
           permissions.grant(invocation);
