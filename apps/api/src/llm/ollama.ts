@@ -11,6 +11,7 @@ interface OllamaGenerateBody {
   model: string;
   prompt: string;
   stream: false;
+  keep_alive?: string;
   images?: string[];
 }
 
@@ -162,6 +163,7 @@ export function createOllamaProvider(config: AppConfig): LLMProvider {
         model,
         prompt: request.prompt,
         stream: false,
+        keep_alive: '24h',
         ...(request.images && request.images.length > 0
           ? { images: request.images.map((img) => img.data) }
           : {})

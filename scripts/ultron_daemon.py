@@ -237,10 +237,15 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized tiny.en Whisper model onto CPU."""
-        logger.info("Initializing offline Whisper engine (tiny.en, int8)...")
-        self.whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
-        logger.info("[OK] Whisper engine initialized.")
+        """Load quantized tiny.en Whisper model onto GPU/CPU."""
+        logger.info("Initializing offline Whisper engine on RTX GPU...")
+        try:
+            self.whisper_model = WhisperModel("tiny.en", device="cuda", compute_type="float16")
+            logger.info("[OK] Whisper engine initialized with CUDA float16 acceleration on NVIDIA RTX GPU.")
+        except Exception as e:
+            logger.warning(f"CUDA initialization failed ({e}), falling back to CPU (int8)...")
+            self.whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+            logger.info("[OK] Whisper engine initialized on CPU fallback.")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
         """Transcribe float32 16kHz audio array with peak normalization and phonetic priming."""
