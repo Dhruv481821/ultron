@@ -245,11 +245,25 @@ function formatToolExecutionReply(
     return `Understood sir, I will do it. ${deleted} memory record${deleted === 1 ? '' : 's'}${query} have been permanently removed from your memory archives. Done.`;
   }
   if (toolId === 'memory.list') {
-    const items = Array.isArray(data?.['items'])
-      ? (data!['items'] as Array<Record<string, unknown>>)
+    const rawList = data?.['memories'] ?? data?.['items'];
+    const items = Array.isArray(rawList)
+      ? (rawList as Array<Record<string, unknown>>)
       : [];
     if (items.length === 0) {
       return 'I checked your memory archives, sir: no stored notes or preferences were found matching your request.';
+    }
+    const q = typeof args['query'] === 'string' ? args['query'].toLowerCase() : '';
+    if (q === 'name' || q.includes('name')) {
+      for (const m of items) {
+        const text = typeof m['content'] === 'string' ? m['content'] : '';
+        const match = text.match(/(?:my\s+name\s+is|user\s+name\s+is|name:\s*)([a-zA-Z\s'-]+)/i);
+        if (match && match[1]?.trim()) {
+          return `Your name is ${match[1].trim()}, sir.`;
+        }
+        if (/dhruv\s+sharma/i.test(text)) {
+          return 'Your name is Dhruv Sharma, sir.';
+        }
+      }
     }
     const lines = items.map((m) => `- **[${m['type'] || 'fact'}]** ${m['content'] || 'Note'}`);
     return `Here are the active records currently preserved in your memory archives, sir:\n\n${lines.join('\n')}`;
@@ -470,6 +484,20 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'memory.forget',
+      arguments: {
+        query: 'name'
+      }
+    };
+  }
+
+  // 0d-2. What is my name: "what is my name", "what's my name", "who am i", "do you know my name", "tell me my name"
+  const whatIsMyNameMatch = lower.match(
+    /^(?:please\s+)?(?:what(?:'s|\s+is)\s+my\s+name|who\s+am\s+i|do\s+you\s+(?:know|remember)\s+my\s+name|tell\s+me\s+my\s+name)[.?!]*$/i
+  );
+  if (whatIsMyNameMatch) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'memory.list',
       arguments: {
         query: 'name'
       }
@@ -760,7 +788,8 @@ function shouldSynthesizeObservation(toolId: string, input: string): boolean {
     toolId === 'system.dateTime' ||
     toolId === 'app.open' ||
     toolId === 'system.control' ||
-    toolId.startsWith('media.')
+    toolId.startsWith('media.') ||
+    toolId.startsWith('memory.')
   ) {
     return false;
   }

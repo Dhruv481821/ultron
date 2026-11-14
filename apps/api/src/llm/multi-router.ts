@@ -191,7 +191,10 @@ export class MultiProviderRouter implements LLMProvider {
 
       // 2. Cognitive & Conversational Intent Routing (ADR-038 Unified Multi-Model Brain)
       if (typeof promptText === 'string' && promptText.trim().length > 0) {
-        const lower = promptText.toLowerCase();
+        // Isolate the actual user query from any orchestrator prompt wrapping
+        const userMatch = promptText.match(/(?:^|\n)User:\s*([\s\S]*?)(?:\n\nAssistant:|$)/i);
+        const userQuery = userMatch && userMatch[1] ? userMatch[1].trim() : promptText;
+        const lower = userQuery.toLowerCase();
 
         // A. Explicit conversational model directives
         if (
@@ -393,12 +396,12 @@ export class MultiProviderRouter implements LLMProvider {
         throw primaryError;
       }
 
-      // Find an alternate healthy provider
+      // Find an alternate healthy provider (prioritize local Ollama)
       const fallbackKeys: Array<'gemini' | 'anthropic' | 'openai' | 'ollama'> = [
+        'ollama',
         'gemini',
         'anthropic',
-        'openai',
-        'ollama'
+        'openai'
       ].filter((k) => k !== providerKey) as Array<'gemini' | 'anthropic' | 'openai' | 'ollama'>;
 
       for (const fallbackKey of fallbackKeys) {
