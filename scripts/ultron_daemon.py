@@ -80,8 +80,10 @@ except ImportError:
 # Wake word regex matching variants (strictly phonetic variants of Ultron)
 WAKE_REGEX = re.compile(
     r'\b('
-    r'ultron|altron|alltron|eltron|oltron|'
-    r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron'
+    r'ultron|altron|alltron|eltron|oltron|ultra|'
+    r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|'
+    r'hey\s*ultra|hi\s*ultra|'
+    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron'
     r')\b',
     re.IGNORECASE
 )
@@ -417,26 +419,24 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized tiny.en Whisper model onto CPU (safe, ultra-low latency)."""
-        logger.info("Initializing offline Whisper engine (tiny.en, int8)...")
-        # Python 3.14 on Windows lacks standalone cublas64_12.dll; CPU int8 executes in ~150ms with zero DLL dependencies.
-        self.whisper_model = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=4)
+        """Load quantized base.en Whisper model onto CPU (accurate, robust to accents)."""
+        logger.info("Initializing offline Whisper engine (base.en, int8)...")
+        self.whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=4)
         logger.info("[OK] Whisper engine initialized successfully on CPU (4 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
         """Transcribe float32 16kHz audio array with peak normalization and phonetic priming."""
-        if len(audio_data) < self.sample_rate * 0.3:
+        if len(audio_data) < self.sample_rate * 0.25:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard against background hiss, faint white noise, or digital noise hallucinations
-        if rms < 0.0007 or peak < 0.005:
+        # Guard only against absolute digital zero or dead line (sensitive floor for quiet laptop mics)
+        if rms < 0.0001 and peak < 0.002:
             return ""
         try:
-            # Peak normalize to standard speech volume to boost low mic sensitivity
-            peak = float(np.max(np.abs(audio_data)))
-            if peak > 0.0001:
-                norm_audio = (audio_data / peak) * 0.85
+            # Dynamic software gain / peak normalization: boost faint laptop microphone to standard clear speech level
+            if peak > 0.00005:
+                norm_audio = (audio_data / peak) * 0.90
             else:
                 norm_audio = audio_data
 
@@ -445,14 +445,14 @@ class VoiceDaemon:
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
-                compression_ratio_threshold=2.2,
+                compression_ratio_threshold=2.4,
                 no_speech_threshold=0.6,
                 without_timestamps=True,
                 language="en",
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir."
+                initial_prompt="Ultron, hey Ultron, sir. Hello Ultron, please remember, calculate, open, search, YouTube, Google, calculator, Porsche 911 GT3 RS, autonomous AI."
             )
-            text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.6]).strip()
+            text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):
                 logger.warning(f"Discarding Whisper repetition hallucination: '{text[:80]}...'")
                 return ""
@@ -492,7 +492,7 @@ class VoiceDaemon:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
 
-    def record_command_utterance(self, timeout_sec=6.5, silence_sec=0.45) -> str:
+    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.85) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
         # Ensure any active TTS finishes speaking before recording user response
         self.speech_worker.wait_until_done(timeout=5.0)
@@ -512,7 +512,7 @@ class VoiceDaemon:
         speech_started = False
         start_time = time.time()
         last_speech_time = time.time()
-        silence_threshold = max(0.0006, self.ambient_rms * 1.6)
+        silence_threshold = max(0.0003, self.ambient_rms * 1.3)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -719,12 +719,12 @@ class VoiceDaemon:
         time.sleep(0.4)  # Let acoustic reverberation settle before opening listening stream
 
         # 5. Open audio input stream
-        ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.4s)
-        max_ring = 4
+        ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.5s)
+        max_ring = 5
         in_speech = False
         speech_frames = []
         silence_blocks = 0
-        silence_limit = 4  # 400ms silence ends speech (sub-second fast response)
+        silence_limit = 7  # 700ms silence ends speech (natural cadence without chopping phrases)
 
         stream = sd.InputStream(
             samplerate=self.sample_rate,
@@ -745,15 +745,15 @@ class VoiceDaemon:
 
                 rms = float(np.sqrt(np.mean(block**2)))
 
-                # Dynamic wake threshold: higher during speech playback to ignore speaker bleed
+                # Dynamic wake threshold: sensitive floor for laptop microphones
                 if self.is_speaking:
                     wake_threshold = max(0.0030, self.ambient_rms * 1.5)
                 else:
                     if not in_speech:
                         self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
-                        wake_threshold = max(0.0008, self.ambient_rms * 1.8)
+                        wake_threshold = max(0.0003, self.ambient_rms * 1.4)
                     else:
-                        wake_threshold = max(0.0005, self.ambient_rms * 1.4)
+                        wake_threshold = max(0.0002, self.ambient_rms * 1.2)
 
                 if rms > wake_threshold:
                     if not in_speech:
@@ -764,8 +764,8 @@ class VoiceDaemon:
                     else:
                         speech_frames.append(block)
                         silence_blocks = 0
-                        # Hard cap: prevent continuous background sound from buffering forever
-                        if len(speech_frames) >= 45: # ~4.5s max utterance
+                        # Cap max utterance duration at ~6.5s to prevent runaway buffering
+                        if len(speech_frames) >= 65:
                             in_speech = False
                             silence_blocks = 0
                             audio_data = np.concatenate(speech_frames, axis=0).flatten()
