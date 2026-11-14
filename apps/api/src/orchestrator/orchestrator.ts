@@ -327,13 +327,22 @@ function formatToolExecutionReply(
   }
   if (toolId === 'web.search') {
     const q = typeof args['query'] === 'string' ? args['query'] : 'the web';
-    const count = typeof data?.['count'] === 'number' ? data['count'] : 0;
-    return `Sir, I searched the web for "${q}" and retrieved ${count} result${count === 1 ? '' : 's'}.`;
+    const results = Array.isArray(data?.['results'])
+      ? (data['results'] as Array<{ title?: string; snippet?: string; url?: string }>)
+      : [];
+    if (results.length === 0) {
+      return `Sir, I searched the web for "${q}", but no verified results were returned. Standing by.`;
+    }
+    const topBriefings = results
+      .slice(0, 3)
+      .map((r, i) => `**${i + 1}. ${r.title ?? 'Source'}**\n${r.snippet ?? ''}\n> [${r.url ?? ''}](${r.url ?? ''})`)
+      .join('\n\n');
+    return `Sir, here are the latest verified findings from the web regarding "${q}":\n\n${topBriefings}\n\nDone.`;
   }
   if (toolId === 'media.generate_image') {
     const prompt = typeof args['prompt'] === 'string' ? args['prompt'] : 'the requested visual';
     const filePath = typeof data?.['filePath'] === 'string' ? data['filePath'] : 'workspace/generated';
-    return `Understood sir, I will do it. I have generated a high-resolution photorealistic image using FLUX for "${prompt}". The image has been saved to your workspace (${filePath}) and opened on your screen. Done.`;
+    return `Understood sir, I will do it. I have generated a high-resolution photorealistic image using FLUX for "${prompt}".\n\n![${prompt}](/${filePath})\n\nThe image has been saved to your workspace (\`${filePath}\`) and opened on your screen. Done.`;
   }
   if (toolId === 'media.generate_video') {
     const prompt = typeof args['prompt'] === 'string' ? args['prompt'] : 'the visual scene';
@@ -487,23 +496,41 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     }
   }
 
-  // 0f. Web Search: "search the web for X", "web search for X", "search online for X", "search the internet for X"
-  const searchMatch = lower.match(
-    /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|internet|online)\s+for|web\s+search\s+for|search\s+online\s+for|search\s+google\s+for)\s+(.+)$/i
+  // 0f. Weather Query Fast-Path: "what is the weather in Tokyo", "weather in Delhi", "weather Mumbai"
+  const weatherMatch = lower.match(
+    /^(?:please\s+)?(?:what(?:'s|\s+is)\s+(?:the\s+)?weather(?:\s+(?:in|for|at))?|weather(?:\s+(?:in|for|at))?)\s+([a-zA-Z\s,]+)$/i
   );
-  if (searchMatch && searchMatch[1]?.trim()) {
+  if (weatherMatch && weatherMatch[1]?.trim()) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'web.search',
       arguments: {
-        query: searchMatch[1].trim()
+        query: `weather in ${weatherMatch[1].trim()}`
       }
     };
   }
 
-  // 0g. Image Generation: "generate an image of X", "create an image of X", "draw an image of X", "make an image of X"
+  // 0g. Web Search Fast-Path: "search the web for X", "web search for X", "search for X", "search online for X", "search latest news"
+  const searchMatch = lower.match(
+    /^(?:please\s+)?(?:search\s+(?:the\s+)?(?:web|internet|online|google)\s+(?:for\s+)?|web\s+search\s+(?:for\s+)?|search\s+for\s+|search\s+)(.+)$/i
+  );
+  if (searchMatch && searchMatch[1]?.trim()) {
+    const rawQ = searchMatch[1].trim();
+    // Exclude basic desktop apps and volume commands
+    if (!/^(?:chrome|calculator|notepad|settings|youtube|volume|battery)$/i.test(rawQ)) {
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'web.search',
+        arguments: {
+          query: rawQ
+        }
+      };
+    }
+  }
+
+  // 0h. Image Generation: "generate an image of X", "create an image of X", "draw an image of X", "make an image of X", "create a wallpaper of X"
   const imageMatch = trimmed.match(
-    /^(?:please\s+)?(?:create|generate|make|draw|paint)\s+(?:an?\s+)?(?:image|picture|photo|artwork|illustration|wallpaper)\s+(?:of|for)\s+(.+)$/i
+    /^(?:please\s+)?(?:create|generate|make|draw|paint)\s+(?:an?\s+)?(?:image|picture|photo|artwork|illustration|wallpaper|visual)\s+(?:of|for)\s+(.+)$/i
   );
   if (imageMatch && imageMatch[1]?.trim()) {
     return {
@@ -515,7 +542,7 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 0h. Video Generation: "generate a video of X", "create a video of X", "make a video of X"
+  // 0i. Video Generation: "generate a video of X", "create a video of X", "make a video of X"
   const videoMatch = trimmed.match(
     /^(?:please\s+)?(?:create|generate|make)\s+(?:an?\s+)?(?:video|animation|clip)\s+(?:of|for)\s+(.+)$/i
   );

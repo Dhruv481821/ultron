@@ -53,37 +53,19 @@ function stripHtml(html: string): string {
   return decodeHtmlEntities(html.replace(/<[^>]+>/g, ''));
 }
 
-export async function searchDuckDuckGo(
-  query: string,
-  limit: number,
-  signal?: AbortSignal
-): Promise<WebSearchResult[]> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const response = await fetch(url, {
-    method: 'GET',
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-    },
-    signal
-  });
-
-  if (!response.ok) {
-    throw new Error(`DuckDuckGo returned HTTP status ${response.status.toString()}`);
-  }
-
-  const html = await response.text();
+function parseSearchResultsFromHtml(html: string, limit: number): WebSearchResult[] {
   const results: WebSearchResult[] = [];
 
-  const linkRegex = /<a[^>]+class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  const snippetRegex = /<a[^>]+class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const linkRegex =
+    /<a[^>]+(?:class=['"][^'"]*(?:result-link|result__a)[^'"]*['"][^>]*href=["']([^"']+)["']|href=["']([^"']+)["'][^>]*class=['"][^'"]*(?:result-link|result__a)[^'"]*['"])[^>]*>([\s\S]*?)<\/a>/gi;
+  const snippetRegex =
+    /<(?:td|a)[^>]+class=['"][^'"]*(?:result-snippet|result__snippet)[^'"]*['"][^>]*>([\s\S]*?)<\/(?:td|a)>/gi;
 
   const links: Array<{ url: string; title: string }> = [];
   let m: RegExpExecArray | null;
 
   while ((m = linkRegex.exec(html)) !== null && links.length < limit * 2) {
-    let targetUrl = m[1] ?? '';
+    let targetUrl = (m[1] || m[2]) ?? '';
     const uddgMatch = targetUrl.match(/[?&]uddg=([^&]+)/);
     if (uddgMatch && uddgMatch[1]) {
       try {
@@ -92,7 +74,7 @@ export async function searchDuckDuckGo(
         // Fall back to raw URL
       }
     }
-    const title = stripHtml(m[2] ?? '');
+    const title = stripHtml(m[3] ?? '');
     if (targetUrl && title) {
       links.push({ url: targetUrl, title });
     }
@@ -115,6 +97,80 @@ export async function searchDuckDuckGo(
   }
 
   return results;
+}
+
+export async function searchDuckDuckGo(
+  query: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<WebSearchResult[]> {
+  const response = await fetch('https://lite.duckduckgo.com/lite/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': 'Mozilla/5.0'
+    },
+    body: `q=${encodeURIComponent(query)}`,
+    signal
+  });
+
+  if (!response.ok) {
+    throw new Error(`DuckDuckGo returned HTTP status ${response.status.toString()}`);
+  }
+
+  const html = await response.text();
+  return parseSearchResultsFromHtml(html, limit);
+}
+
+export async function searchWeather(
+  location: string,
+  signal?: AbortSignal
+): Promise<WebSearchResult | null> {
+  try {
+    const url = `https://wttr.in/${encodeURIComponent(location)}?format=j1`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { 'User-Agent': 'UltronBot/1.0' },
+      signal
+    });
+
+    if (!response.ok) return null;
+
+    interface WttrCondition {
+      temp_C?: string;
+      temp_F?: string;
+      FeelsLikeC?: string;
+      FeelsLikeF?: string;
+      humidity?: string;
+      windspeedKmph?: string;
+      weatherDesc?: Array<{ value?: string }>;
+    }
+    interface WttrData {
+      current_condition?: WttrCondition[];
+      nearest_area?: Array<{ areaName?: Array<{ value?: string }>; country?: Array<{ value?: string }> }>;
+    }
+
+    const data = (await response.json()) as WttrData;
+    const cond = data.current_condition?.[0];
+    if (!cond) return null;
+
+    const areaName = data.nearest_area?.[0]?.areaName?.[0]?.value || location;
+    const country = data.nearest_area?.[0]?.country?.[0]?.value || '';
+    const desc = cond.weatherDesc?.[0]?.value || 'Clear';
+    const tempC = cond.temp_C || '0';
+    const tempF = cond.temp_F || '32';
+    const feelsLikeC = cond.FeelsLikeC || tempC;
+    const humidity = cond.humidity || '0';
+    const wind = cond.windspeedKmph || '0';
+
+    return {
+      title: `Live Weather for ${areaName}${country ? `, ${country}` : ''}`,
+      url: `https://wttr.in/${encodeURIComponent(location)}`,
+      snippet: `Currently in ${areaName}: ${tempC}°C (${tempF}°F), feels like ${feelsLikeC}°C. Condition: ${desc}. Humidity: ${humidity}%, Wind: ${wind} km/h.`
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function searchWikipedia(
@@ -169,11 +225,23 @@ export function createWebSearchImplementation(): ToolImplementation {
 
     let results: WebSearchResult[] = [];
 
-    // 1. Try DuckDuckGo first
-    try {
-      results = await searchDuckDuckGo(query, limit, context.signal);
-    } catch {
-      results = [];
+    // 0. If query is a weather inquiry, fetch live meteorological data first
+    const weatherMatch = query.match(/^(?:what(?:'s|\s+is)\s+the\s+)?weather(?:\s+(?:in|for|at))?\s+([a-zA-Z\s,]+)$/i);
+    if (weatherMatch && weatherMatch[1]) {
+      const weatherRes = await searchWeather(weatherMatch[1].trim(), context.signal);
+      if (weatherRes) {
+        results.push(weatherRes);
+      }
+    }
+
+    // 1. Try DuckDuckGo if we still need results
+    if (results.length < limit) {
+      try {
+        const ddgResults = await searchDuckDuckGo(query, limit - results.length, context.signal);
+        results.push(...ddgResults);
+      } catch {
+        // Fall through to Wikipedia
+      }
     }
 
     // 2. Fall back to Wikipedia if DuckDuckGo yields 0 results or fails

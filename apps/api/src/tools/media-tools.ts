@@ -67,8 +67,8 @@ function slugifyPrompt(prompt: string): string {
 function resolveWorkspaceBase(workspaceDir?: string): string {
   if (workspaceDir && existsSync(workspaceDir)) return resolve(workspaceDir);
   const cwd = process.cwd();
-  if (existsSync(resolve(cwd, 'workspace'))) return resolve(cwd, 'workspace');
   if (existsSync(resolve(cwd, '..', 'workspace'))) return resolve(cwd, '..', 'workspace');
+  if (existsSync(resolve(cwd, 'workspace'))) return resolve(cwd, 'workspace');
   if (existsSync(resolve(cwd, '..', '..', 'workspace'))) return resolve(cwd, '..', '..', 'workspace');
   return workspaceDir ? resolve(workspaceDir) : resolve(cwd, 'workspace');
 }
@@ -85,18 +85,18 @@ export function createMediaGenerateImageImplementation(workspaceDir?: string): T
 
     const width = typeof args['width'] === 'number' && args['width'] >= 256 && args['width'] <= 1920
       ? Math.floor(args['width'])
-      : 1024;
+      : 768;
     const height = typeof args['height'] === 'number' && args['height'] >= 256 && args['height'] <= 1920
       ? Math.floor(args['height'])
-      : 1024;
+      : 768;
     const openOnDesktop = args['openOnDesktop'] !== false;
 
     let filename = typeof args['filename'] === 'string' && args['filename'].trim().length > 0
       ? args['filename'].trim().replace(/[^a-zA-Z0-9._-]/g, '_')
-      : `${slugifyPrompt(prompt)}_${Date.now()}.png`;
+      : `${slugifyPrompt(prompt)}_${Date.now()}.jpg`;
 
     if (!filename.toLowerCase().endsWith('.png') && !filename.toLowerCase().endsWith('.jpg')) {
-      filename += '.png';
+      filename += '.jpg';
     }
 
     const outputDir = resolve(baseDir, 'generated');
@@ -108,11 +108,11 @@ export function createMediaGenerateImageImplementation(workspaceDir?: string): T
     const relPath = `workspace/generated/${filename}`;
 
     const seed = Math.floor(Math.random() * 1_000_000_000);
-    const primaryUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed}`;
-    const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?nologo=true`;
+    const primaryUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
+    const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&nologo=true`;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 40_000);
+    const timeout = setTimeout(() => controller.abort(), 20_000);
 
     try {
       let response = await fetch(primaryUrl, {
