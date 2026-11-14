@@ -10,11 +10,11 @@ import {
 } from './security/network.js';
 
 // Load .env from cwd and check parent directories if launched from a workspace
-dotenv.config();
+dotenv.config({ override: true });
 for (const rel of ['../.env', '../../.env']) {
   const p = resolve(process.cwd(), rel);
   if (existsSync(p)) {
-    dotenv.config({ path: p });
+    dotenv.config({ path: p, override: true });
   }
 }
 

@@ -12,3 +12,5 @@ apps/**/test/**/*.d.ts
 apps/**/test/**/*.d.ts.map
 __pycache__/
 *.pyc
+workspace/generated/
+apps/api/workspace/
