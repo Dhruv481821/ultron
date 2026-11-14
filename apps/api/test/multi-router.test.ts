@@ -216,4 +216,52 @@ describe('MultiProviderRouter (ADR-038 Unified Multi-Provider Architecture)', ()
 
     await ultron.close();
   });
+
+  it('intelligently routes coding tasks to Claude and search tasks to Gemini', async () => {
+    let capturedUrl = '';
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      capturedUrl = String(url);
+      if (capturedUrl.includes('anthropic')) {
+        return new Response(
+          JSON.stringify({
+            id: 'msg-claude',
+            content: [{ type: 'text', text: 'Claude code solution.' }]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (capturedUrl.includes('generativelanguage')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: 'Gemini search results.' }] } }]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 200 });
+    });
+
+    const router = new MultiProviderRouter(fullConfig);
+
+    // 1. Coding query without explicit model -> routes to Anthropic Claude
+    const codingRes = await router.generate({
+      prompt: 'Write a TypeScript function to parse JSON safely'
+    });
+    expect(codingRes.text).toBe('Claude code solution.');
+    expect(capturedUrl).toContain('api.anthropic.com');
+
+    // 2. Web search query without explicit model -> routes to Gemini
+    const searchRes = await router.generate({
+      prompt: 'Search the web for the latest advancements in AI models'
+    });
+    expect(searchRes.text).toBe('Gemini search results.');
+    expect(capturedUrl).toContain('generativelanguage.googleapis.com');
+
+    // 3. Conversational directive: "Ask Gemini to explain quantum physics"
+    const directiveRes = await router.generate({
+      prompt: 'Ask Gemini to explain quantum physics simply'
+    });
+    expect(directiveRes.text).toBe('Gemini search results.');
+    expect(capturedUrl).toContain('generativelanguage.googleapis.com');
+  });
 });

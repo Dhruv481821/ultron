@@ -155,18 +155,20 @@ export class MultiProviderRouter implements LLMProvider {
   }
 
   /**
-   * Resolves the target provider and clean model name from user input or model string.
+   * Resolves the target provider and clean model name from user input, model string,
+   * or cognitive semantic prompt intent (ADR-038 Unified Multi-Model Brain).
    */
   resolveTarget(
     modelStr?: string,
-    hasImages?: boolean
+    hasImages?: boolean,
+    promptText?: string
   ): {
     providerKey: 'gemini' | 'anthropic' | 'openai' | 'ollama';
     provider: LLMProvider;
     model?: string | undefined;
   } {
     if (!modelStr || modelStr.trim().length === 0) {
-      // If request includes images and default is local text-only Ollama, automatically
+      // 1. If request includes images and default is local text-only Ollama, automatically
       // route to a vision-capable cloud provider if available.
       if (hasImages && this.defaultProviderKey === 'ollama') {
         if (this.providers.gemini) {
@@ -184,6 +186,74 @@ export class MultiProviderRouter implements LLMProvider {
             provider: this.providers.ollama,
             model: this.config.ollamaVisionModel || 'llava'
           };
+        }
+      }
+
+      // 2. Cognitive & Conversational Intent Routing (ADR-038 Unified Multi-Model Brain)
+      if (typeof promptText === 'string' && promptText.trim().length > 0) {
+        const lower = promptText.toLowerCase();
+
+        // A. Explicit conversational model directives
+        if (
+          /\b(?:ask|use|using|with|switch\s+to|route\s+to)\s+claude\b/i.test(lower) ||
+          /\bclaude\s+(?:sonnet|opus|haiku|3\.5|3\.7)\b/i.test(lower)
+        ) {
+          if (this.providers.anthropic) {
+            return { providerKey: 'anthropic', provider: this.providers.anthropic };
+          }
+        }
+
+        if (
+          /\b(?:ask|use|using|with|switch\s+to|route\s+to)\s+gemini\b/i.test(lower) ||
+          /\bgemini\s+(?:flash|pro|2\.0|2\.5|3\.5|3\.8)\b/i.test(lower)
+        ) {
+          if (this.providers.gemini) {
+            return { providerKey: 'gemini', provider: this.providers.gemini };
+          }
+        }
+
+        if (
+          /\b(?:ask|use|using|with|switch\s+to|route\s+to)\s+(?:deepseek|ollama|locally|local\s+model)\b/i.test(lower) ||
+          /\bdeepseek(?:-r1)?\b/i.test(lower)
+        ) {
+          if (this.providers.ollama) {
+            return { providerKey: 'ollama', provider: this.providers.ollama };
+          }
+        }
+
+        if (
+          /\b(?:ask|use|using|with|switch\s+to|route\s+to)\s+(?:chatgpt|openai|gpt-?4o?)\b/i.test(lower)
+        ) {
+          if (this.providers.openai) {
+            return { providerKey: 'openai', provider: this.providers.openai };
+          }
+        }
+
+        // B. Deep code & software architecture specialization -> Claude is premier
+        const isCodingTask =
+          /\b(?:write|create|implement|refactor|debug|architect)\s+(?:a\s+)?(?:python|typescript|javascript|react|node|rust|c\+\+|sql|database|function|class|api|script|regex|unit\s*test)\b/i.test(lower) ||
+          /\b(?:syntax\s*error|stack\s*trace|typeerror|segmentation\s*fault)\b/i.test(lower);
+        if (isCodingTask && this.providers.anthropic) {
+          return { providerKey: 'anthropic', provider: this.providers.anthropic };
+        }
+
+        // C. Deep reasoning / step-by-step thinking
+        const isDeepThinking =
+          /\b(?:think\s+deeply|deep\s+thinking|think\s+step\s+by\s+step|mathematical\s+proof|solve\s+this\s+riddle|logic\s+puzzle)\b/i.test(lower);
+        if (isDeepThinking) {
+          if (this.providers.anthropic) {
+            return { providerKey: 'anthropic', provider: this.providers.anthropic };
+          }
+          if (this.providers.gemini) {
+            return { providerKey: 'gemini', provider: this.providers.gemini };
+          }
+        }
+
+        // D. Web research, search, latest events
+        const isWebResearch =
+          /\b(?:search\s+(?:the\s+)?web|latest\s+news|recent\s+events|who\s+won|current\s+weather|google\s+search)\b/i.test(lower);
+        if (isWebResearch && this.providers.gemini) {
+          return { providerKey: 'gemini', provider: this.providers.gemini };
         }
       }
 
@@ -299,7 +369,11 @@ export class MultiProviderRouter implements LLMProvider {
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
     const hasImages = Boolean(request.images && request.images.length > 0);
-    const { providerKey, provider, model } = this.resolveTarget(request.model, hasImages);
+    const { providerKey, provider, model } = this.resolveTarget(
+      request.model,
+      hasImages,
+      request.prompt
+    );
 
     try {
       return await provider.generate(model !== undefined ? { ...request, model } : { ...request });
