@@ -64,8 +64,17 @@ function slugifyPrompt(prompt: string): string {
   return clean || 'image';
 }
 
+function resolveWorkspaceBase(workspaceDir?: string): string {
+  if (workspaceDir && existsSync(workspaceDir)) return resolve(workspaceDir);
+  const cwd = process.cwd();
+  if (existsSync(resolve(cwd, 'workspace'))) return resolve(cwd, 'workspace');
+  if (existsSync(resolve(cwd, '..', 'workspace'))) return resolve(cwd, '..', 'workspace');
+  if (existsSync(resolve(cwd, '..', '..', 'workspace'))) return resolve(cwd, '..', '..', 'workspace');
+  return workspaceDir ? resolve(workspaceDir) : resolve(cwd, 'workspace');
+}
+
 export function createMediaGenerateImageImplementation(workspaceDir?: string): ToolImplementation {
-  const baseDir = workspaceDir ? resolve(workspaceDir) : resolve(process.cwd(), 'workspace');
+  const baseDir = resolveWorkspaceBase(workspaceDir);
 
   return async (args) => {
     const rawPrompt = args['prompt'];
@@ -99,18 +108,28 @@ export function createMediaGenerateImageImplementation(workspaceDir?: string): T
     const relPath = `workspace/generated/${filename}`;
 
     const seed = Math.floor(Math.random() * 1_000_000_000);
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed}`;
+    const primaryUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&model=flux&nologo=true&seed=${seed}`;
+    const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?nologo=true`;
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 40_000);
 
     try {
-      const response = await fetch(url, {
+      let response = await fetch(primaryUrl, {
         headers: {
           'User-Agent': 'Ultron-AI-Agent/1.0 (Windows NT 10.0; Win64; x64)'
         },
         signal: controller.signal
       });
+
+      if (!response.ok) {
+        response = await fetch(fallbackUrl, {
+          headers: {
+            'User-Agent': 'Ultron-AI-Agent/1.0 (Windows NT 10.0; Win64; x64)'
+          },
+          signal: controller.signal
+        });
+      }
 
       if (!response.ok) {
         throw new Error(`Image generation API returned HTTP ${response.status}: ${response.statusText}`);
@@ -190,7 +209,7 @@ export function createMediaGenerateVideoToolDefinition(): ToolDefinition {
 }
 
 export function createMediaGenerateVideoImplementation(workspaceDir?: string): ToolImplementation {
-  const baseDir = workspaceDir ? resolve(workspaceDir) : resolve(process.cwd(), 'workspace');
+  const baseDir = resolveWorkspaceBase(workspaceDir);
 
   return async (args) => {
     const rawPrompt = args['prompt'];
