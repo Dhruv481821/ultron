@@ -176,6 +176,14 @@ import {
   createSystemControlImplementation
 } from './app-tools.js';
 import {
+  MEDIA_GENERATE_IMAGE_TOOL_ID,
+  MEDIA_GENERATE_VIDEO_TOOL_ID,
+  createMediaGenerateImageToolDefinition,
+  createMediaGenerateImageImplementation,
+  createMediaGenerateVideoToolDefinition,
+  createMediaGenerateVideoImplementation
+} from './media-tools.js';
+import {
   WEB_SEARCH_TOOL_ID,
   createWebSearchToolDefinition,
   createWebSearchImplementation
@@ -270,11 +278,14 @@ export {
   createAppCloseImplementation,
   createSystemControlImplementation
 } from './app-tools.js';
-import {
-  WEB_SEARCH_TOOL_ID,
-  createWebSearchToolDefinition,
-  createWebSearchImplementation
-} from './web-search.js';
+export {
+  MEDIA_GENERATE_IMAGE_TOOL_ID,
+  MEDIA_GENERATE_VIDEO_TOOL_ID,
+  createMediaGenerateImageToolDefinition,
+  createMediaGenerateImageImplementation,
+  createMediaGenerateVideoToolDefinition,
+  createMediaGenerateVideoImplementation
+} from './media-tools.js';
 export {
   BROWSER_TOOL_ID,
   browserOpenToolDefinition,
@@ -387,6 +398,8 @@ export function createToolSystem(
   registry.register(createAppCloseToolDefinition());
   registry.register(createSystemControlToolDefinition());
   registry.register(createWebSearchToolDefinition());
+  registry.register(createMediaGenerateImageToolDefinition());
+  registry.register(createMediaGenerateVideoToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -526,6 +539,14 @@ export function createToolSystem(
   runner.registerImplementation(APP_CLOSE_TOOL_ID, createAppCloseImplementation());
   runner.registerImplementation(SYSTEM_CONTROL_TOOL_ID, createSystemControlImplementation());
   runner.registerImplementation(WEB_SEARCH_TOOL_ID, createWebSearchImplementation());
+  runner.registerImplementation(
+    MEDIA_GENERATE_IMAGE_TOOL_ID,
+    createMediaGenerateImageImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    MEDIA_GENERATE_VIDEO_TOOL_ID,
+    createMediaGenerateVideoImplementation(resolvedWorkspaceDir)
+  );
 
   if (options.tasks) {
     runner.registerImplementation(

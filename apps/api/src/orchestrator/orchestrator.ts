@@ -286,6 +286,15 @@ function formatToolExecutionReply(
     const count = typeof data?.['count'] === 'number' ? data['count'] : 0;
     return `Sir, I searched the web for "${q}" and retrieved ${count} result${count === 1 ? '' : 's'}.`;
   }
+  if (toolId === 'media.generate_image') {
+    const prompt = typeof args['prompt'] === 'string' ? args['prompt'] : 'the requested visual';
+    const filePath = typeof data?.['filePath'] === 'string' ? data['filePath'] : 'workspace/generated';
+    return `Understood sir, I will do it. I have generated a high-resolution photorealistic image using FLUX for "${prompt}". The image has been saved to your workspace (${filePath}) and opened on your screen. Done.`;
+  }
+  if (toolId === 'media.generate_video') {
+    const prompt = typeof args['prompt'] === 'string' ? args['prompt'] : 'the visual scene';
+    return `Understood sir, I will do it. I have generated a cinematic visual motion presentation for "${prompt}" and opened it on your screen. Done.`;
+  }
   return `Understood sir. The ${toolId} action has been executed successfully and the operational results are detailed below. Done.`;
 }
 
@@ -444,6 +453,34 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
       toolId: 'web.search',
       arguments: {
         query: searchMatch[1].trim()
+      }
+    };
+  }
+
+  // 0g. Image Generation: "generate an image of X", "create an image of X", "draw an image of X", "make an image of X"
+  const imageMatch = trimmed.match(
+    /^(?:please\s+)?(?:create|generate|make|draw|paint)\s+(?:an?\s+)?(?:image|picture|photo|artwork|illustration|wallpaper)\s+(?:of|for)\s+(.+)$/i
+  );
+  if (imageMatch && imageMatch[1]?.trim()) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'media.generate_image',
+      arguments: {
+        prompt: imageMatch[1].trim()
+      }
+    };
+  }
+
+  // 0h. Video Generation: "generate a video of X", "create a video of X", "make a video of X"
+  const videoMatch = trimmed.match(
+    /^(?:please\s+)?(?:create|generate|make)\s+(?:an?\s+)?(?:video|animation|clip)\s+(?:of|for)\s+(.+)$/i
+  );
+  if (videoMatch && videoMatch[1]?.trim()) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'media.generate_video',
+      arguments: {
+        prompt: videoMatch[1].trim()
       }
     };
   }
