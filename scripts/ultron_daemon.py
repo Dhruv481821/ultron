@@ -381,9 +381,12 @@ class VoiceDaemon:
         return default_in
 
     def clean_text_for_speech(self, text: str) -> str:
-        """Strip markdown, links, and code blocks for smooth natural TTS."""
+        """Strip thinking blocks, markdown, links, and code blocks for smooth natural TTS."""
         if not text:
             return ""
+        # Remove thinking/reasoning blocks
+        text = re.sub(r'<think>[\s\S]*?</think>', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'```(?:thought|thinking)[\s\S]*?```', '', text, flags=re.IGNORECASE)
         # Remove code blocks
         text = re.sub(r'```[\s\S]*?```', '', text)
         text = re.sub(r'`([^`]+)`', r'\1', text)

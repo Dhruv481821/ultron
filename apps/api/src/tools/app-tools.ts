@@ -114,6 +114,71 @@ const KNOWN_APPS: KnownApp[] = [
     ],
     processName: 'chrome.exe',
     defaultProtocol: 'https://www.youtube.com'
+  },
+  {
+    names: ['discord'],
+    executableCandidates: [
+      join(LOCAL_APP_DATA, 'Discord', 'Update.exe'),
+      'C:\\Program Files\\Discord\\Discord.exe'
+    ],
+    processName: 'Discord.exe',
+    defaultProtocol: 'discord:'
+  },
+  {
+    names: ['whatsapp'],
+    executableCandidates: [
+      join(LOCAL_APP_DATA, 'WhatsApp', 'WhatsApp.exe')
+    ],
+    processName: 'WhatsApp.exe',
+    defaultProtocol: 'whatsapp:'
+  },
+  {
+    names: ['slack'],
+    executableCandidates: [
+      join(LOCAL_APP_DATA, 'slack', 'slack.exe')
+    ],
+    processName: 'slack.exe',
+    defaultProtocol: 'slack:'
+  },
+  {
+    names: ['steam'],
+    executableCandidates: [
+      'C:\\Program Files (x86)\\Steam\\steam.exe',
+      'C:\\Program Files\\Steam\\steam.exe'
+    ],
+    processName: 'steam.exe',
+    defaultProtocol: 'steam:'
+  },
+  {
+    names: ['word', 'ms word', 'microsoft word'],
+    executableCandidates: [
+      'C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE',
+      'C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\WINWORD.EXE'
+    ],
+    processName: 'WINWORD.EXE'
+  },
+  {
+    names: ['excel', 'ms excel', 'microsoft excel'],
+    executableCandidates: [
+      'C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE',
+      'C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\EXCEL.EXE'
+    ],
+    processName: 'EXCEL.EXE'
+  },
+  {
+    names: ['powerpoint', 'ppt', 'ms powerpoint'],
+    executableCandidates: [
+      'C:\\Program Files\\Microsoft Office\\root\\Office16\\POWERPNT.EXE',
+      'C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\POWERPNT.EXE'
+    ],
+    processName: 'POWERPNT.EXE'
+  },
+  {
+    names: ['paint', 'mspaint'],
+    executableCandidates: [
+      'C:\\Windows\\System32\\mspaint.exe'
+    ],
+    processName: 'mspaint.exe'
   }
 ];
 
@@ -603,6 +668,31 @@ export function createSystemControlImplementation(): ToolImplementation {
     }
 
     if (action === 'mute' || action === 'unmute' || action === 'volume_up' || action === 'volume_down') {
+      try {
+        if (process.platform === 'win32') {
+          let psCmd = '';
+          if (action === 'mute') {
+            psCmd = '(New-Object -ComObject WScript.Shell).SendKeys([char]173)';
+          } else if (action === 'unmute') {
+            psCmd = '(New-Object -ComObject WScript.Shell).SendKeys([char]175)';
+          } else if (action === 'volume_up') {
+            psCmd = 'for ($i=0; $i -lt 5; $i++) { (New-Object -ComObject WScript.Shell).SendKeys([char]175) }';
+          } else if (action === 'volume_down') {
+            psCmd = 'for ($i=0; $i -lt 5; $i++) { (New-Object -ComObject WScript.Shell).SendKeys([char]174) }';
+          }
+          if (psCmd) {
+            const child = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+              detached: true,
+              stdio: 'ignore',
+              windowsHide: true
+            });
+            child.unref();
+          }
+        }
+      } catch {
+        // Fallback for sandboxed or non-Windows runners
+      }
+
       return {
         success: true,
         action,

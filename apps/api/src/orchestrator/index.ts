@@ -8,6 +8,7 @@ export {
 } from './prompt.js';
 export {
   createOrchestrator,
+  extractReasoningAndReply,
   matchFastPathProposal,
   MAX_INPUT_LENGTH,
   type MemoryContext,

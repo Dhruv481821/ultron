@@ -134,6 +134,38 @@ function parseToolProposal(text: string): ToolProposal | undefined {
   return undefined;
 }
 
+/**
+ * Extracts internal chain-of-thought (<think>...</think> or ```thought...```) from the LLM output,
+ * returning the clean thought metadata and the human-readable reply.
+ */
+export function extractReasoningAndReply(rawText: string): { thought?: string; reply: string } {
+  if (!rawText) return { reply: '' };
+
+  // 1. Matches <think>...</think> (case-insensitive, multiline)
+  const thinkMatch = rawText.match(/<think>([\s\S]*?)<\/think>/i);
+  if (thinkMatch) {
+    const thought = thinkMatch[1].trim();
+    const reply = rawText.replace(/<think>[\s\S]*?<\/think>/i, '').trim();
+    return {
+      ...(thought.length > 0 ? { thought } : {}),
+      reply: reply.length > 0 ? reply : rawText.trim()
+    };
+  }
+
+  // 2. Matches ```thought ... ``` or ```thinking ... ```
+  const fenceMatch = rawText.match(/```(?:thought|thinking)\s*([\s\S]*?)```/i);
+  if (fenceMatch) {
+    const thought = fenceMatch[1].trim();
+    const reply = rawText.replace(/```(?:thought|thinking)\s*[\s\S]*?```/i, '').trim();
+    return {
+      ...(thought.length > 0 ? { thought } : {}),
+      reply: reply.length > 0 ? reply : rawText.trim()
+    };
+  }
+
+  return { reply: rawText.trim() };
+}
+
 // ---------------------------------------------------------------------------
 // Tool result helpers
 // ---------------------------------------------------------------------------
@@ -274,6 +306,18 @@ function formatToolExecutionReply(
     }
     if (action === 'lock') {
       return 'Understood sir, your laptop workstation has been locked. Done.';
+    }
+    if (action === 'mute') {
+      return 'Understood sir, audio has been muted. Done.';
+    }
+    if (action === 'unmute') {
+      return 'Understood sir, audio has been unmuted. Done.';
+    }
+    if (action === 'volume_up') {
+      return 'Understood sir, volume increased. Done.';
+    }
+    if (action === 'volume_down') {
+      return 'Understood sir, volume decreased. Done.';
     }
     return `Understood sir, system action **${action}** completed successfully. Done.`;
   }
@@ -570,6 +614,36 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 5b. System Volume: mute, unmute, volume up, volume down
+  if (/^(?:please\s+)?(?:mute|mute\s+volume|mute\s+sound|mute\s+audio|silence\s+audio|mute\s+my\s+pc)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'mute' }
+    };
+  }
+  if (/^(?:please\s+)?(?:unmute|unmute\s+volume|unmute\s+sound|unmute\s+audio)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'unmute' }
+    };
+  }
+  if (/^(?:please\s+)?(?:volume\s+up|increase\s+volume|turn\s+up\s+volume|raise\s+volume|make\s+it\s+louder)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'volume_up' }
+    };
+  }
+  if (/^(?:please\s+)?(?:volume\s+down|decrease\s+volume|turn\s+down\s+volume|lower\s+volume|make\s+it\s+quieter)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'volume_down' }
+    };
+  }
+
   // 6. Antigravity Open: "open antigravity", "launch antigravity"
   if (/^(?:open|launch|start)\s+antigravity$/i.test(lower)) {
     return {
@@ -796,8 +870,10 @@ export function createOrchestrator(
         toolProposal = parseToolProposal(generated.text);
 
         if (toolProposal === undefined) {
+          const { thought, reply } = extractReasoningAndReply(generated.text);
           return {
-            reply: generated.text,
+            reply,
+            ...(thought !== undefined ? { thought } : {}),
             model: modelName,
             outcome: 'text'
           };
@@ -1017,6 +1093,8 @@ export function createOrchestrator(
         // feed the observation data back to the LLM to generate an articulate,
         // context-rich response tailored to the owner's request.
         // -------------------------------------------------------------------
+        let synthThought: string | undefined;
+
         if (
           result.data !== undefined &&
           shouldSynthesizeObservation(invocation.toolId, parsed.data.input)
@@ -1047,7 +1125,11 @@ export function createOrchestrator(
               !textCandidate.startsWith('{') &&
               !textCandidate.startsWith('```json')
             ) {
-              replyText = textCandidate;
+              const { thought, reply } = extractReasoningAndReply(textCandidate);
+              replyText = reply;
+              if (thought !== undefined) {
+                synthThought = thought;
+              }
               modelName = synthGen.model;
             }
           } catch {
@@ -1057,6 +1139,7 @@ export function createOrchestrator(
 
         return {
           reply: replyText,
+          ...(synthThought !== undefined ? { thought: synthThought } : {}),
           model: modelName,
           outcome: 'tool_executed',
           toolInvocation: buildToolInvocationMetadata(

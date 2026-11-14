@@ -188,6 +188,9 @@ export interface OrchestrateResponse {
   /** The human-readable response or outcome summary. */
   reply: string;
 
+  /** Optional internal reasoning / chain-of-thought extracted from thinking models (ADR-039). */
+  thought?: string;
+
   /** The model identifier that produced this response. */
   model: string;
 

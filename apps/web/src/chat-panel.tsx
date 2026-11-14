@@ -1071,6 +1071,16 @@ export function ChatPanel({
                   </div>
 
                   <div className="ultron-message-body">
+                    {msg.response?.thought && (
+                      <details className="ultron-thought-accordion" style={{ marginBottom: '10px', fontSize: '13px', background: 'rgba(0, 240, 255, 0.05)', borderRadius: '6px', border: '1px solid rgba(0, 240, 255, 0.2)', padding: '6px 10px' }}>
+                        <summary style={{ cursor: 'pointer', color: '#00f0ff', fontWeight: 500, userSelect: 'none' }}>
+                          🧠 Thinking Process
+                        </summary>
+                        <div style={{ marginTop: '8px', whiteSpace: 'pre-wrap', color: '#94a3b8', fontFamily: 'monospace', fontSize: '12px', lineHeight: 1.4 }}>
+                          {msg.response.thought}
+                        </div>
+                      </details>
+                    )}
                     <MarkdownView content={msg.text} className="message-content" />
 
                     {/* Tool Execution or Approval Request Card */}

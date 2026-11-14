@@ -9,6 +9,7 @@ import {
   OrchestrationError,
   buildPrompt,
   createOrchestrator,
+  extractReasoningAndReply,
   matchFastPathProposal,
   MAX_INPUT_LENGTH
 } from '../src/orchestrator/index.js';
@@ -733,6 +734,51 @@ describe('POST /v1/orchestrate', () => {
       expect(prop).toBeDefined();
       expect(prop?.toolId).toBe('memory.remember');
       expect(prop?.arguments['content']).toContain('my favorite car is a Porsche 911 GT3 RS');
+    });
+
+    it('extracts deep thinking reasoning (<think> tags) and provides clean reply and thought metadata', async () => {
+      const thinkingOutput =
+        '<think>\n' +
+        '1. The user asks a deep quantum physics question.\n' +
+        '2. Analyze qubits, state superposition and entanglement.\n' +
+        '3. Formulate polite JARVIS response.\n' +
+        '</think>\n' +
+        'Quantum computing utilizes qubits in superposition, sir.';
+
+      const parsedReasoning = extractReasoningAndReply(thinkingOutput);
+      expect(parsedReasoning.thought).toContain('Analyze qubits, state superposition and entanglement.');
+      expect(parsedReasoning.reply).toBe('Quantum computing utilizes qubits in superposition, sir.');
+
+      const orchestrator = createOrchestrator(makeSuccessProvider(thinkingOutput, 'deepseek-r1'));
+      const result = await orchestrator.handle({
+        input: 'Ultron, explain quantum computing deeply'
+      });
+
+      expect(result.outcome).toBe('text');
+      expect(result.reply).toBe('Quantum computing utilizes qubits in superposition, sir.');
+      expect(result.thought).toContain('The user asks a deep quantum physics question.');
+    });
+
+    it('fast-paths system volume controls (mute, unmute, volume up, volume down)', () => {
+      const mute = matchFastPathProposal('mute volume');
+      expect(mute).toBeDefined();
+      expect(mute?.toolId).toBe('system.control');
+      expect(mute?.arguments['action']).toBe('mute');
+
+      const unmute = matchFastPathProposal('unmute sound');
+      expect(unmute).toBeDefined();
+      expect(unmute?.toolId).toBe('system.control');
+      expect(unmute?.arguments['action']).toBe('unmute');
+
+      const volUp = matchFastPathProposal('volume up');
+      expect(volUp).toBeDefined();
+      expect(volUp?.toolId).toBe('system.control');
+      expect(volUp?.arguments['action']).toBe('volume_up');
+
+      const volDown = matchFastPathProposal('volume down');
+      expect(volDown).toBeDefined();
+      expect(volDown?.toolId).toBe('system.control');
+      expect(volDown?.arguments['action']).toBe('volume_down');
     });
   });
 });
