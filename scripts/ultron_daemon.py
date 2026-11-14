@@ -353,11 +353,14 @@ class VoiceDaemon:
         return ""
 
     def find_best_microphone(self, silent=False) -> int:
-        """Find the optimal active microphone with live acoustic energy verification.
+        """Find the optimal active microphone with A2DP Stereo music protection.
         
-        Prioritizes Bluetooth earbuds/headsets and external mics, falling back to built-in
-        microphone arrays and Windows Sound Mapper. Tests each candidate for genuine live
-        audio signal to prevent selecting dead or muted endpoints.
+        Prioritizes the laptop's built-in Microphone Array and external USB mics over
+        Bluetooth Hands-Free (HFP) endpoints. In Windows, opening a Bluetooth recording
+        endpoint forces the earbuds into low-bitrate 16kHz mono telephone mode, destroying
+        music playback quality. By capturing via the physical laptop mic array instead,
+        Bluetooth earbuds remain in pristine 48kHz high-definition A2DP Stereo mode at all
+        times, allowing music to sound rich and natural without any background distortion.
         """
         try:
             devices = sd.query_devices()
@@ -365,37 +368,46 @@ class VoiceDaemon:
             return sd.default.device[0]
 
         if not silent:
-            logger.info(f"Scanning {len(devices)} audio devices for optimal live microphone...")
+            logger.info(f"Scanning {len(devices)} audio devices for optimal live microphone (A2DP protected)...")
 
-        headset_candidates = []
+        usb_candidates = []
+        mic_array_candidates = []
         sound_mapper_candidates = []
-        mic_candidates = []
+        bluetooth_candidates = []
         other_candidates = []
 
         for idx, d in enumerate(devices):
             if d['max_input_channels'] > 0:
                 name = d['name'].lower()
-                # Skip loopback / stereo mix / software routing drivers
-                if any(k in name for k in ['stereo mix', 'wave out', 'capture driver']):
+                # Skip loopback / speaker monitor / stereo mix
+                if any(k in name for k in ['stereo mix', 'wave out', 'capture driver', 'speaker', 'pc speaker']):
                     continue
 
-                # Bluetooth Earbuds / Headset / External Mic (Top Priority!)
-                if any(k in name for k in ['headset', 'earbud', 'buds', 'airbass', 'airpod', 'bluetooth', 'wireless', 'hands-free', 'bthhfenum', 'usb']):
-                    headset_candidates.append((idx, d['name'], d['hostapi']))
-                # Built-in Microphone Arrays (Realtek, etc.)
-                elif any(k in name for k in ['microphone array', 'mic array', 'realtek', 'microphone']):
-                    mic_candidates.append((idx, d['name'], d['hostapi']))
-                # Windows Sound Mapper / Default aggregator
-                elif 'mapper' in name or idx == 0:
+                is_bluetooth = any(k in name for k in ['bthhfenum', 'bluetooth', 'hands-free', 'airbass', 'earbud', 'buds', 'airpod', 'headset'])
+
+                # Dedicated external USB microphones (high-fidelity external mics)
+                if 'usb' in name and not is_bluetooth:
+                    usb_candidates.append((idx, d['name'], d['hostapi']))
+                # Built-in High-Definition Laptop Microphone Array (Realtek, etc.)
+                # TOP PRIORITY: Preserves Bluetooth A2DP Stereo high-fidelity music!
+                elif any(k in name for k in ['microphone array', 'mic array', 'realtek', 'internal mic']) and not is_bluetooth:
+                    mic_array_candidates.append((idx, d['name'], d['hostapi']))
+                # Windows Sound Mapper / Default aggregator (if non-bluetooth)
+                elif ('mapper' in name or idx == 0) and not is_bluetooth:
                     sound_mapper_candidates.append((idx, d['name'], d['hostapi']))
+                elif is_bluetooth:
+                    bluetooth_candidates.append((idx, d['name'], d['hostapi']))
                 else:
                     other_candidates.append((idx, d['name'], d['hostapi']))
 
-        all_candidates = headset_candidates + mic_candidates + sound_mapper_candidates + other_candidates
-        if not silent:
-            logger.info(f"Prioritized microphone candidates: {all_candidates}")
+        # Sort mic_array_candidates to prefer stable HostAPI 0 (MME) and HostAPI 1 (DirectSound)
+        mic_array_candidates.sort(key=lambda x: (x[2] if x[2] in (0, 1) else 99))
 
-        # Test candidate devices for genuine acoustic signal (not digital silence/flatline)
+        all_candidates = usb_candidates + mic_array_candidates + sound_mapper_candidates + other_candidates + bluetooth_candidates
+        if not silent:
+            logger.info(f"Prioritized microphone candidates (A2DP protected): {all_candidates[:6]}")
+
+        # Test candidate devices for genuine acoustic signal
         for idx, name, hostapi in all_candidates:
             try:
                 rec = sd.rec(int(self.sample_rate * 0.15), samplerate=self.sample_rate,
@@ -409,12 +421,13 @@ class VoiceDaemon:
 
                 rms = float(np.sqrt(np.mean(rec**2)))
                 peak = float(np.max(np.abs(rec)))
+                non_zero = int(np.count_nonzero(rec))
 
                 # Real acoustic microphones in room ambient produce non-zero thermal/acoustic noise.
-                # A dead or muted digital pipe outputs pure digital silence or 1 LSB quantization noise (rms <= 5e-6, peak <= 3.2e-5)
-                if rms <= 0.000005 or peak <= 0.000032:
+                # A dead or muted digital pipe outputs pure digital zeros or throws an exception.
+                if np.isnan(rms) or np.isinf(rms) or rms <= 0.000005 or non_zero < 20:
                     if not silent:
-                        logger.debug(f"Device {idx} ('{name}') rejected: flatline digital silence (RMS: {rms:.7f}, Peak: {peak:.7f}).")
+                        logger.debug(f"Device {idx} ('{name}') rejected: dead/muted endpoint (RMS: {rms:.7f}, NonZero: {non_zero}).")
                     continue
 
                 if not silent:
