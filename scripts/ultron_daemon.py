@@ -81,6 +81,7 @@ except ImportError:
 WAKE_REGEX = re.compile(
     r'\b('
     r'ultron|altron|alltron|eltron|oltron|ultra|'
+    r'altan|alton|aldron|allan|oultron|auldron|ultra\s*on|ultran|'
     r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|'
     r'hey\s*ultra|hi\s*ultra|'
     r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron'
@@ -329,12 +330,14 @@ class VoiceDaemon:
         self.audio_queue = queue.Queue()
         self.whisper_model = None
         self.mic_index = None
+        self.mic_name = ""
         self.api_token = self._read_api_token()
         self.api_url = "http://127.0.0.1:3000/v1/orchestrate"
         self.sample_rate = 16000
         self.block_size = 1600  # 100ms per block at 16000Hz
-        self.ambient_rms = 0.005
+        self.ambient_rms = 0.00003  # Realistic room ambient noise baseline
         self.conversation_id = "jarvis-daemon-session"
+        self.followup_until = 0.0  # Timestamp until which conversational follow-up is active
 
     @property
     def is_speaking(self) -> bool:
@@ -350,16 +353,22 @@ class VoiceDaemon:
         return ""
 
     def find_best_microphone(self, silent=False) -> int:
-        """Find the optimal active microphone with intelligent prioritization for Bluetooth earbuds/headsets."""
+        """Find the optimal active microphone with live acoustic energy verification.
+        
+        Prioritizes Bluetooth earbuds/headsets and external mics, falling back to built-in
+        microphone arrays and Windows Sound Mapper. Tests each candidate for genuine live
+        audio signal to prevent selecting dead or muted endpoints.
+        """
         try:
             devices = sd.query_devices()
         except Exception:
             return sd.default.device[0]
 
         if not silent:
-            logger.info(f"Scanning {len(devices)} audio devices for optimal microphone...")
+            logger.info(f"Scanning {len(devices)} audio devices for optimal live microphone...")
 
         headset_candidates = []
+        sound_mapper_candidates = []
         mic_candidates = []
         other_candidates = []
 
@@ -367,30 +376,50 @@ class VoiceDaemon:
             if d['max_input_channels'] > 0:
                 name = d['name'].lower()
                 # Skip loopback / stereo mix / software routing drivers
-                if any(k in name for k in ['stereo mix', 'wave out', 'mapper', 'capture driver']):
+                if any(k in name for k in ['stereo mix', 'wave out', 'capture driver']):
                     continue
 
                 # Bluetooth Earbuds / Headset / External Mic (Top Priority!)
-                if any(k in name for k in ['headset', 'earbud', 'buds', 'airbass', 'airpod', 'bluetooth', 'wireless', 'hands-free', 'usb', 'bthhfenum']):
+                if any(k in name for k in ['headset', 'earbud', 'buds', 'airbass', 'airpod', 'bluetooth', 'wireless', 'hands-free', 'bthhfenum', 'usb']):
                     headset_candidates.append((idx, d['name'], d['hostapi']))
-                # Internal / Built-in Microphone Arrays
-                elif any(k in name for k in ['microphone', 'mic array', 'mic input', 'realtek']):
+                # Built-in Microphone Arrays (Realtek, etc.)
+                elif any(k in name for k in ['microphone array', 'mic array', 'realtek', 'microphone']):
                     mic_candidates.append((idx, d['name'], d['hostapi']))
+                # Windows Sound Mapper / Default aggregator
+                elif 'mapper' in name or idx == 0:
+                    sound_mapper_candidates.append((idx, d['name'], d['hostapi']))
                 else:
                     other_candidates.append((idx, d['name'], d['hostapi']))
 
-        all_candidates = headset_candidates + mic_candidates + other_candidates
+        all_candidates = headset_candidates + mic_candidates + sound_mapper_candidates + other_candidates
         if not silent:
             logger.info(f"Prioritized microphone candidates: {all_candidates}")
 
-        # Try opening candidate devices to test compatibility
+        # Test candidate devices for genuine acoustic signal (not digital silence/flatline)
         for idx, name, hostapi in all_candidates:
             try:
-                rec = sd.rec(int(self.sample_rate * 0.05), samplerate=self.sample_rate,
+                rec = sd.rec(int(self.sample_rate * 0.15), samplerate=self.sample_rate,
                              channels=1, dtype='float32', device=idx)
                 sd.wait()
+
+                if np.isnan(rec).any() or np.isinf(rec).any():
+                    if not silent:
+                        logger.debug(f"Device {idx} ('{name}') rejected: contains NaN/Inf values.")
+                    continue
+
+                rms = float(np.sqrt(np.mean(rec**2)))
+                peak = float(np.max(np.abs(rec)))
+
+                # Real acoustic microphones in room ambient produce non-zero thermal/acoustic noise.
+                # A dead or muted digital pipe outputs pure digital silence or 1 LSB quantization noise (rms <= 5e-6, peak <= 3.2e-5)
+                if rms <= 0.000005 or peak <= 0.000032:
+                    if not silent:
+                        logger.debug(f"Device {idx} ('{name}') rejected: flatline digital silence (RMS: {rms:.7f}, Peak: {peak:.7f}).")
+                    continue
+
                 if not silent:
-                    logger.info(f"[OK] Selected active microphone: Device {idx} - '{name}' (HostAPI {hostapi})")
+                    logger.info(f"[OK] Selected active microphone: Device {idx} - '{name}' (HostAPI {hostapi}, RMS: {rms:.6f})")
+                self.mic_name = name
                 return idx
             except Exception as e:
                 if not silent:
@@ -399,8 +428,24 @@ class VoiceDaemon:
         # Fallback to system default input
         default_in = sd.default.device[0]
         if not silent:
-            logger.warning(f"No prioritized candidate passed; falling back to default device {default_in}")
+            logger.warning(f"No candidate passed acoustic verification; falling back to default device {default_in}")
         return default_in
+
+    def calibrate_ambient(self, duration_sec=0.3):
+        """Measure real room ambient noise floor on active microphone to calibrate VAD."""
+        if self.mic_index is None:
+            return
+        try:
+            rec = sd.rec(int(self.sample_rate * duration_sec), samplerate=self.sample_rate,
+                         channels=1, dtype='float32', device=self.mic_index)
+            sd.wait()
+            if not np.isnan(rec).any():
+                measured = float(np.sqrt(np.mean(rec**2)))
+                if measured > 0.000005:
+                    self.ambient_rms = measured
+                    logger.info(f"Calibrated ambient noise floor: RMS={self.ambient_rms:.6f}")
+        except Exception as e:
+            logger.debug(f"Ambient calibration failed: {e}")
 
     def clean_text_for_speech(self, text: str) -> str:
         """Strip thinking blocks, markdown, links, and code blocks for smooth natural TTS."""
@@ -456,7 +501,7 @@ class VoiceDaemon:
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
         # Guard against digital zero / line noise (calibrated for quiet Bluetooth earbuds & laptop mics)
-        if rms < 0.00003 and peak < 0.0008:
+        if rms < 0.000008 and peak < 0.000040:
             return ""
         try:
             # Dynamic software gain / peak normalization: boost faint laptop microphone to standard clear speech level
@@ -475,7 +520,7 @@ class VoiceDaemon:
                 without_timestamps=True,
                 language="en",
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Hello Ultron, please remember, calculate, open, search, YouTube, Google, calculator, Porsche 911 GT3 RS, autonomous AI."
+                initial_prompt="Ultron, hey Ultron, sir. Ultron what is, Ultron calculate, Ultron open, Ultron mute volume, Ultron volume up, Ultron search, Ultron help me."
             )
             text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):
@@ -517,11 +562,11 @@ class VoiceDaemon:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
 
-    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.85) -> str:
+    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.90) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
         # Ensure any active TTS finishes speaking before recording user response
         self.speech_worker.wait_until_done(timeout=5.0)
-        time.sleep(0.35)  # Acoustic cooldown for speaker reverberation to die out
+        time.sleep(0.30)  # Acoustic cooldown for speaker reverberation to die out
 
         # Drain audio queue so no speech echo is buffered
         while not self.audio_queue.empty():
@@ -537,7 +582,7 @@ class VoiceDaemon:
         speech_started = False
         start_time = time.time()
         last_speech_time = time.time()
-        silence_threshold = max(0.0002, self.ambient_rms * 1.2)
+        silence_threshold = max(0.00008, self.ambient_rms * 1.35)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -597,6 +642,7 @@ class VoiceDaemon:
         if STOP_REGEX.search(transcribed):
             logger.info(f"[EMERGENCY STOP]: Intercepted stop command: '{transcribed}'")
             self.speech_worker.interrupt()
+            self.followup_until = 0.0
             time.sleep(0.08)
             while not self.audio_queue.empty():
                 try:
@@ -646,6 +692,7 @@ class VoiceDaemon:
                 logger.info(f"[BARGE-IN REDIRECT]: Pivoting to command: '{clean_cmd}'")
                 reply = self.dispatch_to_orchestrator(clean_cmd)
                 self.speak(reply)
+                self.followup_until = time.time() + 8.0
             else:
                 self.speak("Yes sir, I am listening. Please go ahead.")
                 cmd = self.record_command_utterance(timeout_sec=7.5)
@@ -653,24 +700,47 @@ class VoiceDaemon:
                     logger.info(f"Recorded follow-up command: '{cmd}'")
                     if STOP_REGEX.search(cmd):
                         self.speak("Understood sir, stopping.")
+                        self.followup_until = 0.0
                     elif NEGATION_REGEX.search(cmd):
                         self.speak("Understood sir, my apologies. Standing by.")
+                        self.followup_until = 0.0
                     elif ACKNOWLEDGMENT_REGEX.search(cmd):
                         pass
                     else:
                         reply = self.dispatch_to_orchestrator(cmd)
                         self.speak(reply)
+                        self.followup_until = time.time() + 8.0
                 else:
                     self.speak("Standing by, sir.")
+                    self.followup_until = 0.0
             return
 
         # -------------------------------------------------------------------
         # 5. Normal Processing (When Not Speaking)
         # -------------------------------------------------------------------
         wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
+        is_in_followup = time.time() < self.followup_until
 
         if not wake_match:
-            # Wake word was not spoken.
+            # Check if we are in the active follow-up conversational window (Continued Conversation)
+            if is_in_followup:
+                # If conversational dismissal or thanks
+                if re.search(r'\b(thank\s*you|thanks|that\'?s\s*all|bye|goodbye|nothing|never\s*mind)\b', transcribed, re.I):
+                    logger.info(f"[FOLLOW-UP COMPLETED]: '{transcribed}'")
+                    self.followup_until = 0.0
+                    self.speak("Standing by, sir.")
+                    return
+                # Check for action or question intent
+                has_intent = bool(INTENT_REGEX.search(transcribed))
+                words = transcribed.strip().split()
+                if len(words) >= 1 and (has_intent or len(words) >= 2 or any(k in transcribed.lower() for k in ['mute', 'unmute', 'volume', 'status', 'battery', 'stop', 'help', 'calc', 'time', 'search', 'open'])):
+                    logger.info(f"[FOLLOW-UP CONTINUED CONVERSATION]: '{transcribed}'")
+                    reply = self.dispatch_to_orchestrator(transcribed)
+                    self.speak(reply)
+                    self.followup_until = time.time() + 8.0
+                    return
+
+            # Wake word was not spoken and not in follow-up window.
             logger.info(f"[AMBIENT / NO WAKE WORD]: '{transcribed}' (RMS: {rms:.4f})")
             return
 
@@ -681,21 +751,25 @@ class VoiceDaemon:
         # 1. Stop / Interruption guard: immediately cease actions
         if STOP_REGEX.search(embedded_cmd):
             logger.info(f"Stop command intercepted: '{embedded_cmd}'")
+            self.followup_until = 0.0
             self.speak("Understood sir, stopping.")
             return
 
         # 2. Negation / protest guard: user says e.g. "I didn't tell you to..."
         if NEGATION_REGEX.search(embedded_cmd):
             logger.info(f"Negation / complaint intercepted: '{embedded_cmd}'")
+            self.followup_until = 0.0
             self.speak("Understood sir, my apologies. I have cancelled the action and will not open anything. Standing by.")
             return
 
         # Case A: User said "Ultron <command>" all in one sentence
         words = embedded_cmd.strip().split()
-        if len(words) >= 2:
+        is_single_word_action = len(words) == 1 and any(k in embedded_cmd.lower() for k in ['mute', 'unmute', 'volume', 'status', 'battery', 'stop', 'help', 'calc', 'time'])
+        if len(words) >= 2 or is_single_word_action:
             logger.info(f"Direct command detected: '{embedded_cmd}'")
             reply = self.dispatch_to_orchestrator(embedded_cmd)
             self.speak(reply)
+            self.followup_until = time.time() + 8.0
         else:
             # Case B: User called "Ultron" to wake him up
             self.speak("Yes sir, how can I help you?")
@@ -704,13 +778,17 @@ class VoiceDaemon:
                 logger.info(f"Recorded command: '{cmd}'")
                 if STOP_REGEX.search(cmd):
                     self.speak("Understood sir, stopping.")
+                    self.followup_until = 0.0
                 elif NEGATION_REGEX.search(cmd):
                     self.speak("Understood sir, my apologies. Standing by.")
+                    self.followup_until = 0.0
                 else:
                     reply = self.dispatch_to_orchestrator(cmd)
                     self.speak(reply)
+                    self.followup_until = time.time() + 8.0
             else:
                 self.speak("Standing by, sir.")
+                self.followup_until = 0.0
 
     def audio_callback(self, indata, frames, time_info, status):
         """Sounddevice stream callback running in audio thread."""
@@ -737,6 +815,7 @@ class VoiceDaemon:
 
         # 3. Select Microphone
         self.mic_index = self.find_best_microphone()
+        self.calibrate_ambient()
 
         # 4. Startup Greeting via TTS
         self.speak("Ultron background systems online, sir. Standing by.")
@@ -746,8 +825,9 @@ class VoiceDaemon:
         # 5. Continuous audio listening loop with dynamic auto-reconnect for Bluetooth Buds/Headsets
         while self.running:
             self.mic_index = self.find_best_microphone()
-            ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.5s)
-            max_ring = 5
+            self.calibrate_ambient()
+            ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.8s)
+            max_ring = 8
             in_speech = False
             speech_frames = []
             silence_blocks = 0
@@ -764,7 +844,7 @@ class VoiceDaemon:
                 )
 
                 with stream:
-                    logger.info(f"[READY] Listening continuously via device {self.mic_index} (Barge-in enabled)...")
+                    logger.info(f"[READY] Listening continuously via device {self.mic_index} ('{self.mic_name}', Barge-in enabled)...")
                     last_device_scan = time.time()
                     while self.running:
                         try:
@@ -783,13 +863,14 @@ class VoiceDaemon:
 
                         # Dynamic wake threshold: sensitive floor for earbuds & laptop microphones
                         if self.is_speaking:
-                            wake_threshold = max(0.0020, self.ambient_rms * 1.5)
+                            wake_threshold = max(0.0015, self.ambient_rms * 2.2)
                         else:
                             if not in_speech:
-                                self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
-                                wake_threshold = max(0.0002, self.ambient_rms * 1.3)
+                                # Smoothly track ambient room noise floor without being skewed by loud speech
+                                self.ambient_rms = self.ambient_rms * 0.98 + min(rms, 0.0005) * 0.02
+                                wake_threshold = max(0.00008, self.ambient_rms * 1.35)
                             else:
-                                wake_threshold = max(0.0001, self.ambient_rms * 1.1)
+                                wake_threshold = max(0.00005, self.ambient_rms * 1.10)
 
                         if rms > wake_threshold:
                             if not in_speech:
