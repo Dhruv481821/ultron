@@ -349,35 +349,57 @@ class VoiceDaemon:
                 logger.warning(f"Could not read API token from {TOKEN_PATH}: {e}")
         return ""
 
-    def find_best_microphone(self) -> int:
-        """Find the real laptop physical microphone, avoiding Stereo Mix."""
-        devices = sd.query_devices()
-        logger.info(f"Scanning {len(devices)} audio devices for microphone...")
-        candidates = []
+    def find_best_microphone(self, silent=False) -> int:
+        """Find the optimal active microphone with intelligent prioritization for Bluetooth earbuds/headsets."""
+        try:
+            devices = sd.query_devices()
+        except Exception:
+            return sd.default.device[0]
+
+        if not silent:
+            logger.info(f"Scanning {len(devices)} audio devices for optimal microphone...")
+
+        headset_candidates = []
+        mic_candidates = []
+        other_candidates = []
+
         for idx, d in enumerate(devices):
             if d['max_input_channels'] > 0:
                 name = d['name'].lower()
-                if "stereo mix" in name:
+                # Skip loopback / stereo mix / software routing drivers
+                if any(k in name for k in ['stereo mix', 'wave out', 'mapper', 'capture driver']):
                     continue
-                if "microphone" in name or "mic array" in name:
-                    candidates.append((idx, d['name'], d['hostapi']))
 
-        logger.info(f"Microphone candidates found: {candidates}")
+                # Bluetooth Earbuds / Headset / External Mic (Top Priority!)
+                if any(k in name for k in ['headset', 'earbud', 'buds', 'airbass', 'airpod', 'bluetooth', 'wireless', 'hands-free', 'usb', 'bthhfenum']):
+                    headset_candidates.append((idx, d['name'], d['hostapi']))
+                # Internal / Built-in Microphone Arrays
+                elif any(k in name for k in ['microphone', 'mic array', 'mic input', 'realtek']):
+                    mic_candidates.append((idx, d['name'], d['hostapi']))
+                else:
+                    other_candidates.append((idx, d['name'], d['hostapi']))
 
-        # Try opening each candidate to test compatibility
-        for idx, name, hostapi in candidates:
+        all_candidates = headset_candidates + mic_candidates + other_candidates
+        if not silent:
+            logger.info(f"Prioritized microphone candidates: {all_candidates}")
+
+        # Try opening candidate devices to test compatibility
+        for idx, name, hostapi in all_candidates:
             try:
-                rec = sd.rec(int(self.sample_rate * 0.1), samplerate=self.sample_rate,
+                rec = sd.rec(int(self.sample_rate * 0.05), samplerate=self.sample_rate,
                              channels=1, dtype='float32', device=idx)
                 sd.wait()
-                logger.info(f"[OK] Selected active microphone: Device {idx} - '{name}' (HostAPI {hostapi})")
+                if not silent:
+                    logger.info(f"[OK] Selected active microphone: Device {idx} - '{name}' (HostAPI {hostapi})")
                 return idx
             except Exception as e:
-                logger.debug(f"Device {idx} failed test: {e}")
+                if not silent:
+                    logger.debug(f"Device {idx} ('{name}') failed test: {e}")
 
         # Fallback to system default input
         default_in = sd.default.device[0]
-        logger.warning(f"No dedicated microphone passed; falling back to default device {default_in}")
+        if not silent:
+            logger.warning(f"No prioritized candidate passed; falling back to default device {default_in}")
         return default_in
 
     def clean_text_for_speech(self, text: str) -> str:
@@ -433,8 +455,8 @@ class VoiceDaemon:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard only against absolute digital zero or dead line (sensitive floor for quiet laptop mics)
-        if rms < 0.0001 and peak < 0.002:
+        # Guard against digital zero / line noise (calibrated for quiet Bluetooth earbuds & laptop mics)
+        if rms < 0.00003 and peak < 0.0008:
             return ""
         try:
             # Dynamic software gain / peak normalization: boost faint laptop microphone to standard clear speech level
@@ -515,7 +537,7 @@ class VoiceDaemon:
         speech_started = False
         start_time = time.time()
         last_speech_time = time.time()
-        silence_threshold = max(0.0003, self.ambient_rms * 1.3)
+        silence_threshold = max(0.0002, self.ambient_rms * 1.2)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -721,78 +743,93 @@ class VoiceDaemon:
         self.speech_worker.wait_until_done(timeout=6.0)
         time.sleep(0.4)  # Let acoustic reverberation settle before opening listening stream
 
-        # 5. Open audio input stream
-        ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.5s)
-        max_ring = 5
-        in_speech = False
-        speech_frames = []
-        silence_blocks = 0
-        silence_limit = 7  # 700ms silence ends speech (natural cadence without chopping phrases)
+        # 5. Continuous audio listening loop with dynamic auto-reconnect for Bluetooth Buds/Headsets
+        while self.running:
+            self.mic_index = self.find_best_microphone()
+            ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.5s)
+            max_ring = 5
+            in_speech = False
+            speech_frames = []
+            silence_blocks = 0
+            silence_limit = 7  # 700ms silence ends speech (natural cadence without chopping phrases)
 
-        stream = sd.InputStream(
-            samplerate=self.sample_rate,
-            channels=1,
-            dtype='float32',
-            device=self.mic_index,
-            blocksize=self.block_size,
-            callback=self.audio_callback
-        )
+            try:
+                stream = sd.InputStream(
+                    samplerate=self.sample_rate,
+                    channels=1,
+                    dtype='float32',
+                    device=self.mic_index,
+                    blocksize=self.block_size,
+                    callback=self.audio_callback
+                )
 
-        with stream:
-            logger.info("[READY] Listening continuously for wake word 'Ultron' (Barge-in enabled)...")
-            while self.running:
-                try:
-                    block = self.audio_queue.get(timeout=0.2)
-                except queue.Empty:
-                    continue
+                with stream:
+                    logger.info(f"[READY] Listening continuously via device {self.mic_index} (Barge-in enabled)...")
+                    last_device_scan = time.time()
+                    while self.running:
+                        try:
+                            block = self.audio_queue.get(timeout=0.2)
+                        except queue.Empty:
+                            # Periodic scan every 6 seconds to see if Bluetooth earbuds connected or disconnected
+                            if time.time() - last_device_scan > 6.0:
+                                last_device_scan = time.time()
+                                best_now = self.find_best_microphone(silent=True)
+                                if best_now != self.mic_index:
+                                    logger.info(f"[DEVICE SWITCH]: Audio device change detected ({self.mic_index} -> {best_now}). Switching...")
+                                    break
+                            continue
 
-                rms = float(np.sqrt(np.mean(block**2)))
+                        rms = float(np.sqrt(np.mean(block**2)))
 
-                # Dynamic wake threshold: sensitive floor for laptop microphones
-                if self.is_speaking:
-                    wake_threshold = max(0.0030, self.ambient_rms * 1.5)
-                else:
-                    if not in_speech:
-                        self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
-                        wake_threshold = max(0.0003, self.ambient_rms * 1.4)
-                    else:
-                        wake_threshold = max(0.0002, self.ambient_rms * 1.2)
+                        # Dynamic wake threshold: sensitive floor for earbuds & laptop microphones
+                        if self.is_speaking:
+                            wake_threshold = max(0.0020, self.ambient_rms * 1.5)
+                        else:
+                            if not in_speech:
+                                self.ambient_rms = self.ambient_rms * 0.98 + rms * 0.02
+                                wake_threshold = max(0.0002, self.ambient_rms * 1.3)
+                            else:
+                                wake_threshold = max(0.0001, self.ambient_rms * 1.1)
 
-                if rms > wake_threshold:
-                    if not in_speech:
-                        in_speech = True
-                        speech_frames = list(ring_buffer)
-                        speech_frames.append(block)
-                        silence_blocks = 0
-                    else:
-                        speech_frames.append(block)
-                        silence_blocks = 0
-                        # Cap max utterance duration at ~6.5s to prevent runaway buffering
-                        if len(speech_frames) >= 65:
-                            in_speech = False
-                            silence_blocks = 0
-                            audio_data = np.concatenate(speech_frames, axis=0).flatten()
-                            speech_frames = []
-                            ring_buffer.clear()
-                            self.process_utterance(audio_data, rms)
-                else:
-                    if in_speech:
-                        speech_frames.append(block)
-                        silence_blocks += 1
+                        if rms > wake_threshold:
+                            if not in_speech:
+                                in_speech = True
+                                speech_frames = list(ring_buffer)
+                                speech_frames.append(block)
+                                silence_blocks = 0
+                            else:
+                                speech_frames.append(block)
+                                silence_blocks = 0
+                                # Cap max utterance duration at ~6.5s to prevent runaway buffering
+                                if len(speech_frames) >= 65:
+                                    in_speech = False
+                                    silence_blocks = 0
+                                    audio_data = np.concatenate(speech_frames, axis=0).flatten()
+                                    speech_frames = []
+                                    ring_buffer.clear()
+                                    self.process_utterance(audio_data, rms)
+                        else:
+                            if in_speech:
+                                speech_frames.append(block)
+                                silence_blocks += 1
 
-                        # Utterance complete due to silence or length cap
-                        if silence_blocks >= silence_limit or len(speech_frames) >= 45:
-                            in_speech = False
-                            silence_blocks = 0
-                            audio_data = np.concatenate(speech_frames, axis=0).flatten()
-                            speech_frames = []
-                            ring_buffer.clear()
-                            self.process_utterance(audio_data, rms)
-                    else:
-                        # Keep rolling pre-speech buffer
-                        ring_buffer.append(block)
-                        if len(ring_buffer) > max_ring:
-                            ring_buffer.pop(0)
+                                # Utterance complete due to silence or length cap
+                                if silence_blocks >= silence_limit or len(speech_frames) >= 45:
+                                    in_speech = False
+                                    silence_blocks = 0
+                                    audio_data = np.concatenate(speech_frames, axis=0).flatten()
+                                    speech_frames = []
+                                    ring_buffer.clear()
+                                    self.process_utterance(audio_data, rms)
+                            else:
+                                # Keep rolling pre-speech buffer
+                                ring_buffer.append(block)
+                                if len(ring_buffer) > max_ring:
+                                    ring_buffer.pop(0)
+
+            except Exception as e:
+                logger.warning(f"Audio stream on device {self.mic_index} encountered error: {e}. Re-detecting audio devices in 2s...")
+                time.sleep(2.0)
 
 
 def main():
