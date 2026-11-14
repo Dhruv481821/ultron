@@ -84,7 +84,7 @@ WAKE_REGEX = re.compile(
     r'altan|alton|aldron|allan|oultron|auldron|ultra\s*on|ultran|'
     r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|yo\s*ultron|'
     r'hey\s*ultra|hi\s*ultra|'
-    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron|waltron|woltron|elton'
+    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron|waltron|woltron|elton|batman|badman'
     r')\b',
     re.IGNORECASE
 )
@@ -392,9 +392,15 @@ class VoiceDaemon:
         self.unmute_and_boost_recording_endpoints(silent=silent)
 
         try:
+            # Re-initialize PortAudio to cleanly discover newly plugged, unplugged, or changed audio endpoints
+            sd._terminate()
+            sd._initialize()
             devices = sd.query_devices()
         except Exception:
-            return sd.default.device[0]
+            try:
+                devices = sd.query_devices()
+            except Exception:
+                return sd.default.device[0]
 
         if not silent:
             logger.info(f"Scanning {len(devices)} audio devices for optimal live microphone (A2DP protected)...")
@@ -484,7 +490,7 @@ class VoiceDaemon:
             if not np.isnan(rec).any():
                 measured = float(np.sqrt(np.mean(rec**2)))
                 if measured > 0.000005:
-                    self.ambient_rms = measured
+                    self.ambient_rms = min(measured, 0.0020)
                     logger.info(f"Calibrated ambient noise floor: RMS={self.ambient_rms:.6f}")
         except Exception as e:
             logger.debug(f"Ambient calibration failed: {e}")
@@ -531,9 +537,9 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized base.en Whisper model onto CPU (accurate, robust to accents)."""
-        logger.info("Initializing offline Whisper engine (base.en, int8)...")
-        self.whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=4)
+        """Load quantized small.en Whisper model onto CPU (accurate, robust to accents)."""
+        logger.info("Initializing offline Whisper engine (small.en, int8)...")
+        self.whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=4)
         logger.info("[OK] Whisper engine initialized successfully on CPU (4 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
@@ -625,8 +631,8 @@ class VoiceDaemon:
         speech_started = False
         start_time = time.time()
         last_speech_time = time.time()
-        speech_rms_thresh = max(0.0030, self.ambient_rms * 2.8)
-        speech_peak_thresh = max(0.0150, self.ambient_rms * 6.0)
+        speech_rms_thresh = max(0.0015, self.ambient_rms * 2.2)
+        speech_peak_thresh = max(0.0080, self.ambient_rms * 5.0)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -919,11 +925,11 @@ class VoiceDaemon:
                         else:
                             if not in_speech:
                                 # Smoothly track ambient room noise floor without being skewed by speech
-                                self.ambient_rms = self.ambient_rms * 0.95 + min(rms, 0.0005) * 0.05
-                            speech_rms_start = max(0.0030, self.ambient_rms * 2.8)
-                            speech_peak_start = max(0.0150, self.ambient_rms * 6.0)
-                            speech_rms_cont = max(0.0018, self.ambient_rms * 1.6)
-                            speech_peak_cont = max(0.0080, self.ambient_rms * 3.5)
+                                self.ambient_rms = min(self.ambient_rms * 0.95 + min(rms, 0.0005) * 0.05, 0.0020)
+                            speech_rms_start = max(0.0015, self.ambient_rms * 2.2)
+                            speech_peak_start = max(0.0080, self.ambient_rms * 5.0)
+                            speech_rms_cont = max(0.0008, self.ambient_rms * 1.4)
+                            speech_peak_cont = max(0.0040, self.ambient_rms * 2.8)
 
                         if not in_speech:
                             if rms > speech_rms_start and peak > speech_peak_start:
