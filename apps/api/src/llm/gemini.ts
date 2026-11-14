@@ -9,7 +9,7 @@ import {
 } from './transport.js';
 
 export const GEMINI_API_HOST = 'generativelanguage.googleapis.com';
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
 
 interface GeminiPart {
   text?: string;

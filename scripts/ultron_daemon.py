@@ -537,10 +537,10 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized small.en Whisper model onto CPU (accurate, robust to accents)."""
-        logger.info("Initializing offline Whisper engine (small.en, int8)...")
-        self.whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8", cpu_threads=4)
-        logger.info("[OK] Whisper engine initialized successfully on CPU (4 threads, int8).")
+        """Load quantized base.en Whisper model onto CPU (ultra-fast, 8 threads, primed for Ultron)."""
+        logger.info("Initializing offline Whisper engine (base.en, int8, 8 threads)...")
+        self.whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=8)
+        logger.info("[OK] Whisper engine initialized successfully on CPU (8 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
         """Transcribe float32 16kHz audio array with peak normalization and phonetic priming."""

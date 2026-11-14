@@ -111,7 +111,7 @@ export async function searchDuckDuckGo(
       'User-Agent': 'Mozilla/5.0'
     },
     body: `q=${encodeURIComponent(query)}`,
-    signal
+    ...(signal ? { signal } : {})
   });
 
   if (!response.ok) {
@@ -131,7 +131,7 @@ export async function searchWeather(
     const response = await fetch(url, {
       method: 'GET',
       headers: { 'User-Agent': 'UltronBot/1.0' },
-      signal
+      ...(signal ? { signal } : {})
     });
 
     if (!response.ok) return null;
@@ -184,7 +184,7 @@ export async function searchWikipedia(
     headers: {
       'User-Agent': 'UltronBot/1.0 (https://github.com/ultron; ultron@local.network)'
     },
-    signal
+    ...(signal ? { signal } : {})
   });
 
   if (!response.ok) {

@@ -89,7 +89,7 @@ const environmentSchema = z
       .default('ollama'),
     ULTRON_DEFAULT_CLOUD_PROVIDER: z
       .enum(['gemini', 'anthropic', 'openai', 'ollama'])
-      .default('gemini'),
+      .default('ollama'),
     ULTRON_OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
     ULTRON_OLLAMA_MODEL: z
       .string()
@@ -101,7 +101,7 @@ const environmentSchema = z
       .default('llava'),
     // Cloud LLM Provider Credentials and Models (ADR-038)
     GEMINI_API_KEY: z.string().min(1).optional(),
-    GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+    GEMINI_MODEL: z.string().default('gemini-3.5-flash'),
     ANTHROPIC_API_KEY: z.string().min(1).optional(),
     ANTHROPIC_MODEL: z.string().default('claude-3-5-sonnet-20241022'),
     OPENAI_API_KEY: z.string().min(1).optional(),

@@ -143,7 +143,7 @@ export function extractReasoningAndReply(rawText: string): { thought?: string; r
 
   // 1. Matches <think>...</think> (case-insensitive, multiline)
   const thinkMatch = rawText.match(/<think>([\s\S]*?)<\/think>/i);
-  if (thinkMatch) {
+  if (thinkMatch && thinkMatch[1]) {
     const thought = thinkMatch[1].trim();
     const reply = rawText.replace(/<think>[\s\S]*?<\/think>/i, '').trim();
     return {
@@ -154,7 +154,7 @@ export function extractReasoningAndReply(rawText: string): { thought?: string; r
 
   // 2. Matches ```thought ... ``` or ```thinking ... ```
   const fenceMatch = rawText.match(/```(?:thought|thinking)\s*([\s\S]*?)```/i);
-  if (fenceMatch) {
+  if (fenceMatch && fenceMatch[1]) {
     const thought = fenceMatch[1].trim();
     const reply = rawText.replace(/```(?:thought|thinking)\s*[\s\S]*?```/i, '').trim();
     return {
@@ -385,8 +385,14 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     }
   }
 
-  // 0b. Pure Math: "add 10+2", "what is 10+2", "calculate 10*5", "10 + 2", "10+2"
-  const pureMathMatch = lower.match(
+  // 0b. Spoken & Symbolic Math: "what is 25 times 4", "add 10+2", "25*4", "100 divided by 5", "calculate 50 plus 20"
+  const spokenMathNormalized = lower
+    .replace(/\b(?:times|multiplied\s+by|into)\b/g, '*')
+    .replace(/\b(?:divided\s+by|over)\b/g, '/')
+    .replace(/\b(?:plus)\b/g, '+')
+    .replace(/\b(?:minus)\b/g, '-');
+
+  const pureMathMatch = spokenMathNormalized.match(
     /^(?:(?:what\s+is|calculate|compute|add|evaluate)\s+)?([0-9]+(?:\.[0-9]+)?(?:\s*[\+\-\*\/\^%]\s*[0-9]+(?:\.[0-9]+)?)+)\??$/i
   );
   if (pureMathMatch && pureMathMatch[1]?.trim()) {
@@ -396,6 +402,19 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
       arguments: {
         expression: pureMathMatch[1].trim()
       }
+    };
+  }
+
+  // 0b2. System Time & Date: "what time is it", "what is the time", "current time", "what is today's date"
+  if (
+    /^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date)|what\s+time\s+is\s+it|tell\s+me\s+the\s+time))\??$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.dateTime',
+      arguments: {}
     };
   }
 
@@ -736,6 +755,15 @@ const INFORMATIONAL_TOOLS = new Set([
 ]);
 
 function shouldSynthesizeObservation(toolId: string, input: string): boolean {
+  if (
+    toolId === 'math.calculate' ||
+    toolId === 'system.dateTime' ||
+    toolId === 'app.open' ||
+    toolId === 'system.control' ||
+    toolId.startsWith('media.')
+  ) {
+    return false;
+  }
   if (INFORMATIONAL_TOOLS.has(toolId)) return true;
   const lower = input.toLowerCase();
   return (
