@@ -82,9 +82,9 @@ WAKE_REGEX = re.compile(
     r'\b('
     r'ultron|altron|alltron|eltron|oltron|ultra|'
     r'altan|alton|aldron|allan|oultron|auldron|ultra\s*on|ultran|'
-    r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|'
+    r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|yo\s*ultron|'
     r'hey\s*ultra|hi\s*ultra|'
-    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron'
+    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron|waltron|woltron|elton'
     r')\b',
     re.IGNORECASE
 )
@@ -352,6 +352,32 @@ class VoiceDaemon:
                 logger.warning(f"Could not read API token from {TOKEN_PATH}: {e}")
         return ""
 
+    @staticmethod
+    def unmute_and_boost_recording_endpoints(silent: bool = False):
+        """Ensure Windows CoreAudio capture endpoints are unmuted and set to full 100% gain."""
+        try:
+            from pycaw.pycaw import AudioUtilities
+            for dev in AudioUtilities.GetAllDevices():
+                name = getattr(dev, 'FriendlyName', '')
+                state = getattr(dev, 'state', None)
+                if state and state.value == 1:  # Active endpoint
+                    if any(k in name.lower() for k in ['realtek', 'microphone array', 'array', 'headset', 'airbass', 'microphone']):
+                        try:
+                            vol = dev.EndpointVolume
+                            if vol.GetMute():
+                                vol.SetMute(False, None)
+                                if not silent:
+                                    logger.info(f"[AUDIO FIX]: Unmuted Windows recording endpoint '{name}'.")
+                            cur_vol = vol.GetMasterVolumeLevelScalar()
+                            if cur_vol < 0.90:
+                                vol.SetMasterVolumeLevelScalar(1.0, None)
+                                if not silent:
+                                    logger.info(f"[AUDIO FIX]: Boosted Windows recording volume for '{name}' to 100% (was {cur_vol*100:.0f}%).")
+                        except Exception as e_vol:
+                            logger.debug(f"Volume adjustment failed on '{name}': {e_vol}")
+        except Exception as e:
+            logger.debug(f"pycaw endpoint scan error: {e}")
+
     def find_best_microphone(self, silent=False) -> int:
         """Find the optimal active microphone with A2DP Stereo music protection.
         
@@ -362,6 +388,9 @@ class VoiceDaemon:
         Bluetooth earbuds remain in pristine 48kHz high-definition A2DP Stereo mode at all
         times, allowing music to sound rich and natural without any background distortion.
         """
+        # 1. Proactively ensure Windows hasn't muted or attenuated recording endpoints
+        self.unmute_and_boost_recording_endpoints(silent=silent)
+
         try:
             devices = sd.query_devices()
         except Exception:
@@ -513,13 +542,14 @@ class VoiceDaemon:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard against digital zero / line noise (calibrated for quiet Bluetooth earbuds & laptop mics)
-        if rms < 0.000008 and peak < 0.000040:
+        # Guard against digital line noise / thermal hiss (calibrated for laptop mics and room silence)
+        if rms < 0.00015 and peak < 0.00070:
             return ""
         try:
-            # Dynamic software gain / peak normalization: boost faint laptop microphone to standard clear speech level
-            if peak > 0.00005:
-                norm_audio = (audio_data / peak) * 0.90
+            # Dynamic software gain / peak normalization: boost speech cleanly up to 0.85 without inflating noise
+            if peak >= 0.00070:
+                scale = min(0.85 / peak, 40.0)
+                norm_audio = audio_data * scale
             else:
                 norm_audio = audio_data
 
@@ -575,7 +605,7 @@ class VoiceDaemon:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
 
-    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.90) -> str:
+    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.60) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
         # Ensure any active TTS finishes speaking before recording user response
         self.speech_worker.wait_until_done(timeout=5.0)
@@ -595,7 +625,8 @@ class VoiceDaemon:
         speech_started = False
         start_time = time.time()
         last_speech_time = time.time()
-        silence_threshold = max(0.00008, self.ambient_rms * 1.35)
+        speech_rms_thresh = max(0.0030, self.ambient_rms * 2.8)
+        speech_peak_thresh = max(0.0150, self.ambient_rms * 6.0)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -604,13 +635,17 @@ class VoiceDaemon:
                 continue
 
             rms = float(np.sqrt(np.mean(block**2)))
+            peak = float(np.max(np.abs(block)))
 
-            if rms > silence_threshold:
-                speech_started = True
-                last_speech_time = time.time()
+            if not speech_started:
+                if rms > speech_rms_thresh and peak > speech_peak_thresh:
+                    speech_started = True
+                    last_speech_time = time.time()
+                    frames.append(block)
+            else:
                 frames.append(block)
-            elif speech_started:
-                frames.append(block)
+                if (rms > speech_rms_thresh * 0.60) or (peak > speech_peak_thresh * 0.60):
+                    last_speech_time = time.time()
                 # Check for end of speech
                 if time.time() - last_speech_time > silence_sec:
                     logger.info(f"Speech utterance ended ({len(frames)} blocks).")
@@ -844,7 +879,7 @@ class VoiceDaemon:
             in_speech = False
             speech_frames = []
             silence_blocks = 0
-            silence_limit = 7  # 700ms silence ends speech (natural cadence without chopping phrases)
+            silence_limit = 4  # 400ms silence ends speech naturally without chopping phrases
 
             try:
                 stream = sd.InputStream(
@@ -873,53 +908,49 @@ class VoiceDaemon:
                             continue
 
                         rms = float(np.sqrt(np.mean(block**2)))
+                        peak = float(np.max(np.abs(block)))
 
-                        # Dynamic wake threshold: sensitive floor for earbuds & laptop microphones
+                        # Dynamic speech thresholds: calibrated against measured room ambient
                         if self.is_speaking:
-                            wake_threshold = max(0.0015, self.ambient_rms * 2.2)
+                            speech_rms_start = max(0.0080, self.ambient_rms * 4.0)
+                            speech_peak_start = max(0.0350, self.ambient_rms * 12.0)
+                            speech_rms_cont = max(0.0040, self.ambient_rms * 2.5)
+                            speech_peak_cont = max(0.0200, self.ambient_rms * 8.0)
                         else:
                             if not in_speech:
-                                # Smoothly track ambient room noise floor without being skewed by loud speech
-                                self.ambient_rms = self.ambient_rms * 0.98 + min(rms, 0.0005) * 0.02
-                                wake_threshold = max(0.00008, self.ambient_rms * 1.35)
-                            else:
-                                wake_threshold = max(0.00005, self.ambient_rms * 1.10)
+                                # Smoothly track ambient room noise floor without being skewed by speech
+                                self.ambient_rms = self.ambient_rms * 0.95 + min(rms, 0.0005) * 0.05
+                            speech_rms_start = max(0.0030, self.ambient_rms * 2.8)
+                            speech_peak_start = max(0.0150, self.ambient_rms * 6.0)
+                            speech_rms_cont = max(0.0018, self.ambient_rms * 1.6)
+                            speech_peak_cont = max(0.0080, self.ambient_rms * 3.5)
 
-                        if rms > wake_threshold:
-                            if not in_speech:
+                        if not in_speech:
+                            if rms > speech_rms_start and peak > speech_peak_start:
                                 in_speech = True
                                 speech_frames = list(ring_buffer)
                                 speech_frames.append(block)
                                 silence_blocks = 0
                             else:
-                                speech_frames.append(block)
-                                silence_blocks = 0
-                                # Cap max utterance duration at ~6.5s to prevent runaway buffering
-                                if len(speech_frames) >= 65:
-                                    in_speech = False
-                                    silence_blocks = 0
-                                    audio_data = np.concatenate(speech_frames, axis=0).flatten()
-                                    speech_frames = []
-                                    ring_buffer.clear()
-                                    self.process_utterance(audio_data, rms)
-                        else:
-                            if in_speech:
-                                speech_frames.append(block)
-                                silence_blocks += 1
-
-                                # Utterance complete due to silence or length cap
-                                if silence_blocks >= silence_limit or len(speech_frames) >= 45:
-                                    in_speech = False
-                                    silence_blocks = 0
-                                    audio_data = np.concatenate(speech_frames, axis=0).flatten()
-                                    speech_frames = []
-                                    ring_buffer.clear()
-                                    self.process_utterance(audio_data, rms)
-                            else:
-                                # Keep rolling pre-speech buffer
                                 ring_buffer.append(block)
                                 if len(ring_buffer) > max_ring:
                                     ring_buffer.pop(0)
+                        else:
+                            speech_frames.append(block)
+                            if rms > speech_rms_cont or peak > speech_peak_cont:
+                                silence_blocks = 0
+                            else:
+                                silence_blocks += 1
+
+                            # End of utterance detection
+                            if silence_blocks >= silence_limit or len(speech_frames) >= 55:
+                                in_speech = False
+                                silence_blocks = 0
+                                if len(speech_frames) >= 4:  # At least 400ms (avoids clicks/pops)
+                                    audio_data = np.concatenate(speech_frames, axis=0).flatten()
+                                    self.process_utterance(audio_data, rms)
+                                speech_frames = []
+                                ring_buffer.clear()
 
             except Exception as e:
                 logger.warning(f"Audio stream on device {self.mic_index} encountered error: {e}. Re-detecting audio devices in 2s...")
