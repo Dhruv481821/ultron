@@ -603,9 +603,32 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 1a. Compound Multi-App Open (e.g. "open chrome and antigravity", "browser and anti-gravity", "chrome and vs code")
+  const multiAppMatch = lower.match(
+    /^(?:please\s+)?(?:open|launch|start|run)?\s*(?:come\s+on[,\s]+)?(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)\s+(?:and|&)\s+(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)$/i
+  );
+  if (multiAppMatch && multiAppMatch[1] && multiAppMatch[2]) {
+    const cleanApp = (a: string) => {
+      const s = a.toLowerCase().trim();
+      if (s === 'google chrome' || s === 'browser') return 'chrome';
+      if (s === 'anti-gravity' || s === 'anti gravity') return 'antigravity';
+      if (s === 'code') return 'vscode';
+      return s;
+    };
+    const app1 = cleanApp(multiAppMatch[1]);
+    const app2 = cleanApp(multiAppMatch[2]);
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'app.open',
+      arguments: {
+        app: `${app1} and ${app2}`
+      }
+    };
+  }
+
   // 1. App Open: "open chrome", "open notepad", "open youtube", "open vs code", etc.
   const openMatch = lower.match(
-    /^(?:please\s+)?(?:open|launch|start)\s+(chrome|google\s+chrome|browser|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?$/i
+    /^(?:please\s+)?(?:open|launch|start)\s+(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?$/i
   );
   if (openMatch) {
     const rawApp = openMatch[1]!.trim().toLowerCase();
@@ -614,6 +637,7 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     let target = rawTarget;
 
     if (app === 'google chrome' || app === 'browser') app = 'chrome';
+    if (app === 'anti-gravity' || app === 'anti gravity') app = 'antigravity';
     if (app === 'vs code' || app === 'code') app = 'vscode';
     if (app === 'calc') app = 'calculator';
     if (app === 'msedge') app = 'edge';

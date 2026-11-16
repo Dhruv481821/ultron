@@ -569,7 +569,7 @@ class VoiceDaemon:
                 without_timestamps=True,
                 language="en",
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Ultron what is, Ultron calculate, Ultron open, Ultron mute volume, Ultron volume up, Ultron search, Ultron help me."
+                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator, Chrome and Antigravity, Antigravity and Chrome. What is my name, who am I, what is 25 times 4, mute volume, volume up."
             )
             text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):

@@ -24,6 +24,15 @@ const APP_DATA = process.env.APPDATA ?? join(USER_PROFILE, 'AppData', 'Roaming')
 
 const KNOWN_APPS: KnownApp[] = [
   {
+    names: ['antigravity', 'anti-gravity', 'anti gravity', 'antigravity ide', 'google antigravity'],
+    executableCandidates: [
+      'C:\\Users\\sharm\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe',
+      join(LOCAL_APP_DATA, 'Programs', 'antigravity', 'Antigravity.exe')
+    ],
+    processName: 'Antigravity.exe',
+    defaultProtocol: 'antigravity'
+  },
+  {
     names: ['chrome', 'google chrome', 'browser'],
     executableCandidates: [
       'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -366,6 +375,44 @@ export function createAppOpenImplementation(): ToolImplementation {
         opened: false,
         message: 'No application name specified.'
       };
+    }
+
+    // Handle compound application requests (e.g., "chrome and antigravity")
+    if (requestedApp.includes(' and ') || requestedApp.includes(' & ')) {
+      const subApps = requestedApp
+        .split(/\s+(?:and|&)\s+/i)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+
+      const openedList: string[] = [];
+      for (const sub of subApps) {
+        const subMatch = KNOWN_APPS.find((k) =>
+          k.names.some((n) => sub.includes(n) || n.includes(sub))
+        );
+        if (subMatch) {
+          for (const cand of subMatch.executableCandidates) {
+            if (existsSync(cand)) {
+              const child = spawn(cand, [], {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: false
+              });
+              child.unref();
+              openedList.push(subMatch.names[0] ?? sub);
+              break;
+            }
+          }
+        }
+      }
+
+      if (openedList.length > 0) {
+        return {
+          success: true,
+          opened: true,
+          app: openedList.join(' and '),
+          message: `Successfully launched ${openedList.join(' and ')} on your desktop.`
+        };
+      }
     }
 
     // Match against known applications
