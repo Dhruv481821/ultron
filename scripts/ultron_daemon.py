@@ -78,29 +78,67 @@ except ImportError:
     sys.exit(1)
 
 
-# Wake word regex matching variants (strictly phonetic variants of Ultron in English & Hindi)
+# Strict wake word regex: requires explicit "Ultron" or genuine phonetic variations with optional polite prefixes
 WAKE_REGEX = re.compile(
-    r'\b('
-    r'ultron|altron|alltron|eltron|oltron|ultra|'
-    r'altan|alton|aldron|allan|oultron|auldron|ultra\s*on|ultran|'
-    r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|yo\s*ultron|'
-    r'hey\s*ultra|hi\s*ultra|'
-    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron|waltron|woltron|elton|batman|badman|'
-    r'अल्ट्रॉन|अल्टरान|अल्ट्रा|हे\s*अल्ट्रॉन|सुनो\s*अल्ट्रॉन'
-    r')\b',
+    r'\b(?:(?:hey|hi|ok|hello|yo|suno|हे|सुनो)[,\s]+)?'
+    r'(?:ultron|altron|alltron|eltron|oltron|oultron|अल्ट्रॉन|अल्टरान)\b',
     re.IGNORECASE
 )
 
-# Immediate interrupt / stop command handler (English & Hindi)
-STOP_REGEX = re.compile(
-    r'\b('
-    r'stop|cancel|shut\s*up|be\s*quiet|halt|never\s*mind|abort|pause|hush|silence|'
-    r'don\'?t\s+do\s+anything|stop\s+listening|stop\s+it|stop\s+talking|enough|'
+# Stop command vocabulary (English & Hindi)
+STOP_COMMAND_TERMS = (
+    r'stop|stop\s+it|stop\s+listening|stop\s+talking|shut\s*up|be\s*quiet|halt|never\s*mind|abort|pause|silence|enough|cancel|'
+    r'don\'?t\s+do\s+anything|'
     r'ruko|ruk\s*jao|band\s*karo|chup\s*raho|chup|bas\s*karo|bas|'
-    r'रुको|रुक\s*जाओ|बंद\s*करो|चुप\s*रहो|चुप|बस'
-    r')\b',
+    r'रुको|रुक\s*जाओ|बंद\s*करो|चुप\s*रहो|चुप|बस|बस\s*करो'
+)
+
+STOP_REGEX = re.compile(r'\b(?:' + STOP_COMMAND_TERMS + r')\b', re.IGNORECASE)
+
+# Standalone stop commands: 1 to 3 words max (e.g. "stop", "stop it", "shut up", "ruko", "chup", "bas karo")
+STANDALONE_STOP_REGEX = re.compile(
+    r'^(?:(?:hey|hi|ok)\s+)?(?:ultron[,\s]*)?'
+    r'(?:please\s+)?(?:' + STOP_COMMAND_TERMS + r')(?:[,\s]+please)?'
+    r'[.!?]*$',
     re.IGNORECASE
 )
+
+# Standalone interruption / barge-in keywords (<= 3 words, e.g. "wait", "hold on", "listen", "suno")
+STANDALONE_INTERRUPT_REGEX = re.compile(
+    r'^(?:(?:hey|hi|ok)\s+)?(?:ultron[,\s]*)?'
+    r'(?:please\s+)?(?:wait|hold\s*on|listen|pause|one\s*sec|one\s*second|suno|ek\s*second|रुको|सुनो|एक\s*सेकंड)'
+    r'[.!?]*$',
+    re.IGNORECASE
+)
+
+
+def is_valid_stop_command(text: str, is_speaking: bool = False) -> bool:
+    """
+    Check if text is an intentional stop command for Ultron.
+    Valid in two scenarios:
+    1. Explicitly addressed to Ultron: contains wake word AND a stop keyword (e.g. "Ultron stop", "Hey Ultron stop", "Ultron ruko").
+    2. Directly commanded while Ultron is speaking, as a standalone imperative (<= 3 words, e.g. "Stop", "Stop it", "Shut up", "Ruko", "Chup", "Bas karo").
+    
+    Any conversational sentence where 'stop' or 'pause' or 'bas' is embedded inside longer speech
+    (e.g., "Oh my god, stop laughing, and watch the guitar now", "I will stop at the market", "Don't stop believing")
+    is strictly rejected.
+    """
+    if not text:
+        return False
+    clean = text.strip()
+    words = clean.split()
+    
+    # Check 1: Explicitly addressed to Ultron with a stop keyword
+    has_wake = bool(WAKE_REGEX.search(clean))
+    has_stop = bool(STOP_REGEX.search(clean))
+    if has_wake and has_stop:
+        return True
+        
+    # Check 2: When Ultron is speaking, allow direct short stop command (<= 3 words)
+    if is_speaking and len(words) <= 3 and bool(STANDALONE_STOP_REGEX.match(clean)):
+        return True
+        
+    return False
 
 # Conversational acknowledgments that should NOT be dispatched as LLM queries (English & Hindi)
 ACKNOWLEDGMENT_REGEX = re.compile(
@@ -729,12 +767,15 @@ class VoiceDaemon:
             return
 
         # -------------------------------------------------------------------
-        # 2. Universal Emergency Stop (Works ALWAYS, with or without wake word)
+        # 2. Universal Emergency Stop
+        # Valid ONLY when:
+        #   a) Directly addressed to Ultron: "Ultron stop", "Hey Ultron stop", "Ultron ruko"
+        #   b) OR Ultron is speaking and user shouts a standalone stop: "Stop", "Shut up", "Ruko" (<= 3 words)
+        # Casual room talk containing 'stop' inside longer sentences is strictly ignored.
         # -------------------------------------------------------------------
-        if STOP_REGEX.search(transcribed):
+        if is_valid_stop_command(transcribed, is_speaking=is_active_speech):
             logger.info(f"[EMERGENCY STOP]: Intercepted stop command: '{transcribed}'")
             self.speech_worker.interrupt()
-            self.followup_until = 0.0
             time.sleep(0.08)
             while not self.audio_queue.empty():
                 try:
@@ -759,14 +800,13 @@ class VoiceDaemon:
         if is_active_speech:
             wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
             is_wake = bool(wake_match)
-            is_interrupt = bool(INTERRUPT_REGEX.search(transcribed))
-            is_stop = bool(STOP_REGEX.search(transcribed))
+            is_interrupt = bool(STANDALONE_INTERRUPT_REGEX.match(transcribed.strip())) if not is_wake else bool(INTERRUPT_REGEX.search(transcribed))
 
-            # Strictly require explicit wake word, interrupt keyword, or emergency stop.
+            # Strictly require explicit wake word or standalone interrupt keyword.
             # Any other transcription while Ultron is speaking is speaker bleed or ambient room chatter.
-            if not (is_wake or is_interrupt or is_stop):
+            if not (is_wake or is_interrupt):
                 if self.debug:
-                    logger.debug(f"[BARGE-IN IGNORED]: Bleed/noise during speech (no wake/stop): '{transcribed}'")
+                    logger.debug(f"[BARGE-IN IGNORED]: Bleed/noise during speech (no wake/interrupt): '{transcribed}'")
                 return
 
             logger.info(f"[BARGE-IN]: Valid user interruption detected: '{transcribed}'")
@@ -781,14 +821,9 @@ class VoiceDaemon:
                 except queue.Empty:
                     break
 
-            if is_stop:
-                self.followup_until = 0.0
-                self.speak("Understood sir, stopping.")
-                return
-
             # Check if user gave an actionable redirected query / topic
             clean_cmd = embedded_cmd if is_wake else re.sub(
-                r'^(?:(?:hey\s+)?ultron[,\s]*)?(?:wait|hold\s*on|listen|no|stop|pause|hang\s*on|wrong)[,\s]*(?:(?:this|that)\s+is\s+wrong[,\s]*)?(?:instead[,\s]*)?',
+                r'^(?:(?:hey\s+)?ultron[,\s]*)?(?:wait|hold\s*on|listen|pause|suno|ek\s*second)[,\s]*(?:(?:this|that)\s+is\s+wrong[,\s]*)?(?:instead[,\s]*)?',
                 '',
                 transcribed,
                 flags=re.IGNORECASE
@@ -801,55 +836,33 @@ class VoiceDaemon:
                 logger.info(f"[BARGE-IN REDIRECT]: Pivoting to command: '{clean_cmd}'")
                 reply = self.dispatch_to_orchestrator(clean_cmd)
                 self.speak(reply)
-                self.followup_until = time.time() + 8.0
             else:
                 self.speak("Yes sir, I am listening. Please go ahead.")
                 cmd = self.record_command_utterance(timeout_sec=7.5)
                 if cmd:
                     logger.info(f"Recorded follow-up command: '{cmd}'")
-                    if STOP_REGEX.search(cmd):
+                    if is_valid_stop_command(cmd, is_speaking=False):
                         self.speak("Understood sir, stopping.")
-                        self.followup_until = 0.0
                     elif NEGATION_REGEX.search(cmd):
                         self.speak("Understood sir, my apologies. Standing by.")
-                        self.followup_until = 0.0
                     elif ACKNOWLEDGMENT_REGEX.search(cmd):
-                        pass
+                        self.speak("Standing by, sir.")
                     else:
                         reply = self.dispatch_to_orchestrator(cmd)
                         self.speak(reply)
-                        self.followup_until = time.time() + 8.0
                 else:
                     self.speak("Standing by, sir.")
-                    self.followup_until = 0.0
             return
 
         # -------------------------------------------------------------------
         # 5. Normal Processing (When Not Speaking)
+        # Ultron wakes up ONLY when the user says "Ultron", and works ONLY
+        # when commanded. Ambient room chatter without wake word is strictly ignored.
         # -------------------------------------------------------------------
         wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
-        is_in_followup = time.time() < self.followup_until
 
         if not wake_match:
-            # Check if we are in the active follow-up conversational window (Continued Conversation)
-            if is_in_followup:
-                # If conversational dismissal or thanks
-                if re.search(r'\b(thank\s*you|thanks|that\'?s\s*all|bye|goodbye|nothing|never\s*mind)\b', transcribed, re.I):
-                    logger.info(f"[FOLLOW-UP COMPLETED]: '{transcribed}'")
-                    self.followup_until = 0.0
-                    self.speak("Standing by, sir.")
-                    return
-                # Check for action or question intent
-                has_intent = bool(INTENT_REGEX.search(transcribed))
-                words = transcribed.strip().split()
-                if len(words) >= 1 and (has_intent or len(words) >= 2 or any(k in transcribed.lower() for k in ['mute', 'unmute', 'volume', 'status', 'battery', 'stop', 'help', 'calc', 'time', 'search', 'open'])):
-                    logger.info(f"[FOLLOW-UP CONTINUED CONVERSATION]: '{transcribed}'")
-                    reply = self.dispatch_to_orchestrator(transcribed)
-                    self.speak(reply)
-                    self.followup_until = time.time() + 8.0
-                    return
-
-            # Wake word was not spoken and not in follow-up window.
+            # Wake word was not spoken. Strictly ambient room talk.
             logger.info(f"[AMBIENT / NO WAKE WORD]: '{transcribed}' (RMS: {rms:.4f})")
             return
 
@@ -857,47 +870,48 @@ class VoiceDaemon:
         logger.info(f"[WAKE WORD DETECTED]: '{wake_match}'")
         self.play_wake_chime()
 
-        # 1. Stop / Interruption guard: immediately cease actions
-        if STOP_REGEX.search(embedded_cmd):
-            logger.info(f"Stop command intercepted: '{embedded_cmd}'")
-            self.followup_until = 0.0
+        # 1. Stop guard: user said "Ultron stop"
+        if is_valid_stop_command(transcribed, is_speaking=False):
+            logger.info(f"Stop command intercepted: '{transcribed}'")
             self.speak("Understood sir, stopping.")
             return
 
         # 2. Negation / protest guard: user says e.g. "I didn't tell you to..."
         if NEGATION_REGEX.search(embedded_cmd):
             logger.info(f"Negation / complaint intercepted: '{embedded_cmd}'")
-            self.followup_until = 0.0
-            self.speak("Understood sir, my apologies. I have cancelled the action and will not open anything. Standing by.")
+            self.speak("Understood sir, my apologies. Standing by.")
+            return
+
+        # 3. Conversational acknowledgment: user says "Ultron okay" / "Ultron thanks"
+        if ACKNOWLEDGMENT_REGEX.search(transcribed):
+            logger.info(f"[ACKNOWLEDGMENT]: Heard acknowledgment: '{transcribed}'")
+            self.speak("Standing by, sir.")
             return
 
         # Case A: User said "Ultron <command>" all in one sentence
         words = embedded_cmd.strip().split()
-        is_single_word_action = len(words) == 1 and any(k in embedded_cmd.lower() for k in ['mute', 'unmute', 'volume', 'status', 'battery', 'stop', 'help', 'calc', 'time'])
+        is_single_word_action = len(words) == 1 and any(k in embedded_cmd.lower() for k in ['mute', 'unmute', 'volume', 'status', 'battery', 'help', 'calc', 'time'])
         if len(words) >= 2 or is_single_word_action:
             logger.info(f"Direct command detected: '{embedded_cmd}'")
             reply = self.dispatch_to_orchestrator(embedded_cmd)
             self.speak(reply)
-            self.followup_until = time.time() + 8.0
         else:
             # Case B: User called "Ultron" to wake him up
             self.speak("Yes sir, how can I help you?")
             cmd = self.record_command_utterance(timeout_sec=7.5)
             if cmd:
                 logger.info(f"Recorded command: '{cmd}'")
-                if STOP_REGEX.search(cmd):
+                if is_valid_stop_command(cmd, is_speaking=False):
                     self.speak("Understood sir, stopping.")
-                    self.followup_until = 0.0
                 elif NEGATION_REGEX.search(cmd):
                     self.speak("Understood sir, my apologies. Standing by.")
-                    self.followup_until = 0.0
+                elif ACKNOWLEDGMENT_REGEX.search(cmd):
+                    self.speak("Standing by, sir.")
                 else:
                     reply = self.dispatch_to_orchestrator(cmd)
                     self.speak(reply)
-                    self.followup_until = time.time() + 8.0
             else:
                 self.speak("Standing by, sir.")
-                self.followup_until = 0.0
 
     def audio_callback(self, indata, frames, time_info, status):
         """Sounddevice stream callback running in audio thread."""
