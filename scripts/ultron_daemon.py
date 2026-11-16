@@ -19,6 +19,7 @@ import os
 import re
 import time
 import queue
+import difflib
 import logging
 import argparse
 import threading
@@ -114,11 +115,11 @@ INTENT_REGEX = re.compile(
     re.IGNORECASE
 )
 
-# Full-Duplex Interruption & Barge-in keywords
+# Full-Duplex Interruption & Barge-in keywords (explicit conversational interruptions)
 INTERRUPT_REGEX = re.compile(
     r'\b('
-    r'wait|stop|hold\s*on|listen|no|pause|quiet|shut\s*up|cancel|never\s*mind|wrong|'
-    r'this\s+is\s+wrong|i\s+want|tell\s+me|change\s+that|instead|ultron|hey'
+    r'wait|hold\s*on|listen|pause|excuse\s*me|one\s*sec|one\s*second|one\s*moment|hang\s*on|'
+    r'wrong|this\s+is\s+wrong|that\'?s\s+wrong|instead|not\s+that'
     r')\b',
     re.IGNORECASE
 )
@@ -165,13 +166,23 @@ def is_self_speech_echo(transcribed: str, speech_ref: str) -> bool:
     if not clean_t or not clean_ref:
         return False
 
-    # Strong interruption keywords: if any of these are present and were NOT in the reference speech,
-    # it is guaranteed to be a human user interrupting, NOT an echo!
     STRONG_INTERRUPT_WORDS = {'wait', 'stop', 'hold', 'listen', 'wrong', 'cancel', 'pause', 'shut', 'instead'}
     t_words = clean_t.split()
-    ref_words = set(clean_ref.split())
+    ref_words_list = clean_ref.split()
+    ref_words_set = set(ref_words_list)
 
-    user_has_interrupt_keyword = any(w in STRONG_INTERRUPT_WORDS for w in t_words if w not in ref_words)
+    def word_in_ref(w: str) -> bool:
+        if w in ref_words_set:
+            return True
+        if len(w) >= 4:
+            prefix = w[:4]
+            if any(rw.startswith(prefix) for rw in ref_words_set if len(rw) >= 4):
+                return True
+        return False
+
+    # Strong interruption keywords: if any of these are present and were NOT in the reference speech,
+    # it is guaranteed to be a human user deliberately interrupting, NOT an echo!
+    user_has_interrupt_keyword = any(w in STRONG_INTERRUPT_WORDS for w in t_words if not word_in_ref(w))
     if user_has_interrupt_keyword:
         return False
 
@@ -179,23 +190,39 @@ def is_self_speech_echo(transcribed: str, speech_ref: str) -> bool:
     if clean_t in clean_ref:
         return True
 
-    # Trigram match: if 3 consecutive words appear in clean_ref and no interrupt word
+    # Trigram match: if 3 consecutive words appear in clean_ref
     for i in range(len(t_words) - 2):
         trigram = f"{t_words[i]} {t_words[i+1]} {t_words[i+2]}"
         if trigram in clean_ref:
             return True
 
-    # Word overlap check: what fraction of the transcribed words appear in the reference speech?
-    matching_count = sum(1 for w in t_words if w in ref_words)
+    # Fuzzy sliding window match using SequenceMatcher
+    len_t = len(t_words)
+    if len_t > 0 and len(ref_words_list) >= len_t:
+        for i in range(len(ref_words_list) - len_t + 1):
+            window_text = " ".join(ref_words_list[i:i + len_t])
+            if abs(len(window_text) - len(clean_t)) <= 6:
+                ratio = difflib.SequenceMatcher(None, clean_t, window_text).ratio()
+                if ratio >= 0.65:
+                    return True
+        if len(ref_words_list) >= len_t + 1:
+            for i in range(len(ref_words_list) - len_t):
+                window_text = " ".join(ref_words_list[i:i + len_t + 1])
+                if abs(len(window_text) - len(clean_t)) <= 10:
+                    ratio = difflib.SequenceMatcher(None, clean_t, window_text).ratio()
+                    if ratio >= 0.65:
+                        return True
+
+    # Stem / prefix word overlap check
+    matching_count = sum(1 for w in t_words if word_in_ref(w))
     overlap_ratio = matching_count / len(t_words) if t_words else 0.0
 
-    # If 50% or more words are from Ultron's own speech and there are no novel command keywords:
+    # If 50% or more words match Ultron's reference speech and no novel command keywords:
     if overlap_ratio >= 0.5:
-        novel_words = [w for w in t_words if w not in ref_words]
-        # Ignore common filler/stop words
+        novel_words = [w for w in t_words if not word_in_ref(w)]
         meaningful_novel = [
             w for w in novel_words
-            if w not in {'the', 'a', 'an', 'and', 'or', 'is', 'it', 'to', 'in', 'of', 'for', 'you', 'i', 'my', 'your', 'me', 'sir', 'please'}
+            if w not in {'the', 'a', 'an', 'and', 'or', 'is', 'it', 'to', 'in', 'of', 'for', 'you', 'i', 'my', 'your', 'me', 'sir', 'please', 'done', 'so', 'yeah', 'yes'}
         ]
         if len(meaningful_novel) == 0:
             return True
@@ -711,7 +738,7 @@ class VoiceDaemon:
         # -------------------------------------------------------------------
         if ACKNOWLEDGMENT_REGEX.search(transcribed):
             logger.info(f"[ACKNOWLEDGMENT]: Heard conversational acknowledgment: '{transcribed}'")
-            if is_active_speech:
+            if is_active_speech and bool(WAKE_REGEX.search(transcribed)):
                 self.speech_worker.interrupt()
             return
 
@@ -719,7 +746,19 @@ class VoiceDaemon:
         # 4. Full-Duplex Barge-In / Interruption Handler (When Speaking)
         # -------------------------------------------------------------------
         if is_active_speech:
-            logger.info(f"[BARGE-IN]: Interrupted active speech with: '{transcribed}'")
+            wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
+            is_wake = bool(wake_match)
+            is_interrupt = bool(INTERRUPT_REGEX.search(transcribed))
+            is_stop = bool(STOP_REGEX.search(transcribed))
+
+            # Strictly require explicit wake word, interrupt keyword, or emergency stop.
+            # Any other transcription while Ultron is speaking is speaker bleed or ambient room chatter.
+            if not (is_wake or is_interrupt or is_stop):
+                if self.debug:
+                    logger.debug(f"[BARGE-IN IGNORED]: Bleed/noise during speech (no wake/stop): '{transcribed}'")
+                return
+
+            logger.info(f"[BARGE-IN]: Valid user interruption detected: '{transcribed}'")
             # Immediately cut off speech
             self.speech_worker.interrupt()
             time.sleep(0.08)
@@ -731,9 +770,14 @@ class VoiceDaemon:
                 except queue.Empty:
                     break
 
+            if is_stop:
+                self.followup_until = 0.0
+                self.speak("Understood sir, stopping.")
+                return
+
             # Check if user gave an actionable redirected query / topic
-            clean_cmd = re.sub(
-                r'^(?:(?:hey\s+)?ultron[,\s]*)?(?:wait|hold\s*on|listen|no|stop|pause)[,\s]*(?:(?:this|that)\s+is\s+wrong[,\s]*)?(?:instead[,\s]*)?',
+            clean_cmd = embedded_cmd if is_wake else re.sub(
+                r'^(?:(?:hey\s+)?ultron[,\s]*)?(?:wait|hold\s*on|listen|no|stop|pause|hang\s*on|wrong)[,\s]*(?:(?:this|that)\s+is\s+wrong[,\s]*)?(?:instead[,\s]*)?',
                 '',
                 transcribed,
                 flags=re.IGNORECASE
@@ -742,7 +786,7 @@ class VoiceDaemon:
             has_intent = bool(INTENT_REGEX.search(clean_cmd))
             word_count = len(clean_cmd.split())
 
-            if word_count >= 2 and has_intent:
+            if word_count >= 2 and (has_intent or is_wake):
                 logger.info(f"[BARGE-IN REDIRECT]: Pivoting to command: '{clean_cmd}'")
                 reply = self.dispatch_to_orchestrator(clean_cmd)
                 self.speak(reply)
@@ -916,12 +960,12 @@ class VoiceDaemon:
                         rms = float(np.sqrt(np.mean(block**2)))
                         peak = float(np.max(np.abs(block)))
 
-                        # Dynamic speech thresholds: calibrated against measured room ambient
+                        # Dynamic speech thresholds: elevated during speech to resist speaker bleed
                         if self.is_speaking:
-                            speech_rms_start = max(0.0080, self.ambient_rms * 4.0)
-                            speech_peak_start = max(0.0350, self.ambient_rms * 12.0)
-                            speech_rms_cont = max(0.0040, self.ambient_rms * 2.5)
-                            speech_peak_cont = max(0.0200, self.ambient_rms * 8.0)
+                            speech_rms_start = max(0.0250, self.ambient_rms * 8.0)
+                            speech_peak_start = max(0.0750, self.ambient_rms * 20.0)
+                            speech_rms_cont = max(0.0120, self.ambient_rms * 4.0)
+                            speech_peak_cont = max(0.0400, self.ambient_rms * 10.0)
                         else:
                             if not in_speech:
                                 # Smoothly track ambient room noise floor without being skewed by speech
