@@ -720,29 +720,29 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 5b. System Volume: mute, unmute, volume up, volume down, volume badhao, volume kam karo
-  if (/^(?:please\s+|kripya\s+)?(?:mute|mute\s+volume|mute\s+sound|mute\s+audio|silence\s+audio|mute\s+my\s+pc|mute\s+karo|aawaz\s+band\s+karo|chup\s+ho\s+jao)$/i.test(lower)) {
+  // 5b. System Volume: mute, unmute, volume up, volume down, volume badhao, volume kam karo, voice kam karo
+  if (/^(?:please\s+|kripya\s+)?(?:mute|mute\s+volume|mute\s+sound|mute\s+audio|silence\s+audio|mute\s+my\s+pc|mute\s+karo|aawaz\s+band\s+karo|voice\s+band\s+karo|chup\s+ho\s+jao)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'mute' }
     };
   }
-  if (/^(?:please\s+|kripya\s+)?(?:unmute|unmute\s+volume|unmute\s+sound|unmute\s+audio|unmute\s+karo|aawaz\s+kholo)$/i.test(lower)) {
+  if (/^(?:please\s+|kripya\s+)?(?:unmute|unmute\s+volume|unmute\s+sound|unmute\s+audio|unmute\s+karo|aawaz\s+kholo|voice\s+kholo)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'unmute' }
     };
   }
-  if (/^(?:please\s+|kripya\s+)?(?:volume\s+up|increase\s+volume|turn\s+up\s+volume|raise\s+volume|make\s+it\s+louder|volume\s+badhao|aawaz\s+badhao|tez\s+karo|volume\s+tez\s+karo)$/i.test(lower)) {
+  if (/^(?:please\s+|kripya\s+)?(?:volume\s+up|increase\s+volume|turn\s+up\s+volume|raise\s+volume|make\s+it\s+louder|volume\s+badhao|aawaz\s+badhao|voice\s+badhao|sound\s+badhao|tez\s+karo|volume\s+tez\s+karo|voice\s+tez\s+karo)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'volume_up' }
     };
   }
-  if (/^(?:please\s+|kripya\s+)?(?:volume\s+down|decrease\s+volume|turn\s+down\s+volume|lower\s+volume|make\s+it\s+quieter|volume\s+kam\s+karo|aawaz\s+kam\s+karo|dheemi\s+karo|volume\s+dheemi\s+karo)$/i.test(lower)) {
+  if (/^(?:please\s+|kripya\s+)?(?:volume\s+down|decrease\s+volume|turn\s+down\s+volume|lower\s+volume|make\s+it\s+quieter|volume\s+kam\s+karo|aawaz\s+kam\s+karo|voice\s+kam\s+karo|sound\s+kam\s+karo|dheemi\s+karo|volume\s+dheemi\s+karo|voice\s+dheemi\s+karo)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',

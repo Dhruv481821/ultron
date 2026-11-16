@@ -573,7 +573,7 @@ class VoiceDaemon:
             logger.debug(f"Ambient calibration failed: {e}")
 
     def clean_text_for_speech(self, text: str) -> str:
-        """Strip thinking blocks, markdown, links, and code blocks for smooth natural TTS."""
+        """Strip thinking blocks, raw JSON proposals, markdown, links, and code blocks for smooth natural TTS."""
         if not text:
             return ""
         # Remove thinking/reasoning blocks
@@ -582,6 +582,13 @@ class VoiceDaemon:
         # Remove code blocks
         text = re.sub(r'```[\s\S]*?```', '', text)
         text = re.sub(r'`([^`]+)`', r'\1', text)
+        # Remove raw JSON tool proposals or LLM structured payloads
+        text = re.sub(r'\{[^{}]*"(?:proposalId|toolId|arguments|app|command)"[^{}]*\}', '', text)
+        text = re.sub(r'\{[\s\S]*?\}', '', text)
+        # Remove conversational role prefixes hallucinated by local models
+        text = re.sub(r'\b(?:assistant|system|user):\s*', '', text, flags=re.IGNORECASE)
+        # Remove CJK / Chinese hallucination tokens occasionally emitted by Qwen
+        text = re.sub(r'[\u4e00-\u9fff]+', '', text)
         # Remove markdown links [label](url) -> label
         text = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)
         # Remove headers, bullets, bold, italic
@@ -589,6 +596,9 @@ class VoiceDaemon:
         text = re.sub(r'^\s*[-+]\s+', '', text, flags=re.MULTILINE)
         # Normalize whitespace
         text = re.sub(r'\s+', ' ', text).strip()
+        # If text became completely empty because it was only raw JSON / tokens
+        if not text:
+            return "Understood sir."
         return text
 
     def speak(self, text: str, acknowledge_first=False):
@@ -645,7 +655,7 @@ class VoiceDaemon:
                 no_speech_threshold=0.6,
                 without_timestamps=True,
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator. Chrome kholo, Antigravity kholo, YouTube chalao, ek photo banao, ek video banao, picture draw karo. Mera naam kya hai, what is my name. Mute volume, volume badhao, volume kam karo."
+                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator. Chrome kholo, Antigravity kholo, YouTube chalao, ek photo banao, ek video banao, picture draw karo. Mera naam kya hai, what is my name. Mute volume, volume badhao, volume kam karo, voice badhao, voice kam karo, awaz badhao, awaz kam karo, sound badhao, sound kam karo."
             )
             text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):
