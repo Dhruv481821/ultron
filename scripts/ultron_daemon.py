@@ -336,7 +336,7 @@ class SpeechWorker(threading.Thread):
                 if "david" in v.GetDescription().lower():
                     self.speaker.Voice = v
                     break
-            self.speaker.Rate = 1
+            self.speaker.Rate = 2
             self.speaker.Volume = 100
 
             while not self.stop_event.is_set():
@@ -415,6 +415,7 @@ class VoiceDaemon:
         self.ambient_rms = 0.00003  # Realistic room ambient noise baseline
         self.conversation_id = "jarvis-daemon-session"
         self.followup_until = 0.0  # Timestamp until which conversational follow-up is active
+        self.http_client = httpx.Client(timeout=30.0)
 
     @property
     def is_speaking(self) -> bool:
@@ -692,16 +693,15 @@ class VoiceDaemon:
             "conversationId": self.conversation_id
         }
         try:
-            with httpx.Client(timeout=30.0) as client:
-                res = client.post(self.api_url, json=payload, headers=headers)
-                if res.status_code == 200:
-                    data = res.json()
-                    reply = data.get("reply", "")
-                    logger.info(f"Orchestrator reply: {reply}")
-                    return reply
-                else:
-                    logger.warning(f"Orchestrator returned status {res.status_code}: {res.text}")
-                    return f"Orchestrator returned status code {res.status_code}, sir."
+            res = self.http_client.post(self.api_url, json=payload, headers=headers)
+            if res.status_code == 200:
+                data = res.json()
+                reply = data.get("reply", "")
+                logger.info(f"Orchestrator reply: {reply}")
+                return reply
+            else:
+                logger.warning(f"Orchestrator returned status {res.status_code}: {res.text}")
+                return f"Orchestrator returned status code {res.status_code}, sir."
         except httpx.ConnectError:
             logger.error("Could not connect to Ultron API at http://127.0.0.1:3000")
             return "My core orchestrator server is currently offline, sir. Please start the Ultron background service."
@@ -709,7 +709,7 @@ class VoiceDaemon:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
 
-    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.90) -> str:
+    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.65) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
         # Ensure any active TTS finishes speaking before recording user response
         self.speech_worker.wait_until_done(timeout=5.0)
@@ -984,7 +984,7 @@ class VoiceDaemon:
             in_speech = False
             speech_frames = []
             silence_blocks = 0
-            silence_limit = 7  # 700ms silence ends speech naturally without chopping phrases
+            silence_limit = 6  # 600ms silence ends speech naturally without delay
 
             try:
                 stream = sd.InputStream(

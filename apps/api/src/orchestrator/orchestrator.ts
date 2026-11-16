@@ -370,7 +370,9 @@ function formatToolExecutionReply(
 
 export function matchFastPathProposal(input: string): ToolProposal | undefined {
   const trimmed = input.trim();
-  const lower = trimmed.toLowerCase();
+  // Strip trailing punctuation (.,!?;:।) and quotes that Whisper speech transcription routinely appends
+  const cleanInput = trimmed.replace(/[.,!?;:।'"“”‘’]+$/, '').trim();
+  const lower = cleanInput.toLowerCase();
 
   // Negation & protest guard: Never fast-path an action if input expresses denial, negation, or complaint
   if (
@@ -727,6 +729,7 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
   const cleanVolInput = lower
     .replace(/^(?:please|kripya|can you|could you|just|kindly)\s+/i, '')
     .replace(/\s+(?:please|sir|kripya|now|fast|thoda|thoda\s+sa)$/i, '')
+    .replace(/[.,!?;:।'"“”‘’]+$/, '')
     .trim();
 
   if (
