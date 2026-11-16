@@ -631,23 +631,35 @@ class VoiceDaemon:
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
         """Transcribe float32 16kHz audio array with peak normalization and phonetic English/Hindi priming."""
-        if len(audio_data) < self.sample_rate * 0.25:
+        if len(audio_data) < self.sample_rate * 0.30:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
         # Guard against digital line noise / thermal hiss (calibrated for laptop mics and room silence)
-        if rms < 0.00015 and peak < 0.00070:
+        if rms < 0.0010 and peak < 0.0060:
             return ""
         try:
             # Dynamic software gain / peak normalization: boost speech cleanly up to 0.85 without inflating noise
-            if peak >= 0.00070:
-                scale = min(0.85 / peak, 40.0)
+            if peak >= 0.0060:
+                scale = min(0.85 / peak, 25.0)
                 norm_audio = audio_data * scale
             else:
                 norm_audio = audio_data
 
+            # Constrain language to English or Hindi: prevent random hallucinations in Turkish, Norwegian, Arabic, etc.
+            lang = "en"
+            try:
+                detected_lang, lang_prob, _ = self.whisper_model.detect_language(norm_audio)
+                if detected_lang == "hi" and lang_prob > 0.35:
+                    lang = "hi"
+                else:
+                    lang = "en"
+            except Exception:
+                lang = "en"
+
             segments, info = self.whisper_model.transcribe(
                 norm_audio,
+                language=lang,
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
@@ -655,7 +667,7 @@ class VoiceDaemon:
                 no_speech_threshold=0.6,
                 without_timestamps=True,
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator. Chrome kholo, Antigravity kholo, YouTube chalao, ek photo banao, ek video banao, picture draw karo. Mera naam kya hai, what is my name. Mute volume, volume badhao, volume kam karo, voice badhao, voice kam karo, awaz badhao, awaz kam karo, sound badhao, sound kam karo."
+                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator. Chrome kholo, Antigravity kholo, YouTube chalao, ek photo banao, ek video banao, picture draw karo. Mera naam kya hai, what is my name. Volume down, volume up, mute, unmute, volume kam karo, volume badhao, voice kam karo, voice badhao, awaz kam karo, awaz badhao."
             )
             text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):
@@ -697,28 +709,31 @@ class VoiceDaemon:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
 
-    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.60) -> str:
+    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.90) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
         # Ensure any active TTS finishes speaking before recording user response
         self.speech_worker.wait_until_done(timeout=5.0)
-        time.sleep(0.30)  # Acoustic cooldown for speaker reverberation to die out
+        time.sleep(0.15)  # Acoustic cooldown for speaker reverberation to die out
 
-        # Drain audio queue so no speech echo is buffered
+        self.play_listen_chime()
+        time.sleep(0.15)  # Let chime finish and acoustic echo die out completely
+
+        # Drain audio queue so no chime or speech echo is buffered
         while not self.audio_queue.empty():
             try:
                 self.audio_queue.get_nowait()
             except queue.Empty:
                 break
 
-        self.play_listen_chime()
         logger.info(f"Listening for command (timeout={timeout_sec}s)...")
 
         frames = []
         speech_started = False
+        consecutive_speech_blocks = 0
         start_time = time.time()
         last_speech_time = time.time()
-        speech_rms_thresh = max(0.0015, self.ambient_rms * 2.2)
-        speech_peak_thresh = max(0.0080, self.ambient_rms * 5.0)
+        speech_rms_thresh = max(0.0030, self.ambient_rms * 2.5)
+        speech_peak_thresh = max(0.0150, self.ambient_rms * 6.0)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -731,15 +746,20 @@ class VoiceDaemon:
 
             if not speech_started:
                 if rms > speech_rms_thresh and peak > speech_peak_thresh:
-                    speech_started = True
-                    last_speech_time = time.time()
+                    consecutive_speech_blocks += 1
                     frames.append(block)
+                    if consecutive_speech_blocks >= 2:
+                        speech_started = True
+                        last_speech_time = time.time()
+                else:
+                    consecutive_speech_blocks = 0
+                    frames.clear()
             else:
                 frames.append(block)
-                if (rms > speech_rms_thresh * 0.60) or (peak > speech_peak_thresh * 0.60):
+                if (rms > speech_rms_thresh * 0.50) or (peak > speech_peak_thresh * 0.50):
                     last_speech_time = time.time()
-                # Check for end of speech
-                if time.time() - last_speech_time > silence_sec:
+                # Check for end of speech (allow at least 5 frames before silence cutoff)
+                if len(frames) >= 5 and (time.time() - last_speech_time > silence_sec):
                     logger.info(f"Speech utterance ended ({len(frames)} blocks).")
                     break
 
@@ -964,7 +984,7 @@ class VoiceDaemon:
             in_speech = False
             speech_frames = []
             silence_blocks = 0
-            silence_limit = 4  # 400ms silence ends speech naturally without chopping phrases
+            silence_limit = 7  # 700ms silence ends speech naturally without chopping phrases
 
             try:
                 stream = sd.InputStream(
@@ -1004,11 +1024,11 @@ class VoiceDaemon:
                         else:
                             if not in_speech:
                                 # Smoothly track ambient room noise floor without being skewed by speech
-                                self.ambient_rms = min(self.ambient_rms * 0.95 + min(rms, 0.0005) * 0.05, 0.0020)
-                            speech_rms_start = max(0.0015, self.ambient_rms * 2.2)
-                            speech_peak_start = max(0.0080, self.ambient_rms * 5.0)
-                            speech_rms_cont = max(0.0008, self.ambient_rms * 1.4)
-                            speech_peak_cont = max(0.0040, self.ambient_rms * 2.8)
+                                self.ambient_rms = min(self.ambient_rms * 0.95 + min(rms, 0.0010) * 0.05, 0.0040)
+                            speech_rms_start = max(0.0035, self.ambient_rms * 2.5)
+                            speech_peak_start = max(0.0200, self.ambient_rms * 6.0)
+                            speech_rms_cont = max(0.0018, self.ambient_rms * 1.5)
+                            speech_peak_cont = max(0.0100, self.ambient_rms * 3.0)
 
                         if not in_speech:
                             if rms > speech_rms_start and peak > speech_peak_start:
@@ -1031,7 +1051,7 @@ class VoiceDaemon:
                             if silence_blocks >= silence_limit or len(speech_frames) >= 55:
                                 in_speech = False
                                 silence_blocks = 0
-                                if len(speech_frames) >= 4:  # At least 400ms (avoids clicks/pops)
+                                if len(speech_frames) >= 5:  # At least 500ms (avoids clicks/pops)
                                     audio_data = np.concatenate(speech_frames, axis=0).flatten()
                                     self.process_utterance(audio_data, rms)
                                 speech_frames = []
