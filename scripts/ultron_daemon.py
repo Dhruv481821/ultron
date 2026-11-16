@@ -78,60 +78,72 @@ except ImportError:
     sys.exit(1)
 
 
-# Wake word regex matching variants (strictly phonetic variants of Ultron)
+# Wake word regex matching variants (strictly phonetic variants of Ultron in English & Hindi)
 WAKE_REGEX = re.compile(
     r'\b('
     r'ultron|altron|alltron|eltron|oltron|ultra|'
     r'altan|alton|aldron|allan|oultron|auldron|ultra\s*on|ultran|'
     r'hey\s*ultron|hi\s*ultron|ok\s*ultron|hello\s*ultron|yo\s*ultron|'
     r'hey\s*ultra|hi\s*ultra|'
-    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron|waltron|woltron|elton|batman|badman'
+    r'all\s*turn|i\'?ll\s*turn|old\s*tron|all\s*tron|waltron|woltron|elton|batman|badman|'
+    r'अल्ट्रॉन|अल्टरान|अल्ट्रा|हे\s*अल्ट्रॉन|सुनो\s*अल्ट्रॉन'
     r')\b',
     re.IGNORECASE
 )
 
-# Immediate interrupt / stop command handler
+# Immediate interrupt / stop command handler (English & Hindi)
 STOP_REGEX = re.compile(
     r'\b('
     r'stop|cancel|shut\s*up|be\s*quiet|halt|never\s*mind|abort|pause|hush|silence|'
-    r'don\'?t\s+do\s+anything|stop\s+listening|stop\s+it|stop\s+talking|enough'
+    r'don\'?t\s+do\s+anything|stop\s+listening|stop\s+it|stop\s+talking|enough|'
+    r'ruko|ruk\s*jao|band\s*karo|chup\s*raho|chup|bas\s*karo|bas|'
+    r'रुको|रुक\s*जाओ|बंद\s*करो|चुप\s*रहो|चुप|बस'
     r')\b',
     re.IGNORECASE
 )
 
-# Conversational acknowledgments that should NOT be dispatched as LLM queries
+# Conversational acknowledgments that should NOT be dispatched as LLM queries (English & Hindi)
 ACKNOWLEDGMENT_REGEX = re.compile(
     r'^(?:(?:hey\s+)?ultron[,\s]*)?'
-    r'(?:all\s+right|alright|okay|ok|got\s+it|fine|cool|understood|i\s+see|yeah|yes|sure|thank\s+you|thanks)[.!?]?$',
+    r'(?:all\s+right|alright|okay|ok|got\s+it|fine|cool|understood|i\s+see|yeah|yes|sure|thank\s+you|thanks|'
+    r'theek\s*hai|sahi\s*hai|achha|haan|dhanyavaad|shukriya|'
+    r'ठीक\s*है|अच्छा|हाँ|धन्यवाद|शुक्रिया)[.!?]?$',
     re.IGNORECASE
 )
 
-# Question and action intent indicator keywords
+# Question and action intent indicator keywords (English & Hindi)
 INTENT_REGEX = re.compile(
     r'\b('
     r'what|why|how|who|when|where|which|tell|show|explain|search|find|calculate|open|'
-    r'close|launch|remember|forget|note|info|about|instead|give|help|want|play|check'
+    r'close|launch|remember|forget|note|info|about|instead|give|help|want|play|check|'
+    r'create|generate|make|draw|paint|video|image|photo|picture|wallpaper|'
+    r'kholo|chalao|banao|dikhao|batao|samjhao|kaun|kya|kahan|kaise|band|kitna|taareekh|samay|'
+    r'खोलो|चलाओ|बनाओ|दिखाओ|बताओ|समझाओ|कौन|क्या|कहाँ|कैसे|बंद|कितना|तारीख|समय'
     r')\b',
     re.IGNORECASE
 )
 
-# Full-Duplex Interruption & Barge-in keywords (explicit conversational interruptions)
+# Full-Duplex Interruption & Barge-in keywords (explicit conversational interruptions in English & Hindi)
 INTERRUPT_REGEX = re.compile(
     r'\b('
     r'wait|hold\s*on|listen|pause|excuse\s*me|one\s*sec|one\s*second|one\s*moment|hang\s*on|'
-    r'wrong|this\s+is\s+wrong|that\'?s\s+wrong|instead|not\s+that'
+    r'wrong|this\s+is\s+wrong|that\'?s\s+wrong|instead|not\s+that|'
+    r'ek\s*second|suno|ruko|yeh\s+galat\s+hai|galat|'
+    r'एक\s*सेकंड|सुनो|रुको|यह\s*गलत\s*है|गलत'
     r')\b',
     re.IGNORECASE
 )
 
-# Negation, denial, or protest phrasing
+# Negation, denial, or protest phrasing (English & Hindi)
 NEGATION_REGEX = re.compile(
     r'\b('
     r"don'?t|didn'?t|never|"
     r"why\s+(?:did\s+you|are\s+you)|"
     r"i\s+didn'?t\s+(?:ask|say|tell|give)|"
     r"i\s+don'?t\s+even\s+give\s+you|"
-    r"no\s+command"
+    r"no\s+command|"
+    r"maine\s+nahi\s+kaha|nahi\s+bola|mat\s+karo|"
+    r"मैंने\s+नहीं\s+कहा|नहीं\s+बोला|मत\s+करो"
     r')\b',
     re.IGNORECASE
 )
@@ -564,13 +576,13 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized base.en Whisper model onto CPU (ultra-fast, 8 threads, primed for Ultron)."""
-        logger.info("Initializing offline Whisper engine (base.en, int8, 8 threads)...")
-        self.whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=8)
-        logger.info("[OK] Whisper engine initialized successfully on CPU (8 threads, int8).")
+        """Load quantized multilingual Whisper model onto CPU (ultra-fast English & Hindi, 8 threads, primed for Ultron)."""
+        logger.info("Initializing offline multilingual Whisper engine (base, int8, 8 threads)...")
+        self.whisper_model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=8)
+        logger.info("[OK] Multilingual Whisper engine initialized successfully on CPU (8 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
-        """Transcribe float32 16kHz audio array with peak normalization and phonetic priming."""
+        """Transcribe float32 16kHz audio array with peak normalization and phonetic English/Hindi priming."""
         if len(audio_data) < self.sample_rate * 0.25:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
@@ -594,9 +606,8 @@ class VoiceDaemon:
                 compression_ratio_threshold=2.4,
                 no_speech_threshold=0.6,
                 without_timestamps=True,
-                language="en",
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator, Chrome and Antigravity, Antigravity and Chrome. What is my name, who am I, what is 25 times 4, mute volume, volume up."
+                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator. Chrome kholo, Antigravity kholo, YouTube chalao, ek photo banao, ek video banao, picture draw karo. Mera naam kya hai, what is my name. Mute volume, volume badhao, volume kam karo."
             )
             text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):

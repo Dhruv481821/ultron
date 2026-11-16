@@ -419,9 +419,9 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 0b2. System Time & Date: "what time is it", "what is the time", "current time", "what is today's date"
+  // 0b2. System Time & Date: "what time is it", "what is the time", "current time", "time kya hua hai"
   if (
-    /^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date)|what\s+time\s+is\s+it|tell\s+me\s+the\s+time))\??$/i.test(
+    /^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date)|what\s+time\s+is\s+it|tell\s+me\s+the\s+time|time\s+kya\s+(?:hua\s+)?hai|kya\s+(?:time|samay)\s+(?:hua\s+)?hai|samay\s+kya\s+hai|aaj\s+kya\s+taareekh\s+hai|aaj\s+ka\s+din\s+kya\s+hai))\??$/i.test(
       lower
     )
   ) {
@@ -490,9 +490,9 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 0d-2. What is my name: "what is my name", "what's my name", "who am i", "do you know my name", "tell me my name"
+  // 0d-2. What is my name: "what is my name", "mera naam kya hai", "main kaun hoon", "who am i"
   const whatIsMyNameMatch = lower.match(
-    /^(?:please\s+)?(?:what(?:'s|\s+is)\s+my\s+name|who\s+am\s+i|do\s+you\s+(?:know|remember)\s+my\s+name|tell\s+me\s+my\s+name)[.?!]*$/i
+    /^(?:please\s+|kripya\s+)?(?:what(?:'s|\s+is)\s+my\s+name|who\s+am\s+i|do\s+you\s+(?:know|remember)\s+my\s+name|tell\s+me\s+my\s+name|mera\s+naam\s+kya\s+hai|mera\s+naam(?:\s+batao)?|main\s+kaun\s+hoon|mujhe\s+jaante\s+ho|kya\s+tum\s+mujhe\s+jaante\s+ho)[.?!]*$/i
   );
   if (whatIsMyNameMatch) {
     return {
@@ -575,37 +575,45 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     }
   }
 
-  // 0h. Image Generation: "generate an image of X", "create an image of X", "draw an image of X", "make an image of X", "create a wallpaper of X"
-  const imageMatch = trimmed.match(
-    /^(?:please\s+)?(?:create|generate|make|draw|paint)\s+(?:an?\s+)?(?:image|picture|photo|artwork|illustration|wallpaper|visual)\s+(?:of|for)\s+(.+)$/i
-  );
-  if (imageMatch && imageMatch[1]?.trim()) {
-    return {
-      proposalId: `fast-${Date.now()}`,
-      toolId: 'media.generate_image',
-      arguments: {
-        prompt: imageMatch[1].trim()
-      }
-    };
-  }
-
-  // 0i. Video Generation: "generate a video of X", "create a video of X", "make a video of X"
+  // 0h. Video Generation: "generate a video of X", "create a video of X", "ek video banao spaceship ki"
   const videoMatch = trimmed.match(
-    /^(?:please\s+)?(?:create|generate|make)\s+(?:an?\s+)?(?:video|animation|clip)\s+(?:of|for)\s+(.+)$/i
+    /^(?:can\s+you\s+)?(?:please\s+|kripya\s+)?(?:(?:create|generate|make|render|show\s+me)\s+(?:an?\s+)?(?:video|animation|cinematic|clip)\s*(?:of|for|showing|depicting|on)?\s*(.+)|(?:ek\s+)?(?:video|animation|clip)\s+(?:banao|generate\s+karo)\s*(?:ki|for|of)?\s*(.+)|(.+?)\s+ki\s+(?:ek\s+)?(?:video|animation|clip)\s+(?:banao|generate\s+karo))$/i
   );
-  if (videoMatch && videoMatch[1]?.trim()) {
-    return {
-      proposalId: `fast-${Date.now()}`,
-      toolId: 'media.generate_video',
-      arguments: {
-        prompt: videoMatch[1].trim()
-      }
-    };
+  if (videoMatch) {
+    const rawPrompt = (videoMatch[1] || videoMatch[2] || videoMatch[3])?.trim();
+    if (rawPrompt) {
+      const cleanPrompt = rawPrompt.replace(/\b(?:ki|ka|ke|for|of)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'media.generate_video',
+        arguments: {
+          prompt: cleanPrompt || rawPrompt
+        }
+      };
+    }
   }
 
-  // 1a. Compound Multi-App Open (e.g. "open chrome and antigravity", "browser and anti-gravity", "chrome and vs code")
+  // 0i. Image Generation: "generate an image of X", "draw a cat", "paint a sunset", "ek photo banao lion ki", "car ki image generate karo"
+  const imageMatch = trimmed.match(
+    /^(?:can\s+you\s+)?(?:please\s+|kripya\s+)?(?:(?:create|generate|make|render)\s+(?:an?\s+)?(?:image|picture|photo|artwork|illustration|wallpaper|visual|drawing|portrait)\s*(?:of|for|showing|depicting)?\s*(.+)|(?:draw|paint)\s+(?:an?\s+)?(?:image|picture|photo|drawing|portrait)?\s*(?:of|for)?\s*(.+)|(?:ek\s+)?(?:photo|image|picture|tasveer|painting|drawing)\s+(?:banao|generate\s+karo)\s*(?:ki|for|of)?\s*(.+)|(.+?)\s+ki\s+(?:ek\s+)?(?:photo|image|picture|tasveer|drawing)\s+(?:banao|generate\s+karo))$/i
+  );
+  if (imageMatch) {
+    const rawPrompt = (imageMatch[1] || imageMatch[2] || imageMatch[3] || imageMatch[4])?.trim();
+    if (rawPrompt) {
+      const cleanPrompt = rawPrompt.replace(/\b(?:ki|ka|ke|for|of)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'media.generate_image',
+        arguments: {
+          prompt: cleanPrompt || rawPrompt
+        }
+      };
+    }
+  }
+
+  // 1a. Compound Multi-App Open (e.g. "open chrome and antigravity", "chrome aur antigravity kholo", etc.)
   const multiAppMatch = lower.match(
-    /^(?:please\s+)?(?:open|launch|start|run)?\s*(?:come\s+on[,\s]+)?(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)\s+(?:and|&)\s+(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)$/i
+    /^(?:please\s+|kripya\s+)?(?:open|launch|start|run)?\s*(?:come\s+on[,\s]+)?(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)\s+(?:and|&|aur)\s+(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)(?:\s+(?:kholo|chalao|open\s+karo|start\s+karo))?$/i
   );
   if (multiAppMatch && multiAppMatch[1] && multiAppMatch[2]) {
     const cleanApp = (a: string) => {
@@ -626,13 +634,13 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 1. App Open: "open chrome", "open notepad", "open youtube", "open vs code", etc.
+  // 1. App Open: "open chrome", "notepad kholo", "open youtube", etc.
   const openMatch = lower.match(
-    /^(?:please\s+)?(?:open|launch|start)\s+(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?$/i
+    /^(?:please\s+|kripya\s+)?(?:(?:open|launch|start)\s+(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?|(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)\s+(?:kholo|chalao|open\s+karo|start\s+karo|shuru\s+karo)(?:\s+(?:aur|mein)\s+(.+))?)$/i
   );
   if (openMatch) {
-    const rawApp = openMatch[1]!.trim().toLowerCase();
-    const rawTarget = openMatch[2]?.trim();
+    const rawApp = (openMatch[1] || openMatch[3])!.trim().toLowerCase();
+    const rawTarget = (openMatch[2] || openMatch[4])?.trim();
     let app = rawApp;
     let target = rawTarget;
 
@@ -669,12 +677,12 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 2. App Close: "close chrome", "close notepad", "close calculator"
+  // 2. App Close: "close chrome", "chrome band karo"
   const closeMatch = lower.match(
-    /^(?:please\s+)?(?:close|exit|terminate|kill|quit)\s+(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge)$/i
+    /^(?:please\s+|kripya\s+)?(?:(?:close|exit|terminate|kill|quit)\s+(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge)|(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge)\s+(?:band\s+karo|close\s+karo|hatao))$/i
   );
   if (closeMatch) {
-    let app = closeMatch[1]!.trim().toLowerCase();
+    let app = (closeMatch[1] || closeMatch[2])!.trim().toLowerCase();
     if (app === 'google chrome') app = 'chrome';
     if (app === 'calc') app = 'calculator';
     if (app === 'code') app = 'vscode';
@@ -694,8 +702,8 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 4. Battery: "what is my battery", "battery level", "battery percentage", "battery status"
-  if (/\b(battery\s*(?:level|percentage|status)|what\s+is\s+my\s+battery)\b/i.test(lower)) {
+  // 4. Battery: "what is my battery", "battery level", "battery kitni hai"
+  if (/\b(battery\s*(?:level|percentage|status)|what\s+is\s+my\s+battery|battery\s+kitni\s+hai|charge\s+kitna\s+hai)\b/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
@@ -712,29 +720,29 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 5b. System Volume: mute, unmute, volume up, volume down
-  if (/^(?:please\s+)?(?:mute|mute\s+volume|mute\s+sound|mute\s+audio|silence\s+audio|mute\s+my\s+pc)$/i.test(lower)) {
+  // 5b. System Volume: mute, unmute, volume up, volume down, volume badhao, volume kam karo
+  if (/^(?:please\s+|kripya\s+)?(?:mute|mute\s+volume|mute\s+sound|mute\s+audio|silence\s+audio|mute\s+my\s+pc|mute\s+karo|aawaz\s+band\s+karo|chup\s+ho\s+jao)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'mute' }
     };
   }
-  if (/^(?:please\s+)?(?:unmute|unmute\s+volume|unmute\s+sound|unmute\s+audio)$/i.test(lower)) {
+  if (/^(?:please\s+|kripya\s+)?(?:unmute|unmute\s+volume|unmute\s+sound|unmute\s+audio|unmute\s+karo|aawaz\s+kholo)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'unmute' }
     };
   }
-  if (/^(?:please\s+)?(?:volume\s+up|increase\s+volume|turn\s+up\s+volume|raise\s+volume|make\s+it\s+louder)$/i.test(lower)) {
+  if (/^(?:please\s+|kripya\s+)?(?:volume\s+up|increase\s+volume|turn\s+up\s+volume|raise\s+volume|make\s+it\s+louder|volume\s+badhao|aawaz\s+badhao|tez\s+karo|volume\s+tez\s+karo)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'volume_up' }
     };
   }
-  if (/^(?:please\s+)?(?:volume\s+down|decrease\s+volume|turn\s+down\s+volume|lower\s+volume|make\s+it\s+quieter)$/i.test(lower)) {
+  if (/^(?:please\s+|kripya\s+)?(?:volume\s+down|decrease\s+volume|turn\s+down\s+volume|lower\s+volume|make\s+it\s+quieter|volume\s+kam\s+karo|aawaz\s+kam\s+karo|dheemi\s+karo|volume\s+dheemi\s+karo)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
@@ -1025,7 +1033,7 @@ export function createOrchestrator(
 
         // SAFETY & POLICY GUARD: Prevent hallucinated tool calls on identity queries or memory deletions on questions
         const isNameQuery =
-          /\b(what(?:'s|\s+is)\s+my\s+name|who\s+am\s+i|tell\s+me\s+my\s+name|do\s+you\s+know\s+my\s+name|what\s+is\s+my\s+identity)\b/i.test(
+          /\b(what(?:'s|\s+is)\s+my\s+name|who\s+am\s+i|tell\s+me\s+my\s+name|do\s+you\s+know\s+my\s+name|what\s+is\s+my\s+identity|mera\s+naam\s+kya\s+hai|mera\s+naam|main\s+kaun\s+hoon|mujhe\s+jaante\s+ho)\b/i.test(
             lowerInput
           );
         if (isNameQuery) {
