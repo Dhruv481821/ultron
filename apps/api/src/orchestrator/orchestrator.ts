@@ -325,13 +325,16 @@ function formatToolExecutionReply(
       return 'Understood sir, audio has been muted. Done.';
     }
     if (action === 'unmute') {
-      return 'Understood sir, audio has been unmuted. Done.';
+      const pct = data?.['percent'];
+      return `Understood sir, audio has been unmuted${pct !== undefined ? ` at ${pct}%` : ''}. Done.`;
     }
     if (action === 'volume_up') {
-      return 'Understood sir, volume increased. Done.';
+      const pct = data?.['percent'];
+      return `Understood sir, volume increased${pct !== undefined ? ` to ${pct}%` : ''}. Done.`;
     }
     if (action === 'volume_down') {
-      return 'Understood sir, volume decreased. Done.';
+      const pct = data?.['percent'];
+      return `Understood sir, volume decreased${pct !== undefined ? ` to ${pct}%` : ''}. Done.`;
     }
     return `Understood sir, system action **${action}** completed successfully. Done.`;
   }
@@ -721,28 +724,49 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
   }
 
   // 5b. System Volume: mute, unmute, volume up, volume down, volume badhao, volume kam karo, voice kam karo
-  if (/^(?:please\s+|kripya\s+)?(?:mute|mute\s+volume|mute\s+sound|mute\s+audio|silence\s+audio|mute\s+my\s+pc|mute\s+karo|aawaz\s+band\s+karo|voice\s+band\s+karo|chup\s+ho\s+jao)$/i.test(lower)) {
+  const cleanVolInput = lower
+    .replace(/^(?:please|kripya|can you|could you|just|kindly)\s+/i, '')
+    .replace(/\s+(?:please|sir|kripya|now|fast|thoda|thoda\s+sa)$/i, '')
+    .trim();
+
+  if (
+    /^(?:mute|mute\s+(?:the\s+)?(?:volume|sound|audio)|silence\s+audio|mute\s+my\s+pc|mute\s+karo|a?awaz\s+band(?:\s+karo)?|voice\s+band(?:\s+karo)?|sound\s+band(?:\s+karo)?|chup\s+ho\s+jao|म्यूट(?:\s*करो)?|आवाज\s*बंद(?:\s*करो)?)$/i.test(
+      cleanVolInput
+    )
+  ) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'mute' }
     };
   }
-  if (/^(?:please\s+|kripya\s+)?(?:unmute|unmute\s+volume|unmute\s+sound|unmute\s+audio|unmute\s+karo|aawaz\s+kholo|voice\s+kholo)$/i.test(lower)) {
+  if (
+    /^(?:unmute|unmute\s+(?:the\s+)?(?:volume|sound|audio)|unmute\s+karo|a?awaz\s+kholo|voice\s+kholo|sound\s+kholo|अनम्यूट(?:\s*करो)?)$/i.test(
+      cleanVolInput
+    )
+  ) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'unmute' }
     };
   }
-  if (/^(?:please\s+|kripya\s+)?(?:volume\s+up|increase\s+volume|turn\s+up\s+volume|raise\s+volume|make\s+it\s+louder|volume\s+badhao|aawaz\s+badhao|voice\s+badhao|sound\s+badhao|tez\s+karo|volume\s+tez\s+karo|voice\s+tez\s+karo)$/i.test(lower)) {
+  if (
+    /^(?:volume\s+up|turn\s+(?:up\s+)?(?:the\s+)?volume(?:\s+up)?|up\s+(?:the\s+)?volume|raise\s+(?:the\s+)?volume|increase\s+(?:the\s+)?volume|make\s+it\s+louder|louder|sound\s+up|voice\s+up|volume\s+high(?:\s+karo)?|volume\s+tez(?:\s+karo)?|tez\s+karo|volume\s+badha(?:o|\s+do)?|a?awaz\s+badha(?:o|\s+do)?|voice\s+badha(?:o|\s+do)?|sound\s+badha(?:o|\s+do)?|बढ़ाओ|आवाज\s*बढ़ाओ|वॉल्यूम\s*बढ़ाओ)$/i.test(
+      cleanVolInput
+    )
+  ) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
       arguments: { action: 'volume_up' }
     };
   }
-  if (/^(?:please\s+|kripya\s+)?(?:volume\s+down|decrease\s+volume|turn\s+down\s+volume|lower\s+volume|make\s+it\s+quieter|volume\s+kam\s+karo|aawaz\s+kam\s+karo|voice\s+kam\s+karo|sound\s+kam\s+karo|dheemi\s+karo|volume\s+dheemi\s+karo|voice\s+dheemi\s+karo)$/i.test(lower)) {
+  if (
+    /^(?:volume\s+down|turn\s+(?:down\s+)?(?:the\s+)?volume(?:\s+down)?|down\s+(?:the\s+)?volume|lower\s+(?:the\s+)?volume|decrease\s+(?:the\s+)?volume|reduce\s+(?:the\s+)?volume|make\s+it\s+quieter|quieter|sound\s+down|voice\s+down|low\s+(?:the\s+)?volume|volume\s+low(?:\s+karo)?|volume\s+kam(?:\s+karo)?|a?awaz\s+kam(?:\s+karo)?|voice\s+kam(?:\s+karo)?|sound\s+kam(?:\s+karo)?|dheemi\s+karo|volume\s+dheemi(?:\s+karo)?|a?awaz\s+dheemi(?:\s+karo)?|कम\s*करो|आवाज\s*कम(?:\s*करो)?|वॉल्यूम\s*कम(?:\s*करो)?)$/i.test(
+      cleanVolInput
+    )
+  ) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',

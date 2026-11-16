@@ -534,6 +534,7 @@ export function UltronPointerCalculatorCard({
         }
 
         const char = sequence[step];
+        if (!char) return;
         const targetCoord = BUTTON_COORDS[char] || { x: '50%', y: '50%' };
         setPointerPos(targetCoord);
         setPressedBtn(char);

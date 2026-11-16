@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
 import type { ToolImplementation } from './runner.js';
 import { evaluateArithmetic, resolveCalculatorBotScript } from './calculator.js';
@@ -625,6 +625,21 @@ export function createAppCloseImplementation(): ToolImplementation {
   };
 }
 
+export function resolveAudioControlScript(): string | null {
+  const candidates = [
+    resolve(process.cwd(), 'scripts', 'audio_control.py'),
+    resolve(process.cwd(), '..', '..', 'scripts', 'audio_control.py'),
+    resolve(process.cwd(), '..', 'scripts', 'audio_control.py'),
+    'D:\\VS_code\\Projects\\Ultron\\scripts\\audio_control.py'
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) {
+      return c;
+    }
+  }
+  return null;
+}
+
 export function createSystemControlToolDefinition(): ToolDefinition {
   return Object.freeze({
     id: SYSTEM_CONTROL_TOOL_ID,
@@ -715,25 +730,33 @@ export function createSystemControlImplementation(): ToolImplementation {
     }
 
     if (action === 'mute' || action === 'unmute' || action === 'volume_up' || action === 'volume_down') {
+      let finalMessage = `System volume action '${action}' dispatched, sir.`;
+      let currentPercent: number | undefined;
+
       try {
         if (process.platform === 'win32') {
-          let psCmd = '';
-          if (action === 'mute') {
-            psCmd = '(New-Object -ComObject WScript.Shell).SendKeys([char]173)';
-          } else if (action === 'unmute') {
-            psCmd = '(New-Object -ComObject WScript.Shell).SendKeys([char]175)';
-          } else if (action === 'volume_up') {
-            psCmd = 'for ($i=0; $i -lt 5; $i++) { (New-Object -ComObject WScript.Shell).SendKeys([char]175) }';
-          } else if (action === 'volume_down') {
-            psCmd = 'for ($i=0; $i -lt 5; $i++) { (New-Object -ComObject WScript.Shell).SendKeys([char]174) }';
-          }
-          if (psCmd) {
-            const child = spawn('powershell.exe', ['-NoProfile', '-Command', psCmd], {
-              detached: true,
-              stdio: 'ignore',
+          const script = resolveAudioControlScript();
+          if (script && process.env.NODE_ENV !== 'test') {
+            const res = spawnSync('python', [script, action], {
+              encoding: 'utf-8',
+              timeout: 4000,
               windowsHide: true
             });
-            child.unref();
+            if (res.stdout) {
+              try {
+                const parsed = JSON.parse(res.stdout.trim());
+                if (parsed.message) {
+                  finalMessage = parsed.message;
+                }
+                if (typeof parsed.current_percent === 'number') {
+                  currentPercent = parsed.current_percent;
+                }
+              } catch {
+                // Ignore parse errors
+              }
+            }
+          } else {
+            finalMessage = `Volume ${action === 'volume_up' ? 'increased' : action === 'volume_down' ? 'decreased' : action}`;
           }
         }
       } catch {
@@ -743,7 +766,8 @@ export function createSystemControlImplementation(): ToolImplementation {
       return {
         success: true,
         action,
-        message: `System volume action '${action}' dispatched, sir.`
+        ...(currentPercent !== undefined ? { percent: currentPercent } : {}),
+        message: finalMessage
       };
     }
 
