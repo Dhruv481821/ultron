@@ -631,46 +631,70 @@ class VoiceDaemon:
         logger.info("[OK] Multilingual Whisper engine initialized successfully on CPU (8 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
-        """Transcribe float32 16kHz audio array with peak normalization and phonetic English/Hindi priming."""
-        if len(audio_data) < self.sample_rate * 0.30:
+        """Transcribe float32 16kHz audio array with Silero VAD filtering and English/Hindi hotword priming."""
+        if len(audio_data) < self.sample_rate * 0.25:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
         # Guard against digital line noise / thermal hiss (calibrated for laptop mics and room silence)
-        if rms < 0.0010 and peak < 0.0060:
+        if rms < 0.0020 and peak < 0.0120:
             return ""
         try:
-            # Dynamic software gain / peak normalization: boost speech cleanly up to 0.85 without inflating noise
-            if peak >= 0.0060:
-                scale = min(0.85 / peak, 25.0)
+            # Dynamic software gain / peak normalization: boost clean speech up to 0.80 without amplifying noise
+            if peak >= 0.0200 and rms >= 0.0030:
+                scale = min(0.80 / peak, 8.0)
                 norm_audio = audio_data * scale
             else:
                 norm_audio = audio_data
 
-            # Constrain language to English or Hindi: prevent random hallucinations in Turkish, Norwegian, Arabic, etc.
-            lang = "en"
-            try:
-                detected_lang, lang_prob, _ = self.whisper_model.detect_language(norm_audio)
-                if detected_lang == "hi" and lang_prob > 0.35:
-                    lang = "hi"
-                else:
-                    lang = "en"
-            except Exception:
-                lang = "en"
+            # High-performance single-pass transcription with Silero VAD filter
+            vad_opts = dict(
+                threshold=0.45,
+                min_speech_duration_ms=200,
+                min_silence_duration_ms=350,
+                speech_pad_ms=250
+            )
 
             segments, info = self.whisper_model.transcribe(
                 norm_audio,
-                language=lang,
+                language=None,
+                vad_filter=True,
+                vad_parameters=vad_opts,
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
+                no_repeat_ngram_size=3,
+                hotwords="Ultron Antigravity Chrome YouTube Notepad Calculator",
                 compression_ratio_threshold=2.4,
                 no_speech_threshold=0.6,
                 without_timestamps=True,
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, open Antigravity, open browser, open YouTube, open Notepad, open VS Code, open Calculator. Chrome kholo, Antigravity kholo, YouTube chalao, ek photo banao, ek video banao, picture draw karo. Mera naam kya hai, what is my name. Volume down, volume up, mute, unmute, volume kam karo, volume badhao, voice kam karo, voice badhao, awaz kam karo, awaz badhao."
+                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, Antigravity, YouTube, Notepad, Calculator. Volume up, volume down, mute. Mera naam kya hai, volume kam karo, badhao."
             )
-            text = " ".join([s.text for s in segments if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
+
+            # Lazy evaluation of segments generator
+            seg_list = list(segments)
+            if not seg_list:
+                return ""
+
+            # Guard against random foreign language hallucinations on quiet speech:
+            # If detected language is not English, Hindi, or Urdu, fall back to English
+            if info.language not in ('en', 'hi', 'ur'):
+                segments_en, _ = self.whisper_model.transcribe(
+                    norm_audio,
+                    language='en',
+                    vad_filter=True,
+                    vad_parameters=vad_opts,
+                    beam_size=1,
+                    best_of=1,
+                    temperature=0.0,
+                    no_repeat_ngram_size=3,
+                    without_timestamps=True,
+                    condition_on_previous_text=False
+                )
+                seg_list = list(segments_en)
+
+            text = " ".join([s.text for s in seg_list if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
             if is_hallucinated_repetition(text):
                 logger.warning(f"Discarding Whisper repetition hallucination: '{text[:80]}...'")
                 return ""
@@ -709,11 +733,11 @@ class VoiceDaemon:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
 
-    def record_command_utterance(self, timeout_sec=8.0, silence_sec=0.65) -> str:
+    def record_command_utterance(self, timeout_sec=7.0, silence_sec=0.45) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
         # Ensure any active TTS finishes speaking before recording user response
         self.speech_worker.wait_until_done(timeout=5.0)
-        time.sleep(0.15)  # Acoustic cooldown for speaker reverberation to die out
+        time.sleep(0.12)  # Acoustic cooldown for speaker reverberation to die out
 
         self.play_listen_chime()
         time.sleep(0.15)  # Let chime finish and acoustic echo die out completely
@@ -732,8 +756,8 @@ class VoiceDaemon:
         consecutive_speech_blocks = 0
         start_time = time.time()
         last_speech_time = time.time()
-        speech_rms_thresh = max(0.0030, self.ambient_rms * 2.5)
-        speech_peak_thresh = max(0.0150, self.ambient_rms * 6.0)
+        speech_rms_thresh = max(0.0060, self.ambient_rms * 3.5)
+        speech_peak_thresh = max(0.0300, self.ambient_rms * 8.0)
 
         while time.time() - start_time < timeout_sec:
             try:
@@ -756,10 +780,10 @@ class VoiceDaemon:
                     frames.clear()
             else:
                 frames.append(block)
-                if (rms > speech_rms_thresh * 0.50) or (peak > speech_peak_thresh * 0.50):
+                if (rms > speech_rms_thresh * 0.65) and (peak > speech_peak_thresh * 0.65):
                     last_speech_time = time.time()
-                # Check for end of speech (allow at least 5 frames before silence cutoff)
-                if len(frames) >= 5 and (time.time() - last_speech_time > silence_sec):
+                # Check for end of speech (allow at least 4 frames before silence cutoff)
+                if len(frames) >= 4 and (time.time() - last_speech_time > silence_sec):
                     logger.info(f"Speech utterance ended ({len(frames)} blocks).")
                     break
 
@@ -982,9 +1006,10 @@ class VoiceDaemon:
             ring_buffer = []  # Ring buffer to preserve pre-speech audio (~0.8s)
             max_ring = 8
             in_speech = False
+            pending_speech_blocks = 0
             speech_frames = []
             silence_blocks = 0
-            silence_limit = 6  # 600ms silence ends speech naturally without delay
+            silence_limit = 4  # 400ms silence ends speech naturally without delay
 
             try:
                 stream = sd.InputStream(
@@ -1017,45 +1042,56 @@ class VoiceDaemon:
 
                         # Dynamic speech thresholds: elevated during speech to resist speaker bleed
                         if self.is_speaking:
-                            speech_rms_start = max(0.0250, self.ambient_rms * 8.0)
-                            speech_peak_start = max(0.0750, self.ambient_rms * 20.0)
-                            speech_rms_cont = max(0.0120, self.ambient_rms * 4.0)
-                            speech_peak_cont = max(0.0400, self.ambient_rms * 10.0)
+                            speech_rms_start = max(0.0280, self.ambient_rms * 8.0)
+                            speech_peak_start = max(0.0800, self.ambient_rms * 20.0)
+                            speech_rms_cont = max(0.0150, self.ambient_rms * 4.0)
+                            speech_peak_cont = max(0.0500, self.ambient_rms * 10.0)
                         else:
                             if not in_speech:
                                 # Smoothly track ambient room noise floor without being skewed by speech
-                                self.ambient_rms = min(self.ambient_rms * 0.95 + min(rms, 0.0010) * 0.05, 0.0040)
-                            speech_rms_start = max(0.0035, self.ambient_rms * 2.5)
-                            speech_peak_start = max(0.0200, self.ambient_rms * 6.0)
-                            speech_rms_cont = max(0.0018, self.ambient_rms * 1.5)
-                            speech_peak_cont = max(0.0100, self.ambient_rms * 3.0)
+                                self.ambient_rms = min(self.ambient_rms * 0.95 + min(rms, 0.0030) * 0.05, 0.0050)
+                            speech_rms_start = max(0.0070, self.ambient_rms * 3.5)
+                            speech_peak_start = max(0.0350, self.ambient_rms * 8.0)
+                            speech_rms_cont = max(0.0040, self.ambient_rms * 2.0)
+                            speech_peak_cont = max(0.0200, self.ambient_rms * 5.0)
 
                         if not in_speech:
                             if rms > speech_rms_start and peak > speech_peak_start:
-                                in_speech = True
-                                speech_frames = list(ring_buffer)
-                                speech_frames.append(block)
-                                silence_blocks = 0
+                                pending_speech_blocks += 1
+                                ring_buffer.append(block)
+                                if pending_speech_blocks >= 2:
+                                    in_speech = True
+                                    speech_frames = list(ring_buffer)
+                                    silence_blocks = 0
+                                    pending_speech_blocks = 0
                             else:
+                                pending_speech_blocks = 0
                                 ring_buffer.append(block)
                                 if len(ring_buffer) > max_ring:
                                     ring_buffer.pop(0)
                         else:
                             speech_frames.append(block)
-                            if rms > speech_rms_cont or peak > speech_peak_cont:
+                            if rms > speech_rms_cont and peak > speech_peak_cont:
                                 silence_blocks = 0
                             else:
                                 silence_blocks += 1
 
-                            # End of utterance detection
-                            if silence_blocks >= silence_limit or len(speech_frames) >= 55:
+                            # End of utterance detection: 400ms pause or 4.0s maximum cap
+                            if silence_blocks >= silence_limit or len(speech_frames) >= 40:
                                 in_speech = False
                                 silence_blocks = 0
-                                if len(speech_frames) >= 5:  # At least 500ms (avoids clicks/pops)
+                                pending_speech_blocks = 0
+                                if len(speech_frames) >= 4:  # At least 400ms (avoids clicks/pops)
                                     audio_data = np.concatenate(speech_frames, axis=0).flatten()
                                     self.process_utterance(audio_data, rms)
                                 speech_frames = []
                                 ring_buffer.clear()
+                                # Drain queue of any buffered audio during processing/TTS
+                                while not self.audio_queue.empty():
+                                    try:
+                                        self.audio_queue.get_nowait()
+                                    except queue.Empty:
+                                        break
 
             except Exception as e:
                 logger.warning(f"Audio stream on device {self.mic_index} encountered error: {e}. Re-detecting audio devices in 2s...")

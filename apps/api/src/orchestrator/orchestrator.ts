@@ -509,21 +509,25 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 0e. Play Media & Music: "play music on youtube on chrome browser", "play music on youtube", "play songs", "play believer on youtube"
+  // 0e. Play Media & Music: "play music on youtube on chrome browser", "play music on youtube", "play songs", "gana chalao", "गाना बजाओ"
   const playMatch = lower.match(
-    /^(?:please\s+)?(?:play|listen\s+to)\s+(.+?)(?:\s+(?:on|in|using)\s+(youtube|spotify|chrome|google|browser))?(?:\s+(?:on|in|using)\s+(?:chrome|browser))?$/i
+    /^(?:please\s+|kripya\s+)?(?:play|listen\s+to|bajao|chalao|baja\s+do|chala\s+do|play\s+karo|बजाओ|चलाओ|प्ले\s*करो)\s+(.+?)(?:\s+(?:on|in|using|par|pe|पर|पे)\s+(youtube|spotify|chrome|google|browser|यूट्यूब))?(?:\s+(?:on|in|using)\s+(?:chrome|browser))?$/i
+  ) || lower.match(
+    /^(?:please\s+|kripya\s+)?(?:(gana|gaana|gaane|songs?|music|video|गाने|गाना|म्यूजिक)\s+(?:bajao|chalao|baja\s+do|chala\s+do|play\s+karo|बजाओ|चलाओ|प्ले\s*करो))(?:\s+(?:on|in|using|par|pe|पर|पे)\s+(youtube|spotify|chrome|google|browser|यूट्यूब))?$/i
   );
   if (playMatch) {
     const rawQuery = playMatch[1]?.trim() ?? '';
     const platform = playMatch[2]?.toLowerCase() ?? (lower.includes('spotify') ? 'spotify' : 'youtube');
 
     let query = rawQuery
-      .replace(/\s+(?:on|in|using)\s+(?:youtube|spotify|chrome|google|browser).*$/i, '')
-      .replace(/^(?:music|songs?|videos?)\s+on\s+(?:youtube|spotify|chrome)/i, 'music')
-      .replace(/^(?:some\s+)?(?:music|songs?)\b/i, 'music')
+      .replace(/\s+(?:on|in|using|par|pe|पर|पे)\s+(?:youtube|spotify|chrome|google|browser|यूट्यूब).*$/i, '')
+      .replace(/^(?:music|songs?|videos?|gana|gaana|gaane|गाने|गाना|म्यूजिक)\s+on\s+(?:youtube|spotify|chrome|यूट्यूब)/i, 'music')
+      .replace(/^(?:some\s+)?(?:music|songs?|gana|gaana|gaane|गाने|गाना|म्यूजिक)\b/i, 'music')
       .trim();
 
-    if (!query) query = 'music';
+    if (!query || query === 'gana' || query === 'gaana' || query === 'gaane' || query === 'गाना' || query === 'गाने') {
+      query = 'music';
+    }
 
     if (platform === 'spotify') {
       const spotifyTarget = `https://open.spotify.com/search/${encodeURIComponent(query)}`;
@@ -618,14 +622,16 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
 
   // 1a. Compound Multi-App Open (e.g. "open chrome and antigravity", "chrome aur antigravity kholo", etc.)
   const multiAppMatch = lower.match(
-    /^(?:please\s+|kripya\s+)?(?:open|launch|start|run)?\s*(?:come\s+on[,\s]+)?(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)\s+(?:and|&|aur)\s+(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator)(?:\s+(?:kholo|chalao|open\s+karo|start\s+karo))?$/i
+    /^(?:please\s+|kripya\s+)?(?:open|launch|start|run)?\s*(?:come\s+on[,\s]+)?(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator|क्रोम|गूगल\s*क्रोम|एंटीग्रेविटी|नोटपैड|कैलकुलेटर)\s+(?:and|&|aur|aur\s+bhi|और)\s+(?:the\s+)?(chrome|browser|google\s+chrome|antigravity|anti-gravity|vscode|code|notepad|calculator|क्रोम|गूगल\s*क्रोम|एंटीग्रेविटी|नोटपैड|कैलकुलेटर)(?:\s+(?:kholo|chalao|open\s+karo|start\s+karo|खोलो|चलाओ))?$/i
   );
   if (multiAppMatch && multiAppMatch[1] && multiAppMatch[2]) {
     const cleanApp = (a: string) => {
       const s = a.toLowerCase().trim();
-      if (s === 'google chrome' || s === 'browser') return 'chrome';
-      if (s === 'anti-gravity' || s === 'anti gravity') return 'antigravity';
+      if (s === 'google chrome' || s === 'browser' || s === 'क्रोम' || s === 'गूगल क्रोम') return 'chrome';
+      if (s === 'anti-gravity' || s === 'anti gravity' || s === 'एंटीग्रेविटी' || s === 'एंटी ग्रेविटी') return 'antigravity';
       if (s === 'code') return 'vscode';
+      if (s === 'नोटपैड') return 'notepad';
+      if (s === 'कैलकुलेटर') return 'calculator';
       return s;
     };
     const app1 = cleanApp(multiAppMatch[1]);
@@ -641,7 +647,7 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
 
   // 1. App Open: "open chrome", "notepad kholo", "open youtube", etc.
   const openMatch = lower.match(
-    /^(?:please\s+|kripya\s+)?(?:(?:open|launch|start)\s+(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?|(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop)\s+(?:kholo|chalao|open\s+karo|start\s+karo|shuru\s+karo)(?:\s+(?:aur|mein)\s+(.+))?)$/i
+    /^(?:please\s+|kripya\s+)?(?:(?:open|launch|start)\s+(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop|क्रोम|गूगल\s*क्रोम|ब्राउज़र|एंटीग्रेविटी|नोटपैड|कैलकुलेटर|यूट्यूब|स्पॉटिफ़ाई)(?:\s+(?:in|and\s+search\s+for|and\s+search|and\s+play|navigating\s+to|to)\s+(.+))?|(chrome|google\s+chrome|browser|antigravity|anti-gravity|anti\s+gravity|notepad|vscode|code|vs\s+code|calculator|calc|explorer|file\s+explorer|edge|msedge|spotify|settings|taskmgr|terminal|powershell|cmd|youtube|gmail|google|github|downloads|documents|desktop|क्रोम|गूगल\s*क्रोम|ब्राउज़र|एंटीग्रेविटी|नोटपैड|कैलकुलेटर|यूट्यूब|स्पॉटिफ़ाई)\s+(?:kholo|chalao|open\s+karo|start\s+karo|shuru\s+karo|खोलो|चलाओ|शुरू\s*करो)(?:\s+(?:aur|mein|और|में)\s+(.+))?)$/i
   );
   if (openMatch) {
     const rawApp = (openMatch[1] || openMatch[3])!.trim().toLowerCase();
@@ -649,10 +655,13 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     let app = rawApp;
     let target = rawTarget;
 
-    if (app === 'google chrome' || app === 'browser') app = 'chrome';
-    if (app === 'anti-gravity' || app === 'anti gravity') app = 'antigravity';
+    if (app === 'google chrome' || app === 'browser' || app === 'क्रोम' || app === 'गूगल क्रोम' || app === 'ब्राउज़र') app = 'chrome';
+    if (app === 'anti-gravity' || app === 'anti gravity' || app === 'एंटीग्रेविटी' || app === 'एंटी ग्रेविटी') app = 'antigravity';
     if (app === 'vs code' || app === 'code') app = 'vscode';
-    if (app === 'calc') app = 'calculator';
+    if (app === 'calc' || app === 'कैलकुलेटर') app = 'calculator';
+    if (app === 'नोटपैड') app = 'notepad';
+    if (app === 'यूट्यूब') app = 'youtube';
+    if (app === 'स्पॉटिफ़ाई') app = 'spotify';
     if (app === 'msedge') app = 'edge';
     if (app === 'file explorer') app = 'explorer';
 
@@ -684,12 +693,13 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
 
   // 2. App Close: "close chrome", "chrome band karo"
   const closeMatch = lower.match(
-    /^(?:please\s+|kripya\s+)?(?:(?:close|exit|terminate|kill|quit)\s+(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge)|(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge)\s+(?:band\s+karo|close\s+karo|hatao))$/i
+    /^(?:please\s+|kripya\s+)?(?:(?:close|exit|terminate|kill|quit)\s+(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge|क्रोम|गूगल\s*क्रोम|नोटपैड|कैलकुलेटर|यूट्यूब)|(chrome|google\s+chrome|notepad|vscode|code|calculator|calc|spotify|edge|क्रोम|गूगल\s*क्रोम|नोटपैड|कैलकुलेटर|यूट्यूब)\s+(?:band\s+karo|close\s+karo|hatao|बंद\s*करो|हटाओ))$/i
   );
   if (closeMatch) {
     let app = (closeMatch[1] || closeMatch[2])!.trim().toLowerCase();
-    if (app === 'google chrome') app = 'chrome';
-    if (app === 'calc') app = 'calculator';
+    if (app === 'google chrome' || app === 'क्रोम' || app === 'गूगल क्रोम') app = 'chrome';
+    if (app === 'calc' || app === 'कैलकुलेटर') app = 'calculator';
+    if (app === 'नोटपैड') app = 'notepad';
     if (app === 'code') app = 'vscode';
     return {
       proposalId: `fast-${Date.now()}`,
