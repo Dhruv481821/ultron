@@ -20,6 +20,7 @@ import re
 import json
 import time
 import queue
+import hashlib
 import asyncio
 import ctypes
 import difflib
@@ -357,25 +358,41 @@ class SpeechWorker(threading.Thread):
             break
 
     def _speak_neural(self, text: str) -> bool:
-        """Synthesize natural Indian-English / Hindi speech via Edge-TTS and play via Windows MCI."""
-        if edge_tts is None:
-            return False
+        """Synthesize natural Indian-English / Hindi speech via Edge-TTS (with local offline cache) and play via Windows MCI."""
         try:
             has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in text)
             voice = "hi-IN-MadhurNeural" if has_devanagari else "en-IN-PrabhatNeural"
+            cache_dir = os.path.join(DATA_DIR, "tts_cache")
+            os.makedirs(cache_dir, exist_ok=True)
+            key = hashlib.sha256(f"{voice}:{text}".encode("utf-8")).hexdigest()[:24]
+            cached_mp3 = os.path.join(cache_dir, f"{key}.mp3")
+            play_path = cached_mp3 if os.path.exists(cached_mp3) else self._tts_mp3_path
 
-            async def _gen():
-                comm = edge_tts.Communicate(text, voice, rate="+12%")
-                await comm.save(self._tts_mp3_path)
+            if not os.path.exists(cached_mp3):
+                if edge_tts is None:
+                    return False
 
-            asyncio.run(_gen())
-            if self.interrupted.is_set() or not os.path.exists(self._tts_mp3_path):
+                async def _gen():
+                    comm = edge_tts.Communicate(text, voice, rate="+12%")
+                    await comm.save(self._tts_mp3_path)
+
+                asyncio.run(_gen())
+                # Cache common short phrases (< 120 chars) for instant 0ms offline replay
+                if len(text) <= 120 and os.path.exists(self._tts_mp3_path):
+                    try:
+                        import shutil
+                        shutil.copyfile(self._tts_mp3_path, cached_mp3)
+                    except Exception:
+                        pass
+                play_path = self._tts_mp3_path
+
+            if self.interrupted.is_set() or not os.path.exists(play_path):
                 return True
 
             self._stop_mci()
             open_buf = ctypes.create_unicode_buffer(256)
             rc = self._winmm.mciSendStringW(
-                f'open "{self._tts_mp3_path}" type mpegvideo alias {self._mci_alias}',
+                f'open "{play_path}" type mpegvideo alias {self._mci_alias}',
                 open_buf,
                 255,
                 0,
@@ -779,10 +796,11 @@ class VoiceDaemon:
             pass
 
     def init_whisper(self):
-        """Load quantized multilingual Whisper model onto CPU (ultra-fast English & Hindi, 8 threads, primed for Ultron)."""
-        logger.info("Initializing offline multilingual Whisper engine (base, int8, 8 threads)...")
-        self.whisper_model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=8)
-        logger.info("[OK] Multilingual Whisper engine initialized successfully on CPU (8 threads, int8).")
+        """Load quantized multilingual Whisper model onto CPU (supports ULTRON_WHISPER_MODEL=base|small)."""
+        model_size = os.environ.get("ULTRON_WHISPER_MODEL", "base").strip() or "base"
+        logger.info(f"Initializing offline multilingual Whisper engine ({model_size}, int8, 8 threads)...")
+        self.whisper_model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=8)
+        logger.info(f"[OK] Multilingual Whisper engine ({model_size}) initialized successfully on CPU (8 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
         """Transcribe float32 16kHz audio array with Silero VAD filtering and strict anti-hallucination gates."""

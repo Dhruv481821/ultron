@@ -9,6 +9,19 @@ import { validateRetrievalRequest, validateScope } from './validation.js';
 
 const FORBIDDEN_CONTENT_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
+const SEMANTIC_SYNONYMS: Record<string, string[]> = {
+  gaadi: ['car', 'bike', 'vehicle', 'motorcycle'],
+  gadi: ['car', 'bike', 'vehicle', 'motorcycle'],
+  vehicle: ['car', 'bike', 'motorcycle'],
+  naam: ['name'],
+  kaam: ['work', 'job', 'engineer', 'developer'],
+  job: ['work', 'engineer', 'developer'],
+  rehta: ['live', 'stay', 'city'],
+  ghar: ['home', 'live', 'city'],
+  pasand: ['favorite', 'like'],
+  favorite: ['like', 'love']
+};
+
 const QUESTION_STOP_WORDS = new Set([
   'what',
   'whats',
@@ -162,6 +175,19 @@ export function createMemoryPromptContext(
             const singleMatch = runQuery(word);
             if (singleMatch.length > 0) {
               return singleMatch;
+            }
+          }
+        }
+      }
+
+      // 5. Bilingual & semantic synonym expansion (e.g. "gaadi" -> "bike", "car")
+      for (const word of words) {
+        const syns = SEMANTIC_SYNONYMS[word.toLowerCase()];
+        if (syns) {
+          for (const syn of syns) {
+            const synMatch = runQuery(syn);
+            if (synMatch.length > 0) {
+              return synMatch;
             }
           }
         }

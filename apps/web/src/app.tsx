@@ -202,11 +202,11 @@ export function App() {
   };
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    localStorage.getItem('ultron_companion_theme') === 'dark' ? 'dark' : 'light'
+    typeof window !== 'undefined' && window.localStorage?.getItem('ultron_companion_theme') === 'dark' ? 'dark' : 'light'
   );
-  const [name, setName] = useState(() => localStorage.getItem('ultron_companion_name') || 'Dhruv');
+  const [name, setName] = useState(() => (typeof window !== 'undefined' && window.localStorage?.getItem('ultron_companion_name')) || 'Dhruv');
   const [showCompanion, setShowCompanion] = useState(
-    () => localStorage.getItem('ultron_companion_show') !== 'false'
+    () => (typeof window !== 'undefined' ? window.localStorage?.getItem('ultron_companion_show') !== 'false' : true)
   );
   const [companionOpen, setCompanionOpen] = useState(false);
   const [desktop, setDesktop] = useState(false);
@@ -215,9 +215,11 @@ export function App() {
   const [searchText, setSearchText] = useState('');
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('ultron_companion_theme', theme);
-    localStorage.setItem('ultron_companion_name', name);
-    localStorage.setItem('ultron_companion_show', String(showCompanion));
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem('ultron_companion_theme', theme);
+      window.localStorage.setItem('ultron_companion_name', name);
+      window.localStorage.setItem('ultron_companion_show', String(showCompanion));
+    }
   }, [theme, name, showCompanion]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -264,7 +266,9 @@ export function App() {
     setCompanionOpen(false);
     const id = `conv-${Date.now()}`;
     setConversationId(id);
-    localStorage.setItem('ultron_active_conv_id', id);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem('ultron_active_conv_id', id);
+    }
     setInitialPrompt(text);
     navigate('chat');
   };

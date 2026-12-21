@@ -149,6 +149,7 @@ import type { TaskRepository } from '../tasks.js';
 import {
   CLIPBOARD_READ_TOOL_ID,
   CLIPBOARD_WRITE_TOOL_ID,
+  DESKTOP_ACT_TOOL_ID,
   FILE_FIND_TOOL_ID,
   FILE_SEARCH_CONTENT_TOOL_ID,
   MACRO_RUN_TOOL_ID,
@@ -159,6 +160,8 @@ import {
   createClipboardReadToolDefinition,
   createClipboardWriteImplementation,
   createClipboardWriteToolDefinition,
+  createDesktopActImplementation,
+  createDesktopActToolDefinition,
   createFileFindImplementation,
   createFileFindToolDefinition,
   createFileSearchContentImplementation,
@@ -434,6 +437,7 @@ export function createToolSystem(
   registry.register(createSystemDiagnosticsToolDefinition());
   registry.register(createFileFindToolDefinition());
   registry.register(createFileSearchContentToolDefinition());
+  registry.register(createDesktopActToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -603,6 +607,10 @@ export function createToolSystem(
   runner.registerImplementation(
     FILE_SEARCH_CONTENT_TOOL_ID,
     createFileSearchContentImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    DESKTOP_ACT_TOOL_ID,
+    createDesktopActImplementation(resolvedWorkspaceDir)
   );
 
   if (options.tasks) {

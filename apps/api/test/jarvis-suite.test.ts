@@ -11,6 +11,7 @@ import { createSystemControlImplementation } from '../src/tools/app-tools.js';
 import {
   createClipboardReadImplementation,
   createClipboardWriteImplementation,
+  createDesktopActImplementation,
   createFileFindImplementation,
   createFileSearchContentImplementation,
   createMacroRunImplementation,
@@ -178,5 +179,23 @@ describe('Chained Commands, Auto-Memory & Workspace RAG', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe('Autonomous AI Cursor (desktop.act)', () => {
+  it('supports simulated desktop cursor/keyboard actions safely in test mode', async () => {
+    const impl = createDesktopActImplementation();
+    const res = await impl({ action: 'click', x: 200, y: 300 });
+    expect(res['success']).toBe(true);
+    expect(res['simulated']).toBe(true);
+
+    const scrollFast = matchFastPathProposal('scroll down');
+    expect(scrollFast?.toolId).toBe('desktop.act');
+    expect(scrollFast?.arguments).toEqual({ action: 'scroll', amount: -400 });
+
+    const clickFast = matchFastPathProposal('click on the Approvals button');
+    expect(clickFast?.toolId).toBe('desktop.act');
+    expect(clickFast?.arguments).toEqual({ action: 'visual_click', target: 'approvals' });
   });
 });

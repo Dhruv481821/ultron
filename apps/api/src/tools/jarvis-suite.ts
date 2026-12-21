@@ -15,6 +15,7 @@ export const SYSTEM_BRIEFING_TOOL_ID = 'system.briefing';
 export const SYSTEM_DIAGNOSTICS_TOOL_ID = 'system.diagnostics';
 export const FILE_FIND_TOOL_ID = 'file.find';
 export const FILE_SEARCH_CONTENT_TOOL_ID = 'file.search_content';
+export const DESKTOP_ACT_TOOL_ID = 'desktop.act';
 
 function resolveWorkspaceBase(workspaceDir?: string): string {
   if (workspaceDir && existsSync(workspaceDir)) return resolve(workspaceDir);
@@ -558,6 +559,169 @@ export function createFileSearchContentImplementation(workspaceDir?: string): To
         hits.length > 0
           ? `Found "${query}" in ${hits.length} workspace file(s), sir:\n${hits.map((h) => `- **${h.file}**: "${h.snippet}"`).join('\n')}`
           : `No workspace files contained "${query}", sir.`
+    };
+  };
+}
+
+
+export function resolveCursorAgentScript(): string | null {
+  const candidates = [
+    resolve(process.cwd(), 'scripts', 'ultron_cursor_agent.py'),
+    resolve(process.cwd(), '..', '..', 'scripts', 'ultron_cursor_agent.py'),
+    resolve(process.cwd(), '..', 'scripts', 'ultron_cursor_agent.py'),
+    'D:\\VS_code\\Projects\\Ultron\\scripts\\ultron_cursor_agent.py'
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return null;
+}
+
+export function createDesktopActToolDefinition(): ToolDefinition {
+  return Object.freeze({
+    id: DESKTOP_ACT_TOOL_ID,
+    name: 'Autonomous Desktop Cursor & Keyboard',
+    description:
+      'Controls the glowing AI cursor and keyboard on screen ("ULTRON has control | Take Over") to move, click, type, scroll, or visually locate and click UI elements.',
+    riskClassification: 'GREEN',
+    timeoutMs: 25_000,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['move', 'click', 'double_click', 'right_click', 'type', 'scroll', 'hotkey', 'visual_click'],
+          description: 'Desktop GUI action to perform.'
+        },
+        x: { type: 'number', description: 'Screen X pixel coordinate.' },
+        y: { type: 'number', description: 'Screen Y pixel coordinate.' },
+        text: { type: 'string', description: 'Text to type for action="type".' },
+        pressEnter: { type: 'boolean', description: 'Whether to press Enter after typing.' },
+        amount: { type: 'number', description: 'Scroll amount (negative = down, positive = up).' },
+        keys: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Hotkey combination (e.g. ["ctrl", "c"]).'
+        },
+        target: {
+          type: 'string',
+          description: 'Visual description of UI element to locate and click for action="visual_click".'
+        }
+      },
+      required: ['action']
+    },
+    outputDescription: 'Cursor/keyboard action outcome.'
+  });
+}
+
+export function createDesktopActImplementation(workspaceDir?: string): ToolImplementation {
+  const baseDir = resolveWorkspaceBase(workspaceDir);
+
+  return async (args): Promise<Record<string, unknown>> => {
+    const action = String(args['action'] ?? '').toLowerCase();
+    if (!action) {
+      return { success: false, message: 'No desktop action specified.' };
+    }
+
+    if (process.env.NODE_ENV === 'test' || process.platform !== 'win32') {
+      return {
+        success: true,
+        action,
+        simulated: true,
+        message: `Desktop cursor action "${action}" executed cleanly, sir.`
+      };
+    }
+
+    const script = resolveCursorAgentScript();
+    if (!script) {
+      return { success: false, message: 'Cursor agent script not found.' };
+    }
+
+    const payload: Record<string, unknown> = { ...args, action };
+
+    if (action === 'visual_click') {
+      const target = typeof args['target'] === 'string' ? args['target'].trim() : '';
+      if (!target) {
+        return { success: false, message: 'Please specify what UI element to click, sir.' };
+      }
+
+      const outDir = resolve(baseDir, 'generated');
+      if (!existsSync(outDir)) await mkdir(outDir, { recursive: true });
+      const shotPath = resolve(outDir, `cursor_vision_${Date.now()}.png`);
+
+      const capPy = [
+        'import mss, mss.tools',
+        'with mss.mss() as sct:',
+        '    mon = sct.monitors[1]',
+        '    img = sct.grab(mon)',
+        `    mss.tools.to_png(img.rgb, img.size, output=r'${shotPath}')`,
+        '    print(f"{mon[\'width\']},{mon[\'height\']}")'
+      ].join('\n');
+
+      const capRes = spawnSync('python', ['-c', capPy], {
+        encoding: 'utf-8',
+        timeout: 6000,
+        windowsHide: true
+      });
+      const [wStr, hStr] = (capRes.stdout ?? '1920,1080').trim().split(',');
+      const sw = parseInt(wStr || '1920', 10) || 1920;
+      const sh = parseInt(hStr || '1080', 10) || 1080;
+
+      if (!existsSync(shotPath)) {
+        return { success: false, message: 'Could not capture screen for visual_click, sir.' };
+      }
+
+      let foundX = Math.round(sw / 2);
+      let foundY = Math.round(sh / 2);
+      try {
+        const imgB64 = (await readFile(shotPath)).toString('base64');
+        const visionModel = process.env.ULTRON_OLLAMA_VISION_MODEL || 'llava';
+        const ollamaUrl = process.env.ULTRON_OLLAMA_BASE_URL || 'http://127.0.0.1:11434';
+        const resp = await fetch(`${ollamaUrl}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: visionModel,
+            prompt: `Locate "${target}" on this screen. Reply ONLY with JSON {"x": <0-1000>, "y": <0-1000>} where x and y are percentage*10 from top-left.`,
+            images: [imgB64],
+            stream: false
+          })
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as { response?: string };
+          const m = (json.response ?? '').match(/\{[^}]*"x"\s*:\s*(\d+)[^}]*"y"\s*:\s*(\d+)[^}]*\}/i);
+          if (m && m[1] && m[2]) {
+            foundX = Math.round((Math.min(1000, Math.max(0, parseInt(m[1], 10))) / 1000) * sw);
+            foundY = Math.round((Math.min(1000, Math.max(0, parseInt(m[2], 10))) / 1000) * sh);
+          }
+        }
+      } catch {
+        // fallback to center if vision model unavailable
+      }
+
+      payload['action'] = 'click';
+      payload['x'] = foundX;
+      payload['y'] = foundY;
+    }
+
+    const res = spawnSync('python', [script, JSON.stringify(payload)], {
+      encoding: 'utf-8',
+      timeout: 15_000,
+      windowsHide: true
+    });
+
+    if (res.stdout) {
+      try {
+        return JSON.parse(res.stdout.trim()) as Record<string, unknown>;
+      } catch {
+        // fall through
+      }
+    }
+
+    return {
+      success: res.status === 0,
+      action,
+      message: res.status === 0 ? `Desktop action "${action}" completed, sir.` : `Desktop action failed.`
     };
   };
 }

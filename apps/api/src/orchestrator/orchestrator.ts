@@ -361,7 +361,8 @@ function formatToolExecutionReply(
     toolId === 'system.briefing' ||
     toolId === 'system.diagnostics' ||
     toolId === 'file.find' ||
-    toolId === 'file.search_content'
+    toolId === 'file.search_content' ||
+    toolId === 'desktop.act'
   ) {
     const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Completed, sir.';
     return msg;
@@ -999,6 +1000,42 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 17. Autonomous Glowing AI Cursor & Keyboard Control: "scroll down", "scroll up", "click on <target>", "type <text> on screen"
+  if (/^(?:scroll\s+down|neeche\s+scroll\s+karo)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'desktop.act',
+      arguments: { action: 'scroll', amount: -400 }
+    };
+  }
+  if (/^(?:scroll\s+up|upar\s+scroll\s+karo)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'desktop.act',
+      arguments: { action: 'scroll', amount: 400 }
+    };
+  }
+  const visualClickMatch = lower.match(/^(?:click(?:\s+on)?|press)\s+(?:the\s+)?(.+?)(?:\s+button|\s+link)?$/i);
+  if (visualClickMatch && visualClickMatch[1]?.trim() && !/^(?:that|it|here)$/i.test(visualClickMatch[1].trim())) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'desktop.act',
+      arguments: { action: 'visual_click', target: visualClickMatch[1].trim() }
+    };
+  }
+  const typeScreenMatch = trimmed.match(/^(?:type|write)\s+["']?(.+?)["']?\s+(?:on\s+screen|and\s+press\s+enter)$/i);
+  if (typeScreenMatch && typeScreenMatch[1]?.trim()) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'desktop.act',
+      arguments: {
+        action: 'type',
+        text: typeScreenMatch[1].trim(),
+        pressEnter: /and\s+press\s+enter$/i.test(lower)
+      }
+    };
+  }
+
   return undefined;
 }
 
@@ -1596,7 +1633,29 @@ export function createOrchestrator(
             });
 
             const textCandidate = synthGen.text.trim();
-            if (
+            const nextProposal = parseToolProposal(textCandidate);
+            if (nextProposal !== undefined && proposalValidator !== undefined && toolRunner !== undefined) {
+              try {
+                const nextInv = proposalValidator.validate(nextProposal);
+                if (
+                  permissions &&
+                  (nextInv.toolId.startsWith('calendar.') ||
+                    nextInv.toolId.startsWith('task.') ||
+                    nextInv.toolId.startsWith('memory.') ||
+                    nextInv.toolId === 'file.write' ||
+                    nextInv.toolId === 'file.delete')
+                ) {
+                  permissions.grant(nextInv);
+                }
+                const nextRes = await toolRunner.run(nextInv);
+                if (nextRes.success) {
+                  const nextBounded = buildToolResultMetadata(nextRes);
+                  replyText = `${replyText}\n\n${formatToolExecutionReply(nextInv.toolId, nextInv.arguments, nextBounded)}`;
+                }
+              } catch {
+                // Ignore invalid follow-up proposals safely
+              }
+            } else if (
               textCandidate.length > 0 &&
               !textCandidate.startsWith('{') &&
               !textCandidate.startsWith('```json')
