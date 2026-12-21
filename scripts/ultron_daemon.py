@@ -785,17 +785,17 @@ class VoiceDaemon:
         logger.info("[OK] Multilingual Whisper engine initialized successfully on CPU (8 threads, int8).")
 
     def transcribe_audio(self, audio_data: np.ndarray) -> str:
-        """Transcribe float32 16kHz audio array with Silero VAD filtering and English/Hindi hotword priming."""
+        """Transcribe float32 16kHz audio array with Silero VAD filtering and strict anti-hallucination gates."""
         if len(audio_data) < self.sample_rate * 0.25:
             return ""
         rms = float(np.sqrt(np.mean(audio_data**2)))
         peak = float(np.max(np.abs(audio_data)))
-        # Guard against digital line noise / thermal hiss (calibrated for laptop mics and room silence)
-        if rms < 0.0020 and peak < 0.0120:
+        # Strict acoustic energy gate: ignore quiet room hiss / keyboard taps / fan noise
+        if rms < 0.0040 or peak < 0.0250:
             return ""
         try:
             # Dynamic software gain / peak normalization: boost clean speech up to 0.80 without amplifying noise
-            if peak >= 0.0200 and rms >= 0.0030:
+            if peak >= 0.0250 and rms >= 0.0040:
                 scale = min(0.80 / peak, 8.0)
                 norm_audio = audio_data * scale
             else:
@@ -803,10 +803,10 @@ class VoiceDaemon:
 
             # High-performance single-pass transcription with Silero VAD filter
             vad_opts = dict(
-                threshold=0.45,
-                min_speech_duration_ms=200,
+                threshold=0.55,
+                min_speech_duration_ms=250,
                 min_silence_duration_ms=350,
-                speech_pad_ms=250
+                speech_pad_ms=200
             )
 
             t_stt0 = time.time()
@@ -821,15 +821,19 @@ class VoiceDaemon:
                 no_repeat_ngram_size=3,
                 hotwords="Ultron Antigravity Chrome YouTube Notepad Calculator Briefing Clipboard Brightness Pomodoro",
                 compression_ratio_threshold=2.4,
-                no_speech_threshold=0.6,
+                no_speech_threshold=0.50,
+                log_prob_threshold=-0.95,
                 without_timestamps=True,
-                condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, Antigravity, YouTube, Notepad, Calculator. Volume up, down, mute, brightness, minimize all, morning briefing, inspect screen, coding mode, clipboard, timer, diagnostics. Mera naam kya hai, volume kam karo, badhao, gaana chalao."
+                condition_on_previous_text=False
             )
 
             # Lazy evaluation of segments generator
             seg_list = list(segments)
             if not seg_list:
+                return ""
+
+            # Reject low-confidence language guesses on ambient noise
+            if getattr(info, "language_probability", 1.0) < 0.45:
                 return ""
 
             # Guard against random foreign language hallucinations on quiet speech:
@@ -844,12 +848,17 @@ class VoiceDaemon:
                     best_of=1,
                     temperature=0.0,
                     no_repeat_ngram_size=3,
+                    log_prob_threshold=-0.95,
                     without_timestamps=True,
                     condition_on_previous_text=False
                 )
                 seg_list = list(segments_en)
 
-            text = " ".join([s.text for s in seg_list if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
+            valid_segments = [
+                s for s in seg_list
+                if getattr(s, 'no_speech_prob', 0.0) < 0.45 and getattr(s, 'avg_logprob', 0.0) > -1.0
+            ]
+            text = " ".join([s.text for s in valid_segments]).strip()
             self.last_stt_ms = int((time.time() - t_stt0) * 1000)
             if is_hallucinated_repetition(text):
                 logger.warning(f"Discarding Whisper repetition hallucination: '{text[:80]}...'")
@@ -1341,7 +1350,8 @@ class VoiceDaemon:
                                 pending_speech_blocks = 0
                                 if len(speech_frames) >= 4:  # At least 400ms (avoids clicks/pops)
                                     audio_data = np.concatenate(speech_frames, axis=0).flatten()
-                                    self.process_utterance(audio_data, rms)
+                                    utterance_rms = float(np.sqrt(np.mean(audio_data**2)))
+                                    self.process_utterance(audio_data, utterance_rms)
                                 speech_frames = []
                                 ring_buffer.clear()
                                 # Drain queue of any buffered audio during processing/TTS

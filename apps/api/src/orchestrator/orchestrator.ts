@@ -1240,6 +1240,21 @@ export function createOrchestrator(
           };
         }
 
+        // INTENT GUARD: Prevent hallucinated system.control actions when user did not request system control
+        if (toolProposal.toolId === 'system.control') {
+          const isSystemControlIntent =
+            /\b(volume|sound|audio|awaz|aawaz|voice|mute|unmute|louder|quieter|kam|badha|tez|dheemi|lock|battery|charge|brightness|minimize|play|pause|next|prev|previous|wifi|wi-fi|internet|network|switch|focus)\b/i.test(
+              lowerInput
+            );
+          if (!isSystemControlIntent) {
+            return {
+              reply: 'Standing by, sir. How may I assist you?',
+              model: modelName,
+              outcome: 'text'
+            };
+          }
+        }
+
         // INTENT GUARD: Prevent hallucinated calendar actions when user did not mention calendar or meetings
         if (toolProposal.toolId.startsWith('calendar.')) {
           const isCalendarIntent =
