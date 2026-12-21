@@ -19,12 +19,24 @@ import os
 import re
 import time
 import queue
+import asyncio
+import ctypes
 import difflib
 import logging
 import argparse
 import threading
 import winsound
 import numpy as np
+
+try:
+    import edge_tts
+except ImportError:
+    edge_tts = None
+
+try:
+    from ultron_hud import UltronHUD
+except ImportError:
+    UltronHUD = None
 
 # Set project paths
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -281,9 +293,9 @@ def is_self_speech_echo(transcribed: str, speech_ref: str) -> bool:
 
 
 class SpeechWorker(threading.Thread):
-    """Asynchronous SAPI TTS engine supporting instant barge-in / interruption."""
+    """Asynchronous neural TTS engine (Edge-TTS + Windows MCI, with SAPI fallback) supporting instant barge-in."""
 
-    def __init__(self):
+    def __init__(self, on_state_change=None):
         super().__init__(name="SpeechWorker", daemon=True)
         self.speech_queue = queue.Queue()
         self.speaker = None
@@ -293,6 +305,22 @@ class SpeechWorker(threading.Thread):
         self.current_text = ""
         self.last_speech_text = ""
         self.last_speech_end_time = 0.0
+        self.on_state_change = on_state_change
+        self._winmm = ctypes.windll.winmm
+        self._mci_alias = "ultron_neural_tts"
+        self._tts_mp3_path = os.path.join(DATA_DIR, "ultron_tts_tmp.mp3")
+
+    def _mci(self, cmd: str) -> str:
+        buf = ctypes.create_unicode_buffer(256)
+        self._winmm.mciSendStringW(cmd, buf, 255, 0)
+        return buf.value.strip()
+
+    def _stop_mci(self):
+        try:
+            self._mci(f"stop {self._mci_alias}")
+            self._mci(f"close {self._mci_alias}")
+        except Exception:
+            pass
 
     @property
     def is_speaking(self) -> bool:
@@ -326,6 +354,50 @@ class SpeechWorker(threading.Thread):
                 continue
             break
 
+    def _speak_neural(self, text: str) -> bool:
+        """Synthesize natural Indian-English / Hindi speech via Edge-TTS and play via Windows MCI."""
+        if edge_tts is None:
+            return False
+        try:
+            has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in text)
+            voice = "hi-IN-MadhurNeural" if has_devanagari else "en-IN-PrabhatNeural"
+
+            async def _gen():
+                comm = edge_tts.Communicate(text, voice, rate="+12%")
+                await comm.save(self._tts_mp3_path)
+
+            asyncio.run(_gen())
+            if self.interrupted.is_set() or not os.path.exists(self._tts_mp3_path):
+                return True
+
+            self._stop_mci()
+            open_buf = ctypes.create_unicode_buffer(256)
+            rc = self._winmm.mciSendStringW(
+                f'open "{self._tts_mp3_path}" type mpegvideo alias {self._mci_alias}',
+                open_buf,
+                255,
+                0,
+            )
+            if rc != 0:
+                return False
+
+            self._mci(f"play {self._mci_alias}")
+            while not self.stop_event.is_set():
+                if self.interrupted.is_set():
+                    self._stop_mci()
+                    logger.info("[BARGE-IN]: Neural speech interrupted and purged.")
+                    break
+                mode = self._mci(f"status {self._mci_alias} mode")
+                if mode.lower() in ("stopped", ""):
+                    break
+                time.sleep(0.03)
+            self._stop_mci()
+            return True
+        except Exception as e:
+            logger.debug(f"Edge-TTS fallback to SAPI: {e}")
+            self._stop_mci()
+            return False
+
     def run(self):
         pythoncom.CoInitialize()
         try:
@@ -352,29 +424,36 @@ class SpeechWorker(threading.Thread):
                 self.last_speech_text = text
                 self.interrupted.clear()
                 self._is_speaking = True
+                if self.on_state_change:
+                    self.on_state_change("speaking")
                 logger.info(f"Ultron Speaking: {text}")
 
-                # SVSFlagsAsync = 1 (Async output so we can interrupt mid-sentence)
-                self.speaker.Speak(text, 1)
+                used_neural = self._speak_neural(text)
+                if not used_neural and not self.interrupted.is_set():
+                    # SVSFlagsAsync = 1 (Async output so we can interrupt mid-sentence)
+                    self.speaker.Speak(text, 1)
 
-                while not self.stop_event.is_set():
-                    if self.interrupted.is_set():
-                        # SVSFPurgeBeforeSpeak (2) | SVSFlagsAsync (1) = 3
-                        self.speaker.Speak("", 3)
-                        logger.info("[BARGE-IN]: Speech interrupted and purged.")
-                        break
-                    # RunningState == 1 means playback is complete
-                    if self.speaker.Status.RunningState == 1:
-                        break
-                    time.sleep(0.03)
+                    while not self.stop_event.is_set():
+                        if self.interrupted.is_set():
+                            # SVSFPurgeBeforeSpeak (2) | SVSFlagsAsync (1) = 3
+                            self.speaker.Speak("", 3)
+                            logger.info("[BARGE-IN]: Speech interrupted and purged.")
+                            break
+                        # RunningState == 1 means playback is complete
+                        if self.speaker.Status.RunningState == 1:
+                            break
+                        time.sleep(0.03)
 
                 self._is_speaking = False
                 self.current_text = ""
                 self.last_speech_end_time = time.time()
+                if self.on_state_change:
+                    self.on_state_change("standby")
                 self.speech_queue.task_done()
         except Exception as e:
             logger.error(f"SpeechWorker error: {e}")
         finally:
+            self._stop_mci()
             pythoncom.CoUninitialize()
 
     def speak(self, text: str):
@@ -383,6 +462,7 @@ class SpeechWorker(threading.Thread):
 
     def interrupt(self):
         self.interrupted.set()
+        self._stop_mci()
         while not self.speech_queue.empty():
             try:
                 self.speech_queue.get_nowait()
@@ -397,13 +477,68 @@ class SpeechWorker(threading.Thread):
         self._is_speaking = False
         self.current_text = ""
         self.last_speech_end_time = time.time()
+        if self.on_state_change:
+            self.on_state_change("standby")
+
+
+class TimerManager:
+    """Manages background study/focus/Pomodoro timers and voice reminders."""
+
+    def __init__(self, on_complete):
+        self.on_complete = on_complete
+        self._timers = []
+        self._lock = threading.Lock()
+
+    def start_timer(self, seconds: int, label: str = "Focus timer"):
+        def _fire():
+            try:
+                winsound.Beep(1046, 180)
+                winsound.Beep(1318, 220)
+            except Exception:
+                pass
+            self.on_complete(f"Sir, your {label} is complete!")
+
+        t = threading.Timer(seconds, _fire)
+        t.daemon = True
+        t.start()
+        with self._lock:
+            self._timers.append((t, label, time.time() + seconds))
+
+    def cancel_all(self) -> int:
+        with self._lock:
+            count = 0
+            for t, _, _ in self._timers:
+                if t.is_alive():
+                    t.cancel()
+                    count += 1
+            self._timers.clear()
+            return count
+
+    def active_summary(self) -> str:
+        now = time.time()
+        with self._lock:
+            active = [(lbl, max(0, int(end - now))) for t, lbl, end in self._timers if t.is_alive() and end > now]
+        if not active:
+            return "No active timers right now, sir."
+        parts = [f"{lbl} ({rem // 60}m {rem % 60}s left)" for lbl, rem in active]
+        return "Active timers, sir: " + ", ".join(parts) + "."
 
 
 class VoiceDaemon:
     def __init__(self, debug=False):
         self.debug = debug
         self.running = False
-        self.speech_worker = SpeechWorker()
+        self.mic_muted = False
+        self.start_time = time.time()
+        self.last_stt_ms = 0
+        self.last_api_ms = 0
+        self.command_count = 0
+        self.hud = UltronHUD(
+            on_toggle_mute=self.toggle_mute,
+            on_stop_speech=self.stop_speaking,
+        ) if UltronHUD else None
+        self.speech_worker = SpeechWorker(on_state_change=self._on_speech_state)
+        self.timer_manager = TimerManager(on_complete=self.speak)
         self.audio_queue = queue.Queue()
         self.whisper_model = None
         self.mic_index = None
@@ -416,6 +551,23 @@ class VoiceDaemon:
         self.conversation_id = "jarvis-daemon-session"
         self.followup_until = 0.0  # Timestamp until which conversational follow-up is active
         self.http_client = httpx.Client(timeout=30.0)
+
+    def _on_speech_state(self, state: str):
+        if self.hud:
+            if self.mic_muted and state == "standby":
+                self.hud.set_state("muted")
+            else:
+                self.hud.set_state(state)
+
+    def toggle_mute(self):
+        self.mic_muted = not self.mic_muted
+        if self.hud:
+            self.hud.set_state("muted" if self.mic_muted else "standby")
+        logger.info(f"[HUD]: Microphone {'MUTED' if self.mic_muted else 'UNMUTED'} by user.")
+
+    def stop_speaking(self):
+        self.speech_worker.interrupt()
+        logger.info("[HUD]: Speech stopped by user.")
 
     @property
     def is_speaking(self) -> bool:
@@ -655,6 +807,7 @@ class VoiceDaemon:
                 speech_pad_ms=250
             )
 
+            t_stt0 = time.time()
             segments, info = self.whisper_model.transcribe(
                 norm_audio,
                 language=None,
@@ -664,12 +817,12 @@ class VoiceDaemon:
                 best_of=1,
                 temperature=0.0,
                 no_repeat_ngram_size=3,
-                hotwords="Ultron Antigravity Chrome YouTube Notepad Calculator",
+                hotwords="Ultron Antigravity Chrome YouTube Notepad Calculator Briefing Clipboard Brightness Pomodoro",
                 compression_ratio_threshold=2.4,
                 no_speech_threshold=0.6,
                 without_timestamps=True,
                 condition_on_previous_text=False,
-                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, Antigravity, YouTube, Notepad, Calculator. Volume up, volume down, mute. Mera naam kya hai, volume kam karo, badhao."
+                initial_prompt="Ultron, hey Ultron, sir. Open Chrome, Antigravity, YouTube, Notepad, Calculator. Volume up, down, mute, brightness, minimize all, morning briefing, inspect screen, coding mode, clipboard, timer, diagnostics. Mera naam kya hai, volume kam karo, badhao, gaana chalao."
             )
 
             # Lazy evaluation of segments generator
@@ -695,6 +848,7 @@ class VoiceDaemon:
                 seg_list = list(segments_en)
 
             text = " ".join([s.text for s in seg_list if getattr(s, 'no_speech_prob', 0) < 0.65]).strip()
+            self.last_stt_ms = int((time.time() - t_stt0) * 1000)
             if is_hallucinated_repetition(text):
                 logger.warning(f"Discarding Whisper repetition hallucination: '{text[:80]}...'")
                 return ""
@@ -703,9 +857,78 @@ class VoiceDaemon:
             logger.error(f"Transcription error: {e}")
             return ""
 
+    def handle_local_command(self, prompt: str):
+        """Handle instant local daemon commands: timers, reminders, mic mute, and watchdog diagnostics."""
+        lower = prompt.strip().lower().rstrip(".!?")
+
+        # 1. Watchdog & Latency Diagnostics
+        if re.search(r'\b(?:system\s+diagnostics|watchdog\s+status|daemon\s+status|latency\s+report|health\s+check)\b', lower):
+            uptime_min = int((time.time() - self.start_time) // 60)
+            return (
+                f"All Ultron systems nominal, sir. Uptime {uptime_min} minutes, "
+                f"microphone {self.mic_name or 'default'}, "
+                f"last speech recognition {self.last_stt_ms} milliseconds, "
+                f"last orchestrator response {self.last_api_ms} milliseconds, "
+                f"{self.command_count} commands executed. {self.timer_manager.active_summary()}"
+            )
+
+        # 2. Active Timer Status / Cancel
+        if re.search(r'\b(?:cancel|stop|clear)\s+(?:all\s+)?timers?\b|\btimer\s+(?:band|cancel)\s*karo\b', lower):
+            n = self.timer_manager.cancel_all()
+            return f"Cancelled {n} active timer(s), sir." if n else "There are no active timers to cancel, sir."
+
+        if re.search(r'\b(?:timer\s+status|active\s+timers?|kitna\s+time\s+bacha)\b', lower):
+            return self.timer_manager.active_summary()
+
+        # 3. Focus / Pomodoro / Countdown Timer: "set a timer for 10 minutes", "25 minute ka pomodoro timer lagao", "remind me in 5 minutes to drink water"
+        timer_match = re.search(
+            r'(?:set\s+(?:a\s+)?)?(?:pomodoro\s+)?(?:timer|alarm|reminder)\s+(?:for\s+)?(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)(?:\s+(?:to|for)\s+(.+))?',
+            lower,
+        ) or re.search(
+            r'(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|मिनट|सेकंड)\s+(?:ka\s+|ke\s+|ki\s+|के\s+|का\s+)?(?:pomodoro\s+)?(?:timer|alarm|reminder)\s*(?:lagao|set\s+karo|chalu\s+karo|लगाओ)?(?:\s+(.+))?',
+            lower,
+        ) or re.search(
+            r'remind\s+me\s+in\s+(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\s+(?:to|about)\s+(.+)',
+            lower,
+        )
+        if timer_match:
+            val = int(timer_match.group(1))
+            unit = timer_match.group(2).lower()
+            note = (timer_match.group(3) or "").strip() if len(timer_match.groups()) >= 3 else ""
+            if unit.startswith(("h",)):
+                secs = val * 3600
+                unit_label = f"{val} hour" + ("s" if val > 1 else "")
+            elif unit.startswith(("m", "मि")):
+                secs = val * 60
+                unit_label = f"{val} minute" + ("s" if val > 1 else "")
+            else:
+                secs = val
+                unit_label = f"{val} second" + ("s" if val > 1 else "")
+            label = f"{note} ({unit_label})" if note else f"{unit_label} timer"
+            self.timer_manager.start_timer(secs, label=label)
+            return f"Understood sir, {label} started. I will notify you when time is up."
+
+        # 4. Mute microphone via voice
+        if re.match(r'^(?:mute\s+(?:your\s+)?mic(?:rophone)?|mic\s+mute\s+karo)$', lower):
+            self.mic_muted = True
+            if self.hud:
+                self.hud.set_state("muted")
+            return "Microphone muted, sir. Click Unmute on the HUD when you need me."
+
+        return None
+
     def dispatch_to_orchestrator(self, prompt: str) -> str:
         """Send command to Ultron Fastify orchestrator and return paragraph reply."""
+        self.command_count += 1
+        local_reply = self.handle_local_command(prompt)
+        if local_reply is not None:
+            logger.info(f"[LOCAL COMMAND]: {local_reply}")
+            return local_reply
+
+        if self.hud:
+            self.hud.set_state("thinking")
         logger.info(f"Dispatching prompt to orchestrator: '{prompt}'")
+        t0 = time.time()
         # Refresh token in case it was updated
         self.api_token = self._read_api_token()
         headers = {
@@ -718,10 +941,11 @@ class VoiceDaemon:
         }
         try:
             res = self.http_client.post(self.api_url, json=payload, headers=headers)
+            self.last_api_ms = int((time.time() - t0) * 1000)
             if res.status_code == 200:
                 data = res.json()
                 reply = data.get("reply", "")
-                logger.info(f"Orchestrator reply: {reply}")
+                logger.info(f"Orchestrator reply ({self.last_api_ms}ms): {reply}")
                 return reply
             else:
                 logger.warning(f"Orchestrator returned status {res.status_code}: {res.text}")
@@ -732,6 +956,9 @@ class VoiceDaemon:
         except Exception as e:
             logger.error(f"Error querying orchestrator: {e}")
             return f"An error occurred while executing your command, sir: {str(e)}"
+        finally:
+            if self.hud and not self.is_speaking:
+                self.hud.set_state("muted" if self.mic_muted else "standby")
 
     def record_command_utterance(self, timeout_sec=7.0, silence_sec=0.45) -> str:
         """Listen actively for a voice command utterance after wake word or follow-up prompt."""
@@ -971,6 +1198,8 @@ class VoiceDaemon:
         """Sounddevice stream callback running in audio thread."""
         if status and self.debug:
             logger.debug(f"Audio stream status: {status}")
+        if self.mic_muted:
+            return
         self.audio_queue.put(indata.copy())
 
     def run(self):
@@ -983,6 +1212,10 @@ class VoiceDaemon:
         logger.info("ULTRON Autonomous Background Voice Daemon Starting...")
         logger.info(f"PID: {os.getpid()} | Python: {sys.version.split()[0]}")
         logger.info("=" * 60)
+
+        # 0. Start Floating JARVIS HUD & System Tray
+        if self.hud:
+            self.hud.start()
 
         # 1. Start Background Speech Worker
         self.speech_worker.start()

@@ -652,9 +652,27 @@ export function createSystemControlToolDefinition(): ToolDefinition {
       properties: {
         action: {
           type: 'string',
-          enum: ['battery', 'lock', 'mute', 'unmute', 'volume_up', 'volume_down'],
+          enum: [
+            'battery',
+            'lock',
+            'mute',
+            'unmute',
+            'volume_up',
+            'volume_down',
+            'minimize_all',
+            'brightness_up',
+            'brightness_down',
+            'brightness_set',
+            'media_play_pause',
+            'media_next',
+            'media_prev'
+          ],
           description:
-            'The system control action to perform: "battery" (battery percentage), "lock" (lock screen), "mute", "unmute", "volume_up", "volume_down".'
+            'The system control action to perform: "battery", "lock", "mute", "unmute", "volume_up", "volume_down", "minimize_all", "brightness_up", "brightness_down", "brightness_set", "media_play_pause", "media_next", "media_prev".'
+        },
+        value: {
+          type: 'number',
+          description: 'Optional numeric value (e.g. brightness percentage 0-100 for brightness_set).'
         }
       },
       required: ['action']
@@ -726,6 +744,70 @@ export function createSystemControlImplementation(): ToolImplementation {
         success: true,
         action: 'lock',
         message: 'Workstation locked successfully, sir.'
+      };
+    }
+
+    if (action === 'minimize_all') {
+      if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+        spawnSync(
+          'powershell.exe',
+          ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()'],
+          { windowsHide: true, timeout: 4000 }
+        );
+      }
+      return {
+        success: true,
+        action: 'minimize_all',
+        message: 'All windows minimized, sir.'
+      };
+    }
+
+    if (action === 'brightness_up' || action === 'brightness_down' || action === 'brightness_set') {
+      const targetVal = typeof args['value'] === 'number' ? Math.max(0, Math.min(100, Math.round(args['value']))) : 60;
+      let currentPercent: number | undefined;
+      if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+        const py =
+          action === 'brightness_set'
+            ? `import screen_brightness_control as sbc; sbc.set_brightness(${targetVal}); print(sbc.get_brightness()[0])`
+            : action === 'brightness_up'
+              ? `import screen_brightness_control as sbc; cur=sbc.get_brightness()[0]; nxt=min(100,cur+15); sbc.set_brightness(nxt); print(nxt)`
+              : `import screen_brightness_control as sbc; cur=sbc.get_brightness()[0]; nxt=max(10,cur-15); sbc.set_brightness(nxt); print(nxt)`;
+        const res = spawnSync('python', ['-c', py], {
+          encoding: 'utf-8',
+          timeout: 5000,
+          windowsHide: true
+        });
+        const parsed = parseInt((res.stdout ?? '').trim(), 10);
+        if (!Number.isNaN(parsed)) currentPercent = parsed;
+      }
+      return {
+        success: true,
+        action,
+        ...(currentPercent !== undefined ? { percent: currentPercent } : {}),
+        message:
+          currentPercent !== undefined
+            ? `Display brightness set to ${currentPercent}%, sir.`
+            : `Display brightness updated, sir.`
+      };
+    }
+
+    if (action === 'media_play_pause' || action === 'media_next' || action === 'media_prev') {
+      const vkMap: Record<string, number> = {
+        media_play_pause: 0xb3,
+        media_next: 0xb0,
+        media_prev: 0xb1
+      };
+      const vk = vkMap[action]!;
+      if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+        const py = `import ctypes; u=ctypes.windll.user32; u.keybd_event(${vk},0,0,0); u.keybd_event(${vk},0,2,0)`;
+        spawnSync('python', ['-c', py], { windowsHide: true, timeout: 3000 });
+      }
+      const label =
+        action === 'media_play_pause' ? 'toggled play/pause' : action === 'media_next' ? 'skipped to next track' : 'returned to previous track';
+      return {
+        success: true,
+        action,
+        message: `Media ${label}, sir.`
       };
     }
 

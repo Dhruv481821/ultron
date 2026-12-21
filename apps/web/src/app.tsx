@@ -11,6 +11,7 @@ import { WorkspacePanel } from './workspace-panel.js';
 import { PlanPanel } from './plan-panel.js';
 import { IntegrationsPanel } from './integrations-panel.js';
 import { CodeStudioPanel } from './code-studio-panel.js';
+import { getBridgeConfig, saveBridgeConfig } from './remote-bridge.js';
 
 type Tab =
   | 'chat'
@@ -74,6 +75,9 @@ export function App() {
   const [notificationPermission, setNotificationPermission] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
   );
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [bridgeUrl, setBridgeUrl] = useState(() => getBridgeConfig().apiUrl);
+  const [bridgeToken, setBridgeToken] = useState(() => getBridgeConfig().apiToken);
   const prevPendingRef = useRef(0);
 
   const fetchConversations = async () => {
@@ -406,8 +410,17 @@ export function App() {
               )}
             </div>
 
-            {/* Sidebar Footer with Settings at the bottom */}
+            {/* Sidebar Footer with Settings & Remote Bridge */}
             <div className="sidebar-footer">
+              <button
+                type="button"
+                className="sidebar-footer-btn"
+                onClick={() => setBridgeOpen(true)}
+                title="Connect Vercel frontend to your local laptop Ultron server"
+              >
+                <span className="item-icon">🌐</span>
+                <span>{bridgeUrl ? 'Laptop Bridge: Linked' : 'Laptop Bridge (Vercel)'}</span>
+              </button>
               <button
                 type="button"
                 className={`sidebar-footer-btn ${activeTab === 'audit' ? 'active' : ''}`}
@@ -631,14 +644,118 @@ export function App() {
             </nav>
 
             <div className="subsystems-sidebar-footer">
+              <div className="quick-macros-bar">
+                <span className="quick-macros-label">Quick JARVIS Actions</span>
+                <div className="quick-macros-grid">
+                  <button
+                    type="button"
+                    className="quick-macro-chip"
+                    onClick={() => {
+                      setInitialPrompt('give me my morning briefing');
+                      setActiveTab('chat');
+                    }}
+                  >
+                    ☀️ Briefing
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-macro-chip"
+                    onClick={() => {
+                      setInitialPrompt('what is on my screen');
+                      setActiveTab('chat');
+                    }}
+                  >
+                    👁️ Screen
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-macro-chip"
+                    onClick={() => {
+                      setInitialPrompt('start coding mode');
+                      setActiveTab('chat');
+                    }}
+                  >
+                    💻 Coding
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-macro-chip"
+                    onClick={() => {
+                      setInitialPrompt('read clipboard');
+                      setActiveTab('chat');
+                    }}
+                  >
+                    📋 Clipboard
+                  </button>
+                </div>
+              </div>
               <div className="pipeline-status">
-                <span className="status-label">Execution Guard</span>
-                <span className="status-badge">Sandboxed & Active</span>
+                <span className="status-label">
+                  {bridgeUrl ? 'Bridge: Remote' : 'Execution Guard'}
+                </span>
+                <span className="status-badge">
+                  {bridgeUrl ? 'Vercel → Laptop' : 'Sandboxed & Active'}
+                </span>
               </div>
             </div>
           </aside>
         )}
       </div>
+
+      {bridgeOpen && (
+        <div className="ultron-modal-backdrop" onClick={() => setBridgeOpen(false)}>
+          <div className="ultron-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>🌐 Laptop Bridge (Vercel ↔ Local ULTRON)</h3>
+            <p className="ultron-modal-desc">
+              Connect this frontend (e.g. deployed on Vercel) to your laptop&apos;s local Ultron API via a secure HTTPS tunnel (Cloudflare Tunnel / Tailscale). Stored only in your browser.
+            </p>
+            <label className="ultron-modal-label">
+              Laptop Backend URL
+              <input
+                type="url"
+                className="ultron-modal-input"
+                placeholder="https://ultron-laptop.trycloudflare.com"
+                value={bridgeUrl}
+                onChange={(e) => setBridgeUrl(e.target.value)}
+              />
+            </label>
+            <label className="ultron-modal-label">
+              Local API Token (from data/api-token)
+              <input
+                type="password"
+                className="ultron-modal-input"
+                placeholder="Paste bearer token..."
+                value={bridgeToken}
+                onChange={(e) => setBridgeToken(e.target.value)}
+              />
+            </label>
+            <div className="ultron-modal-actions">
+              <button
+                type="button"
+                className="ultron-modal-btn secondary"
+                onClick={() => {
+                  setBridgeUrl('');
+                  setBridgeToken('');
+                  saveBridgeConfig({ apiUrl: '', apiToken: '' });
+                  setBridgeOpen(false);
+                }}
+              >
+                Reset Localhost
+              </button>
+              <button
+                type="button"
+                className="ultron-modal-btn primary"
+                onClick={() => {
+                  saveBridgeConfig({ apiUrl: bridgeUrl, apiToken: bridgeToken });
+                  setBridgeOpen(false);
+                }}
+              >
+                Save & Connect
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

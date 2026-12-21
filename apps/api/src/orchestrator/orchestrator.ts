@@ -336,7 +336,34 @@ function formatToolExecutionReply(
       const pct = data?.['percent'];
       return `Understood sir, volume decreased${pct !== undefined ? ` to ${pct}%` : ''}. Done.`;
     }
+    if (action === 'minimize_all') {
+      return 'Understood sir, all windows have been minimized. Done.';
+    }
+    if (action.startsWith('brightness_')) {
+      const pct = data?.['percent'];
+      return `Understood sir, display brightness updated${pct !== undefined ? ` to ${pct}%` : ''}. Done.`;
+    }
+    if (action.startsWith('media_')) {
+      const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Media playback updated, sir.';
+      return msg;
+    }
     return `Understood sir, system action **${action}** completed successfully. Done.`;
+  }
+  if (toolId === 'screen.inspect') {
+    const analysis = typeof data?.['analysis'] === 'string' ? data['analysis'] : 'Screenshot captured cleanly.';
+    const filePath = typeof data?.['filePath'] === 'string' ? data['filePath'] : '';
+    return `${analysis}${filePath ? `\n\nSaved to \`${filePath}\`.` : ''}`;
+  }
+  if (
+    toolId === 'clipboard.read' ||
+    toolId === 'clipboard.write' ||
+    toolId === 'macro.run' ||
+    toolId === 'system.briefing' ||
+    toolId === 'system.diagnostics' ||
+    toolId === 'file.find'
+  ) {
+    const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Completed, sir.';
+    return msg;
   }
   if (toolId.startsWith('browser.')) {
     const url = typeof args['url'] === 'string' ? args['url'] : 'webpage';
@@ -796,6 +823,139 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 7. Screen Vision: "what is on my screen", "screen par kya hai", "inspect screen"
+  if (
+    /^(?:what(?:'s|\s+is)\s+on\s+(?:my\s+)?screen|inspect\s+(?:my\s+)?screen|analyze\s+(?:my\s+)?screen|screen\s+(?:par|pe)\s+kya\s+hai|screen\s+dekho|स्क्रीन\s*(?:पर|पे)\s*क्या\s*है)$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'screen.inspect',
+      arguments: { question: cleanInput }
+    };
+  }
+
+  // 8. Morning / Executive Briefing
+  if (
+    /^(?:(?:give\s+me\s+)?(?:my\s+)?(?:morning|evening|daily|executive)\s+briefing|brief\s+me|aaj\s+ka\s+briefing|aaj\s+kya\s+hai)$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.briefing',
+      arguments: {}
+    };
+  }
+
+  // 9. Workspace Macros: coding mode, chill mode, focus mode
+  const macroMatch = lower.match(
+    /^(?:start|activate|enable|run|chalu\s+karo)\s+(coding|chill|focus)\s+mode(?:\s+chalu\s+karo)?$/i
+  );
+  if (macroMatch && macroMatch[1]) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'macro.run',
+      arguments: { macro: `${macroMatch[1].toLowerCase()}_mode` }
+    };
+  }
+
+  // 10. Clipboard Read: "what did I copy", "read clipboard", "clipboard me kya hai"
+  if (
+    /^(?:read\s+(?:my\s+)?clipboard|what\s+did\s+i\s+copy|what(?:'s|\s+is)\s+(?:in\s+|on\s+)?(?:my\s+)?clipboard|clipboard\s+(?:me|mein)\s+kya\s+hai)$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'clipboard.read',
+      arguments: {}
+    };
+  }
+
+  // 11. Window Minimize & Display Brightness & Media Playback Controls
+  if (/^(?:minimize\s+all(?:\s+windows)?|show\s+desktop|sab\s+minimize\s+karo)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'minimize_all' }
+    };
+  }
+
+  const brightSetMatch = lower.match(/^(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*%?(?:\s*karo)?$/i);
+  if (brightSetMatch && brightSetMatch[1]) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'brightness_set', value: parseInt(brightSetMatch[1], 10) }
+    };
+  }
+  if (/^(?:brightness\s+up|increase\s+brightness|brightness\s+badha(?:o|\s+do)?|ब्राइटनेस\s*बढ़ाओ)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'brightness_up' }
+    };
+  }
+  if (/^(?:brightness\s+down|decrease\s+brightness|lower\s+brightness|brightness\s+kam(?:\s+karo)?|ब्राइटनेस\s*कम(?:\s*करो)?)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'brightness_down' }
+    };
+  }
+
+  if (/^(?:play\s*pause|pause\s+(?:music|media|song|video)|resume\s+(?:music|media)|gaana\s+roko)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'media_play_pause' }
+    };
+  }
+  if (/^(?:next\s+(?:song|track|music)|agla\s+gaana)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'media_next' }
+    };
+  }
+  if (/^(?:previous\s+(?:song|track|music)|prev\s+(?:song|track)|pichla\s+gaana)$/i.test(lower)) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'media_prev' }
+    };
+  }
+
+  // 12. System Diagnostics / RAM / CPU Health
+  if (
+    /^(?:system\s+(?:health|diagnostics|status)|ram\s+usage|cpu\s+(?:usage|status)|memory\s+usage|laptop\s+health|system\s+kaisa\s+chal\s+raha\s+hai)$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.diagnostics',
+      arguments: {}
+    };
+  }
+
+  // 13. Find File in Workspace: "find file notes", "workspace me notes dhundho"
+  const findFileMatch =
+    lower.match(/^(?:find|search|locate)\s+(?:the\s+)?file\s+(.+)$/i) ||
+    lower.match(/^(?:workspace\s+(?:me|mein)\s+)?(.+?)\s+(?:file\s+)?(?:dhundho|search\s+karo|find\s+karo)$/i);
+  if (findFileMatch && findFileMatch[1]?.trim()) {
+    const q = findFileMatch[1].trim().replace(/^["']|["']$/g, '');
+    if (q.length >= 2 && !/^(?:chrome|youtube|weather|song|music)$/i.test(q)) {
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'file.find',
+        arguments: { query: q }
+      };
+    }
+  }
+
   return undefined;
 }
 
@@ -962,10 +1122,10 @@ export function createOrchestrator(
         };
       }
 
-      // Greeting or wake-word presence check (e.g. "Ultron", "Hey Ultron", "Ultron are you there", "are you listening")
+      // Greeting or wake-word presence check (e.g. "Ultron", "Hey Ultron", "Namaste Ultron", "Kaise ho Ultron")
       if (
-        /^(?:hey|hi|hello|yo)?\s*ultron\s*[.?!]*$/i.test(lowerInput) ||
-        /^(?:are\s+you\s+there\s+ultron|ultron\s+are\s+you\s+there|are\s+you\s+listening|are\s+you\s+there|hello\s+ultron|hey\s+there)\??$/i.test(
+        /^(?:hey|hi|hello|yo|namaste|नमस्ते)?\s*ultron\s*[.?!]*$/i.test(lowerInput) ||
+        /^(?:are\s+you\s+there\s+ultron|ultron\s+are\s+you\s+there|are\s+you\s+listening|are\s+you\s+there|hello\s+ultron|hey\s+there|namaste\s+ultron|kaise\s+ho(?:\s+ultron)?|good\s+(?:morning|afternoon|evening)(?:\s+ultron)?)\??$/i.test(
           lowerInput
         )
       ) {

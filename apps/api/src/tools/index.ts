@@ -146,6 +146,29 @@ import {
   createCrmClientUpdateToolImplementation
 } from './crm.js';
 import type { TaskRepository } from '../tasks.js';
+import {
+  CLIPBOARD_READ_TOOL_ID,
+  CLIPBOARD_WRITE_TOOL_ID,
+  FILE_FIND_TOOL_ID,
+  MACRO_RUN_TOOL_ID,
+  SCREEN_INSPECT_TOOL_ID,
+  SYSTEM_BRIEFING_TOOL_ID,
+  SYSTEM_DIAGNOSTICS_TOOL_ID,
+  createClipboardReadImplementation,
+  createClipboardReadToolDefinition,
+  createClipboardWriteImplementation,
+  createClipboardWriteToolDefinition,
+  createFileFindImplementation,
+  createFileFindToolDefinition,
+  createMacroRunImplementation,
+  createMacroRunToolDefinition,
+  createScreenInspectImplementation,
+  createScreenInspectToolDefinition,
+  createSystemBriefingImplementation,
+  createSystemBriefingToolDefinition,
+  createSystemDiagnosticsImplementation,
+  createSystemDiagnosticsToolDefinition
+} from './jarvis-suite.js';
 import { createPendingInvocationStore, type PendingInvocationStore } from './pending-store.js';
 import { createPolicyGateway, type PolicyGateway } from './policy.js';
 import { createProposalValidator, type ProposalValidator } from './proposal.js';
@@ -400,6 +423,13 @@ export function createToolSystem(
   registry.register(createWebSearchToolDefinition());
   registry.register(createMediaGenerateImageToolDefinition());
   registry.register(createMediaGenerateVideoToolDefinition());
+  registry.register(createScreenInspectToolDefinition());
+  registry.register(createClipboardReadToolDefinition());
+  registry.register(createClipboardWriteToolDefinition());
+  registry.register(createMacroRunToolDefinition());
+  registry.register(createSystemBriefingToolDefinition());
+  registry.register(createSystemDiagnosticsToolDefinition());
+  registry.register(createFileFindToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -546,6 +576,25 @@ export function createToolSystem(
   runner.registerImplementation(
     MEDIA_GENERATE_VIDEO_TOOL_ID,
     createMediaGenerateVideoImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    SCREEN_INSPECT_TOOL_ID,
+    createScreenInspectImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(CLIPBOARD_READ_TOOL_ID, createClipboardReadImplementation());
+  runner.registerImplementation(CLIPBOARD_WRITE_TOOL_ID, createClipboardWriteImplementation());
+  runner.registerImplementation(MACRO_RUN_TOOL_ID, createMacroRunImplementation());
+  runner.registerImplementation(
+    SYSTEM_BRIEFING_TOOL_ID,
+    createSystemBriefingImplementation(options.tasks)
+  );
+  runner.registerImplementation(
+    SYSTEM_DIAGNOSTICS_TOOL_ID,
+    createSystemDiagnosticsImplementation()
+  );
+  runner.registerImplementation(
+    FILE_FIND_TOOL_ID,
+    createFileFindImplementation(resolvedWorkspaceDir)
   );
 
   if (options.tasks) {
