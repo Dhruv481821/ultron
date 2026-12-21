@@ -343,8 +343,8 @@ function formatToolExecutionReply(
       const pct = data?.['percent'];
       return `Understood sir, display brightness updated${pct !== undefined ? ` to ${pct}%` : ''}. Done.`;
     }
-    if (action.startsWith('media_')) {
-      const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Media playback updated, sir.';
+    if (action.startsWith('media_') || action === 'focus_app' || action === 'network') {
+      const msg = typeof data?.['message'] === 'string' ? data['message'] : 'System action completed, sir.';
       return msg;
     }
     return `Understood sir, system action **${action}** completed successfully. Done.`;
@@ -451,9 +451,9 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 0b2. System Time & Date: "what time is it", "what is the time", "current time", "time kya hua hai"
+  // 0b2. System Time & Date: "what time is it", "what is the time", "current time", "time kya hua hai", "kitne baje hain"
   if (
-    /^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date)|what\s+time\s+is\s+it|tell\s+me\s+the\s+time|time\s+kya\s+(?:hua\s+)?hai|kya\s+(?:time|samay)\s+(?:hua\s+)?hai|samay\s+kya\s+hai|aaj\s+kya\s+taareekh\s+hai|aaj\s+ka\s+din\s+kya\s+hai))\??$/i.test(
+    /^(?:(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?(?:time|date)|what\s+time\s+is\s+it|tell\s+me\s+the\s+time|time\s+kya\s+(?:hua\s+)?hai|kya\s+(?:time|samay)\s+(?:hua\s+)?hai|samay\s+kya\s+(?:hua|hai)|kitne\s+baje\s+(?:hain|hai)|aaj\s+(?:kya\s+)?(?:taareekh|date)\s+(?:kya\s+)?hai|aaj\s+ka\s+din\s+kya\s+hai))\??$/i.test(
       lower
     )
   ) {
@@ -744,8 +744,8 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 4. Battery: "what is my battery", "battery level", "battery kitni hai"
-  if (/\b(battery\s*(?:level|percentage|status)|what\s+is\s+my\s+battery|battery\s+kitni\s+hai|charge\s+kitna\s+hai)\b/i.test(lower)) {
+  // 4. Battery: "what is my battery", "battery level", "battery kitni hai", "battery kitni bachi hai"
+  if (/\b(battery\s*(?:level|percentage|status)|what\s+is\s+my\s+battery|battery\s+kitni\s+(?:bachi\s+)?hai|charge\s+kitna\s+hai|laptop\s+charge\s+ho\s+raha)\b/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
@@ -954,6 +954,36 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
         arguments: { query: q }
       };
     }
+  }
+
+  // 14. Window Focus / App Switcher: "switch to chrome", "focus vs code", "chrome par jao"
+  const focusMatch =
+    lower.match(/^(?:switch\s+to|focus(?:\s+on)?|bring\s+up)\s+(chrome|google\s+chrome|vscode|vs\s+code|code|notepad|calculator|antigravity|spotify|terminal)$/i) ||
+    lower.match(/^(chrome|vscode|notepad|calculator|antigravity|spotify)\s+(?:par|pe)\s+jao$/i);
+  if (focusMatch && focusMatch[1]) {
+    let target = focusMatch[1].trim().toLowerCase();
+    if (target === 'google chrome') target = 'Chrome';
+    else if (target === 'vscode' || target === 'vs code' || target === 'code') target = 'Visual Studio Code';
+    else if (target === 'antigravity') target = 'Antigravity';
+    else target = target.charAt(0).toUpperCase() + target.slice(1);
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'focus_app', target }
+    };
+  }
+
+  // 15. Network & Wi-Fi Status: "check internet", "wifi status", "net chal raha hai kya"
+  if (
+    /^(?:check\s+(?:my\s+)?(?:internet|wifi|wi-fi|network)|wifi\s+status|internet\s+status|net\s+chal\s+raha\s+hai(?:\s+kya)?|internet\s+chal\s+raha\s+hai(?:\s+kya)?)$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'system.control',
+      arguments: { action: 'network' }
+    };
   }
 
   return undefined;

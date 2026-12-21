@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { matchFastPathProposal } from '../src/orchestrator/orchestrator.js';
+import { createSystemControlImplementation } from '../src/tools/app-tools.js';
 import {
   createClipboardReadImplementation,
   createClipboardWriteImplementation,
@@ -98,5 +99,37 @@ describe('JARVIS Suite Tools & Multilingual Fast-Paths', () => {
     expect(matchFastPathProposal('find file budget')?.arguments).toEqual({ query: 'budget' });
     expect(matchFastPathProposal('क्रोम खोलो')?.toolId).toBe('app.open');
     expect(matchFastPathProposal('गाना चलाओ')?.toolId).toBe('app.open');
+  });
+});
+
+
+describe('System Control Extensions & Hinglish Fast-Paths', () => {
+  it('system.control supports focus_app and network safely in test mode', async () => {
+    const impl = createSystemControlImplementation();
+    const focusRes = await impl({ action: 'focus_app', target: 'Chrome' });
+    expect(focusRes['success']).toBe(true);
+    expect(focusRes['target']).toBe('Chrome');
+
+    const emptyFocus = await impl({ action: 'focus_app', target: '' });
+    expect(emptyFocus['success']).toBe(false);
+
+    const netRes = await impl({ action: 'network' });
+    expect(netRes['success']).toBe(true);
+    expect(netRes['action']).toBe('network');
+  });
+
+  it('matchFastPathProposal routes focus_app, network, and Hinglish time/battery commands', () => {
+    expect(matchFastPathProposal('switch to chrome')?.arguments).toEqual({
+      action: 'focus_app',
+      target: 'Chrome'
+    });
+    expect(matchFastPathProposal('chrome par jao')?.arguments).toEqual({
+      action: 'focus_app',
+      target: 'Chrome'
+    });
+    expect(matchFastPathProposal('check internet')?.arguments).toEqual({ action: 'network' });
+    expect(matchFastPathProposal('net chal raha hai kya')?.arguments).toEqual({ action: 'network' });
+    expect(matchFastPathProposal('kitne baje hain')?.toolId).toBe('system.dateTime');
+    expect(matchFastPathProposal('battery kitni bachi hai')?.arguments).toEqual({ action: 'battery' });
   });
 });

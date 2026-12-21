@@ -17,6 +17,7 @@ Usage:
 import sys
 import os
 import re
+import json
 import time
 import queue
 import asyncio
@@ -45,6 +46,7 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 TOKEN_PATH = os.path.join(DATA_DIR, "api-token")
 LOG_PATH = os.path.join(DATA_DIR, "ultron_daemon.log")
 PID_PATH = os.path.join(DATA_DIR, "ultron_daemon.pid")
+HEARTBEAT_PATH = os.path.join(DATA_DIR, "daemon_heartbeat.json")
 
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -1202,11 +1204,34 @@ class VoiceDaemon:
             return
         self.audio_queue.put(indata.copy())
 
+    def _heartbeat_loop(self):
+        """Write periodic daemon telemetry to data/daemon_heartbeat.json."""
+        while self.running:
+            try:
+                payload = {
+                    "pid": os.getpid(),
+                    "timestamp": time.time(),
+                    "uptimeSec": int(time.time() - self.start_time),
+                    "micName": self.mic_name,
+                    "micMuted": self.mic_muted,
+                    "speaking": self.is_speaking,
+                    "lastSttMs": self.last_stt_ms,
+                    "lastApiMs": self.last_api_ms,
+                    "commandCount": self.command_count,
+                }
+                with open(HEARTBEAT_PATH, "w", encoding="utf-8") as hf:
+                    json.dump(payload, hf)
+            except Exception:
+                pass
+            time.sleep(10)
+
     def run(self):
         """Main listening loop with full-duplex barge-in support."""
         self.running = True
         with open(PID_PATH, "w") as f:
             f.write(str(os.getpid()))
+
+        threading.Thread(target=self._heartbeat_loop, name="DaemonHeartbeat", daemon=True).start()
 
         logger.info("=" * 60)
         logger.info("ULTRON Autonomous Background Voice Daemon Starting...")

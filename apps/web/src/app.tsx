@@ -78,7 +78,35 @@ export function App() {
   const [bridgeOpen, setBridgeOpen] = useState(false);
   const [bridgeUrl, setBridgeUrl] = useState(() => getBridgeConfig().apiUrl);
   const [bridgeToken, setBridgeToken] = useState(() => getBridgeConfig().apiToken);
+  const [bridgeTestStatus, setBridgeTestStatus] = useState<string>('');
   const prevPendingRef = useRef(0);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && bridgeOpen) {
+        setBridgeOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bridgeOpen]);
+
+  const handleTestBridgeConnection = async () => {
+    setBridgeTestStatus('Testing...');
+    const t0 = performance.now();
+    try {
+      saveBridgeConfig({ apiUrl: bridgeUrl, apiToken: bridgeToken });
+      const res = await fetch('/api/v1/status');
+      const ms = Math.round(performance.now() - t0);
+      if (res.ok) {
+        setBridgeTestStatus(`Connected (${ms}ms)`);
+      } else {
+        setBridgeTestStatus(`HTTP ${res.status}`);
+      }
+    } catch {
+      setBridgeTestStatus('Unreachable — check tunnel & URL');
+    }
+  };
 
   const fetchConversations = async () => {
     try {
@@ -730,12 +758,25 @@ export function App() {
               />
             </label>
             <div className="ultron-modal-actions">
+              {bridgeTestStatus && (
+                <span className="ultron-modal-desc" style={{ marginRight: 'auto', alignSelf: 'center' }}>
+                  {bridgeTestStatus}
+                </span>
+              )}
+              <button
+                type="button"
+                className="ultron-modal-btn secondary"
+                onClick={() => void handleTestBridgeConnection()}
+              >
+                Test Link
+              </button>
               <button
                 type="button"
                 className="ultron-modal-btn secondary"
                 onClick={() => {
                   setBridgeUrl('');
                   setBridgeToken('');
+                  setBridgeTestStatus('');
                   saveBridgeConfig({ apiUrl: '', apiToken: '' });
                   setBridgeOpen(false);
                 }}

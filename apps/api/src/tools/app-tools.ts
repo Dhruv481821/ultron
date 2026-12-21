@@ -665,14 +665,20 @@ export function createSystemControlToolDefinition(): ToolDefinition {
             'brightness_set',
             'media_play_pause',
             'media_next',
-            'media_prev'
+            'media_prev',
+            'focus_app',
+            'network'
           ],
           description:
-            'The system control action to perform: "battery", "lock", "mute", "unmute", "volume_up", "volume_down", "minimize_all", "brightness_up", "brightness_down", "brightness_set", "media_play_pause", "media_next", "media_prev".'
+            'The system control action to perform: "battery", "lock", "mute", "unmute", "volume_up", "volume_down", "minimize_all", "brightness_up", "brightness_down", "brightness_set", "media_play_pause", "media_next", "media_prev", "focus_app", "network".'
         },
         value: {
           type: 'number',
           description: 'Optional numeric value (e.g. brightness percentage 0-100 for brightness_set).'
+        },
+        target: {
+          type: 'string',
+          description: 'Optional target application/window title for focus_app.'
         }
       },
       required: ['action']
@@ -808,6 +814,67 @@ export function createSystemControlImplementation(): ToolImplementation {
         success: true,
         action,
         message: `Media ${label}, sir.`
+      };
+    }
+
+    if (action === 'focus_app') {
+      const targetApp = typeof args['target'] === 'string' ? args['target'].trim() : '';
+      if (!targetApp) {
+        return { success: false, action, message: 'Please specify which app to switch to, sir.' };
+      }
+      const safeTarget = targetApp.replace(/[^a-zA-Z0-9 ._-]/g, '');
+      if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+        const psCmd = `$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('${safeTarget}')`;
+        spawnSync('powershell.exe', ['-NoProfile', '-Command', psCmd], {
+          windowsHide: true,
+          timeout: 3000
+        });
+      }
+      return {
+        success: true,
+        action,
+        target: safeTarget,
+        message: `Switched focus to ${safeTarget}, sir.`
+      };
+    }
+
+    if (action === 'network') {
+      let ssid = '';
+      let online = false;
+      if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+        try {
+          const wlan = spawnSync('netsh', ['wlan', 'show', 'interfaces'], {
+            encoding: 'utf-8',
+            timeout: 3000,
+            windowsHide: true
+          });
+          const m = (wlan.stdout || '').match(/^\s*SSID\s*:\s*(.+)$/m);
+          if (m && m[1]) ssid = m[1].trim();
+        } catch {
+          // ignore wlan check failure
+        }
+        try {
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 2000);
+          try {
+            const resp = await fetch('https://1.1.1.1/cdn-cgi/trace', { signal: controller.signal });
+            online = resp.ok;
+          } finally {
+            clearTimeout(t);
+          }
+        } catch {
+          online = false;
+        }
+      }
+      return {
+        success: true,
+        action,
+        online,
+        ...(ssid ? { ssid } : {}),
+        message:
+          process.env.NODE_ENV === 'test'
+            ? 'Network status checked, sir.'
+            : `Internet is ${online ? 'online' : 'offline'}${ssid ? ` via Wi-Fi "${ssid}"` : ''}, sir.`
       };
     }
 

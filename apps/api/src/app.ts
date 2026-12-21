@@ -44,6 +44,7 @@ import type {
   LLMProvidersStatusResponse
 } from '@ultron/contracts';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AUTHORIZED_BROWSER_REVIEW_TOKEN, type AppConfig } from './config.js';
@@ -691,6 +692,26 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     service: 'ultron-api',
     timestamp: new Date().toISOString()
   }));
+
+  app.get('/v1/daemon/status', async () => {
+    const candidates = [
+      resolve(process.cwd(), 'data', 'daemon_heartbeat.json'),
+      resolve(process.cwd(), '..', '..', 'data', 'daemon_heartbeat.json')
+    ];
+    for (const p of candidates) {
+      if (existsSync(p)) {
+        try {
+          const data = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+          const ts = typeof data['timestamp'] === 'number' ? data['timestamp'] : 0;
+          const alive = Date.now() / 1000 - ts < 30;
+          return { online: alive, ...data };
+        } catch {
+          // ignore malformed heartbeat
+        }
+      }
+    }
+    return { online: false };
+  });
 
   app.post<{ Body: CreateTaskRequest }>('/v1/tasks', async (request, reply): Promise<Task> => {
     const parsed = createTaskSchema.safeParse(request.body);
