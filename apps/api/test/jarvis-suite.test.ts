@@ -9,6 +9,7 @@ import {
 } from '../src/orchestrator/orchestrator.js';
 import { createSystemControlImplementation } from '../src/tools/app-tools.js';
 import {
+  createBrowserActImplementation,
   createClipboardReadImplementation,
   createClipboardWriteImplementation,
   createDesktopActImplementation,
@@ -197,5 +198,22 @@ describe('Autonomous AI Cursor (desktop.act)', () => {
     const clickFast = matchFastPathProposal('click on the Approvals button');
     expect(clickFast?.toolId).toBe('desktop.act');
     expect(clickFast?.arguments).toEqual({ action: 'visual_click', target: 'approvals' });
+  });
+});
+
+
+describe('Interactive Playwright Browser Agent (browser.act)', () => {
+  it('validates URLs and simulates Playwright execution safely in test mode', async () => {
+    const impl = createBrowserActImplementation();
+    const bad = await impl({ url: 'ftp://invalid.local' });
+    expect(bad['success']).toBe(false);
+
+    const ok = await impl({ url: 'https://example.com', steps: [{ action: 'extract' }] });
+    expect(ok['success']).toBe(true);
+    expect(ok['simulated']).toBe(true);
+
+    const fast = matchFastPathProposal('inspect webpage https://example.com');
+    expect(fast?.toolId).toBe('browser.act');
+    expect(fast?.arguments['url']).toBe('https://example.com');
   });
 });

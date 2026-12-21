@@ -16,6 +16,7 @@ export const SYSTEM_DIAGNOSTICS_TOOL_ID = 'system.diagnostics';
 export const FILE_FIND_TOOL_ID = 'file.find';
 export const FILE_SEARCH_CONTENT_TOOL_ID = 'file.search_content';
 export const DESKTOP_ACT_TOOL_ID = 'desktop.act';
+export const BROWSER_ACT_TOOL_ID = 'browser.act';
 
 function resolveWorkspaceBase(workspaceDir?: string): string {
   if (workspaceDir && existsSync(workspaceDir)) return resolve(workspaceDir);
@@ -722,6 +723,87 @@ export function createDesktopActImplementation(workspaceDir?: string): ToolImple
       success: res.status === 0,
       action,
       message: res.status === 0 ? `Desktop action "${action}" completed, sir.` : `Desktop action failed.`
+    };
+  };
+}
+
+
+export function resolveBrowserAgentScript(): string | null {
+  const candidates = [
+    resolve(process.cwd(), 'scripts', 'ultron_browser_agent.py'),
+    resolve(process.cwd(), '..', '..', 'scripts', 'ultron_browser_agent.py'),
+    resolve(process.cwd(), '..', 'scripts', 'ultron_browser_agent.py'),
+    'D:\\VS_code\\Projects\\Ultron\\scripts\\ultron_browser_agent.py'
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return null;
+}
+
+export function createBrowserActToolDefinition(): ToolDefinition {
+  return Object.freeze({
+    id: BROWSER_ACT_TOOL_ID,
+    name: 'Interactive Browser Automation',
+    description:
+      'Opens a live JS-rendered webpage in Playwright Chromium, clicks elements, fills forms, scrolls, and extracts content.',
+    riskClassification: 'GREEN',
+    timeoutMs: 30_000,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'Target http:// or https:// URL.' },
+        steps: {
+          type: 'array',
+          description: 'Optional DOM interaction steps: [{ action: "click"|"fill"|"press"|"scroll"|"extract", selector?, text?, amount? }].'
+        },
+        headless: { type: 'boolean', description: 'Run headless (default true).' }
+      },
+      required: ['url']
+    },
+    outputDescription: 'Page title, final URL, and extracted text.'
+  });
+}
+
+export function createBrowserActImplementation(): ToolImplementation {
+  return async (args): Promise<Record<string, unknown>> => {
+    const url = typeof args['url'] === 'string' ? args['url'].trim() : '';
+    if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+      return { success: false, message: 'Valid http:// or https:// URL is required, sir.' };
+    }
+
+    if (process.env.NODE_ENV === 'test') {
+      return {
+        success: true,
+        url,
+        simulated: true,
+        message: `Interactive Playwright browser task simulated for ${url}, sir.`
+      };
+    }
+
+    const script = resolveBrowserAgentScript();
+    if (!script) {
+      return { success: false, message: 'Browser agent script not found.' };
+    }
+
+    const res = spawnSync('python', [script, JSON.stringify({ url, steps: args['steps'] ?? [], headless: args['headless'] ?? true })], {
+      encoding: 'utf-8',
+      timeout: 28_000,
+      windowsHide: true
+    });
+
+    if (res.stdout) {
+      try {
+        return JSON.parse(res.stdout.trim()) as Record<string, unknown>;
+      } catch {
+        // fall through
+      }
+    }
+
+    return {
+      success: res.status === 0,
+      url,
+      message: res.status === 0 ? `Browser task completed on ${url}, sir.` : 'Browser task failed.'
     };
   };
 }

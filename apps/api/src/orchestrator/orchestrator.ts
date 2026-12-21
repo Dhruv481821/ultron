@@ -362,7 +362,8 @@ function formatToolExecutionReply(
     toolId === 'system.diagnostics' ||
     toolId === 'file.find' ||
     toolId === 'file.search_content' ||
-    toolId === 'desktop.act'
+    toolId === 'desktop.act' ||
+    toolId === 'browser.act'
   ) {
     const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Completed, sir.';
     return msg;
@@ -1033,6 +1034,16 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
         text: typeScreenMatch[1].trim(),
         pressEnter: /and\s+press\s+enter$/i.test(lower)
       }
+    };
+  }
+
+  // 18. Interactive Playwright Browser Agent: "automate browser https://...", "inspect webpage https://..."
+  const browserActMatch = trimmed.match(/^(?:automate\s+browser|inspect\s+(?:webpage|page|site)|read\s+(?:webpage|site))\s+(https?:\/\/\S+)$/i);
+  if (browserActMatch && browserActMatch[1]) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'browser.act',
+      arguments: { url: browserActMatch[1], steps: [{ action: 'extract' }] }
     };
   }
 

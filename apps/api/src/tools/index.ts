@@ -147,6 +147,7 @@ import {
 } from './crm.js';
 import type { TaskRepository } from '../tasks.js';
 import {
+  BROWSER_ACT_TOOL_ID,
   CLIPBOARD_READ_TOOL_ID,
   CLIPBOARD_WRITE_TOOL_ID,
   DESKTOP_ACT_TOOL_ID,
@@ -156,6 +157,8 @@ import {
   SCREEN_INSPECT_TOOL_ID,
   SYSTEM_BRIEFING_TOOL_ID,
   SYSTEM_DIAGNOSTICS_TOOL_ID,
+  createBrowserActImplementation,
+  createBrowserActToolDefinition,
   createClipboardReadImplementation,
   createClipboardReadToolDefinition,
   createClipboardWriteImplementation,
@@ -438,6 +441,7 @@ export function createToolSystem(
   registry.register(createFileFindToolDefinition());
   registry.register(createFileSearchContentToolDefinition());
   registry.register(createDesktopActToolDefinition());
+  registry.register(createBrowserActToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -611,6 +615,10 @@ export function createToolSystem(
   runner.registerImplementation(
     DESKTOP_ACT_TOOL_ID,
     createDesktopActImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    BROWSER_ACT_TOOL_ID,
+    createBrowserActImplementation()
   );
 
   if (options.tasks) {
