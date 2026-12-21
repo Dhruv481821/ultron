@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { EmergencyStopStatus } from '@ultron/contracts';
 
 interface Props {
-  onStatusChange?: (status: EmergencyStopStatus) => void;
+  onStatusChange?: (status: EmergencyStopStatus | null) => void;
 }
 
 export function EmergencyStopControl({ onStatusChange }: Props) {
@@ -10,15 +10,29 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const parseStatus = (value: unknown): EmergencyStopStatus => {
+    const data = value as EmergencyStopStatus | null;
+    if (
+      !data ||
+      (data.state !== 'running' && data.state !== 'stopped') ||
+      data.stopped !== (data.state === 'stopped') ||
+      !Number.isSafeInteger(data.generation)
+    )
+      throw new Error('Invalid emergency stop status');
+    return data;
+  };
+
   const fetchStatus = async () => {
     try {
       const res = await fetch('/api/v1/emergency-stop');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as EmergencyStopStatus;
+      const data = parseStatus(await res.json());
       setStatus(data);
       onStatusChange?.(data);
       setError(null);
     } catch (err) {
+      setStatus(null);
+      onStatusChange?.(null);
       setError(err instanceof Error ? err.message : 'Failed to fetch status');
     }
   };
@@ -36,11 +50,13 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
     try {
       const res = await fetch('/api/v1/emergency-stop', { method: 'POST' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as EmergencyStopStatus;
+      const data = parseStatus(await res.json());
       setStatus(data);
       onStatusChange?.(data);
       setError(null);
     } catch (err) {
+      setStatus(null);
+      onStatusChange?.(null);
       setError(err instanceof Error ? err.message : 'Failed to trigger emergency stop');
     } finally {
       setLoading(false);
@@ -52,11 +68,13 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
     try {
       const res = await fetch('/api/v1/emergency-stop', { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as EmergencyStopStatus;
+      const data = parseStatus(await res.json());
       setStatus(data);
       onStatusChange?.(data);
       setError(null);
     } catch (err) {
+      setStatus(null);
+      onStatusChange?.(null);
       setError(err instanceof Error ? err.message : 'Failed to clear emergency stop');
     } finally {
       setLoading(false);
@@ -64,13 +82,21 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
   };
 
   const isStopped = status?.stopped ?? false;
+  const isKnown = status !== null;
 
   return (
-    <div className={`emergency-stop-box ${isStopped ? 'is-stopped' : 'is-running'}`}>
+    <div
+      className={`emergency-stop-box ${!isKnown ? 'is-unknown' : isStopped ? 'is-stopped' : 'is-running'}`}
+    >
       <div className="stop-status-info">
-        <span className={`status-indicator-dot ${isStopped ? 'dot-stopped' : 'dot-running'}`} />
+        <span
+          className={`status-indicator-dot ${!isKnown ? 'dot-stopped' : isStopped ? 'dot-stopped' : 'dot-running'}`}
+        />
         <span className="stop-status-text">
-          State: <strong>{isStopped ? 'EMERGENCY STOPPED' : 'SYSTEM RUNNING'}</strong>
+          State:{' '}
+          <strong>
+            {!isKnown ? 'STATUS UNKNOWN' : isStopped ? 'EMERGENCY STOPPED' : 'SYSTEM RUNNING'}
+          </strong>
         </span>
         {status && <span className="stop-epoch">Gen #{status.generation}</span>}
       </div>

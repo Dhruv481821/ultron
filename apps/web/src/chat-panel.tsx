@@ -30,7 +30,8 @@ interface Props {
   initialPrompt?: string | undefined;
   onClearInitialPrompt?: (() => void) | undefined;
   onConversationUpdated?: (() => void) | undefined;
-  onOpenStudio?: ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
+  onOpenStudio?:
+    ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
 }
 
 const DEFAULT_WELCOME_MESSAGE: Message = {
@@ -240,12 +241,21 @@ export function ChatPanel({
     scrollToBottom();
   }, [messages, loading]);
 
+  const dispatchedInitialPrompt = useRef<string | null>(null);
   useEffect(() => {
-    if (initialPrompt && initialPrompt.trim()) {
-      void handleSubmit(initialPrompt);
-      onClearInitialPrompt?.();
+    if (!initialPrompt?.trim()) {
+      dispatchedInitialPrompt.current = null;
+      return;
     }
-  }, [initialPrompt]);
+    if (isEmergencyStopped) {
+      onClearInitialPrompt?.();
+      return;
+    }
+    if (dispatchedInitialPrompt.current === initialPrompt) return;
+    dispatchedInitialPrompt.current = initialPrompt;
+    void handleSubmit(initialPrompt);
+    onClearInitialPrompt?.();
+  }, [initialPrompt, isEmergencyStopped]);
 
   const handleFiles = (files: FileList | File[]) => {
     const list = Array.from(files);
@@ -466,7 +476,10 @@ export function ChatPanel({
     const match = clean.match(wakeRegex);
     if (match) {
       const matchPos = match.index ?? 0;
-      const afterMatch = clean.slice(matchPos + match[0].length).replace(/^[,\s.!?:;-]+/, '').trim();
+      const afterMatch = clean
+        .slice(matchPos + match[0].length)
+        .replace(/^[,\s.!?:;-]+/, '')
+        .trim();
       return { detected: true, command: afterMatch };
     }
 
@@ -474,7 +487,10 @@ export function ChatPanel({
     for (const w of words) {
       const idx = clean.indexOf(w);
       if (idx !== -1) {
-        const after = clean.slice(idx + w.length).replace(/^[,\s.!?:;-]+/, '').trim();
+        const after = clean
+          .slice(idx + w.length)
+          .replace(/^[,\s.!?:;-]+/, '')
+          .trim();
         return { detected: true, command: after };
       }
     }
@@ -484,9 +500,7 @@ export function ChatPanel({
 
   const startListening = async (standbyOnly: boolean = false) => {
     const isStandby = standbyOnly === true;
-    const SpeechRecClass = getSpeechRecognitionClass() as
-      | { new (): any }
-      | null;
+    const SpeechRecClass = getSpeechRecognitionClass() as { new (): any } | null;
 
     if (!SpeechRecClass) {
       if (!isStandby) {
@@ -574,9 +588,7 @@ export function ChatPanel({
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.lang =
-        typeof navigator !== 'undefined' && navigator.language
-          ? navigator.language
-          : 'en-US';
+        typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-US';
 
       recognition.onstart = () => {
         if (isListeningRef.current) {
@@ -755,7 +767,9 @@ export function ChatPanel({
     } catch (err) {
       console.error('Failed to start speech recognition:', err);
       if (!isStandby) {
-        setError('Could not start speech recognition. Please check browser microphone permissions.');
+        setError(
+          'Could not start speech recognition. Please check browser microphone permissions.'
+        );
       }
       stopListening();
     }
@@ -881,6 +895,7 @@ export function ChatPanel({
   }, []);
 
   const handleSubmit = async (textToSend: string) => {
+    if (isEmergencyStopped || isSubmittingRef.current) return;
     stopSpeaking();
     stopListening();
     isSubmittingRef.current = true;
@@ -892,7 +907,11 @@ export function ChatPanel({
 
     // Safety guard: If the input is only the wake word ("Ultron", "Hey Ultron"), do not submit to chat!
     const wakeCheck = checkWakeWord(trimmed);
-    if (wakeCheck.detected && !wakeCheck.command && (!attachedImages || attachedImages.length === 0)) {
+    if (
+      wakeCheck.detected &&
+      !wakeCheck.command &&
+      (!attachedImages || attachedImages.length === 0)
+    ) {
       isSubmittingRef.current = false;
       speakResponse('Yes sir, how can I help you?');
       setIsListening(true);
@@ -989,7 +1008,11 @@ export function ChatPanel({
         .catch(() => undefined);
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err);
-      if (rawMsg === 'Failed to fetch' || rawMsg.includes('NetworkError') || rawMsg.includes('failed to fetch')) {
+      if (
+        rawMsg === 'Failed to fetch' ||
+        rawMsg.includes('NetworkError') ||
+        rawMsg.includes('failed to fetch')
+      ) {
         setError('Connection interrupted or local model is loading. Click Retry to re-send.');
       } else {
         setError(rawMsg || 'Failed to communicate with assistant');
@@ -1072,11 +1095,37 @@ export function ChatPanel({
 
                   <div className="ultron-message-body">
                     {msg.response?.thought && (
-                      <details className="ultron-thought-accordion" style={{ marginBottom: '10px', fontSize: '13px', background: 'rgba(0, 240, 255, 0.05)', borderRadius: '6px', border: '1px solid rgba(0, 240, 255, 0.2)', padding: '6px 10px' }}>
-                        <summary style={{ cursor: 'pointer', color: '#00f0ff', fontWeight: 500, userSelect: 'none' }}>
+                      <details
+                        className="ultron-thought-accordion"
+                        style={{
+                          marginBottom: '10px',
+                          fontSize: '13px',
+                          background: 'rgba(0, 240, 255, 0.05)',
+                          borderRadius: '6px',
+                          border: '1px solid rgba(0, 240, 255, 0.2)',
+                          padding: '6px 10px'
+                        }}
+                      >
+                        <summary
+                          style={{
+                            cursor: 'pointer',
+                            color: '#00f0ff',
+                            fontWeight: 500,
+                            userSelect: 'none'
+                          }}
+                        >
                           🧠 Thinking Process
                         </summary>
-                        <div style={{ marginTop: '8px', whiteSpace: 'pre-wrap', color: '#94a3b8', fontFamily: 'monospace', fontSize: '12px', lineHeight: 1.4 }}>
+                        <div
+                          style={{
+                            marginTop: '8px',
+                            whiteSpace: 'pre-wrap',
+                            color: '#94a3b8',
+                            fontFamily: 'monospace',
+                            fontSize: '12px',
+                            lineHeight: 1.4
+                          }}
+                        >
                           {msg.response.thought}
                         </div>
                       </details>
@@ -1273,38 +1322,40 @@ export function ChatPanel({
                     {audioVolume > 5 ? `🎙️ Voice ${audioVolume}%` : '🎙️ Mic Ready'}
                   </span>
                 </div>
-                <div
-                  className="jarvis-soundwaves"
-                  title={`Audio signal strength: ${audioVolume}%`}
-                >
+                <div className="jarvis-soundwaves" title={`Audio signal strength: ${audioVolume}%`}>
                   <span
                     className="wave-bar bar-1"
                     style={{
-                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.4, audioVolume / 40)})` : undefined
+                      transform:
+                        audioVolume > 0 ? `scaleY(${Math.max(0.4, audioVolume / 40)})` : undefined
                     }}
                   />
                   <span
                     className="wave-bar bar-2"
                     style={{
-                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.5, audioVolume / 30)})` : undefined
+                      transform:
+                        audioVolume > 0 ? `scaleY(${Math.max(0.5, audioVolume / 30)})` : undefined
                     }}
                   />
                   <span
                     className="wave-bar bar-3"
                     style={{
-                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.6, audioVolume / 20)})` : undefined
+                      transform:
+                        audioVolume > 0 ? `scaleY(${Math.max(0.6, audioVolume / 20)})` : undefined
                     }}
                   />
                   <span
                     className="wave-bar bar-4"
                     style={{
-                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.5, audioVolume / 30)})` : undefined
+                      transform:
+                        audioVolume > 0 ? `scaleY(${Math.max(0.5, audioVolume / 30)})` : undefined
                     }}
                   />
                   <span
                     className="wave-bar bar-5"
                     style={{
-                      transform: audioVolume > 0 ? `scaleY(${Math.max(0.4, audioVolume / 40)})` : undefined
+                      transform:
+                        audioVolume > 0 ? `scaleY(${Math.max(0.4, audioVolume / 40)})` : undefined
                     }}
                   />
                 </div>
@@ -1475,7 +1526,9 @@ export function ChatPanel({
                 onClick={toggleWakeWord}
               >
                 <span className="btn-icon">⚡</span>
-                <span className="wake-label">{wakeWordEnabled ? 'Wake: "Ultron"' : 'Wake: OFF'}</span>
+                <span className="wake-label">
+                  {wakeWordEnabled ? 'Wake: "Ultron"' : 'Wake: OFF'}
+                </span>
               </button>
               {availableModels.length > 0 ? (
                 <div className="model-select-wrapper" title="Choose AI Provider / Model">
