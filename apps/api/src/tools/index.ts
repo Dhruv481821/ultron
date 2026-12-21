@@ -150,6 +150,7 @@ import {
   CLIPBOARD_READ_TOOL_ID,
   CLIPBOARD_WRITE_TOOL_ID,
   FILE_FIND_TOOL_ID,
+  FILE_SEARCH_CONTENT_TOOL_ID,
   MACRO_RUN_TOOL_ID,
   SCREEN_INSPECT_TOOL_ID,
   SYSTEM_BRIEFING_TOOL_ID,
@@ -160,6 +161,8 @@ import {
   createClipboardWriteToolDefinition,
   createFileFindImplementation,
   createFileFindToolDefinition,
+  createFileSearchContentImplementation,
+  createFileSearchContentToolDefinition,
   createMacroRunImplementation,
   createMacroRunToolDefinition,
   createScreenInspectImplementation,
@@ -430,6 +433,7 @@ export function createToolSystem(
   registry.register(createSystemBriefingToolDefinition());
   registry.register(createSystemDiagnosticsToolDefinition());
   registry.register(createFileFindToolDefinition());
+  registry.register(createFileSearchContentToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -595,6 +599,10 @@ export function createToolSystem(
   runner.registerImplementation(
     FILE_FIND_TOOL_ID,
     createFileFindImplementation(resolvedWorkspaceDir)
+  );
+  runner.registerImplementation(
+    FILE_SEARCH_CONTENT_TOOL_ID,
+    createFileSearchContentImplementation(resolvedWorkspaceDir)
   );
 
   if (options.tasks) {

@@ -360,7 +360,8 @@ function formatToolExecutionReply(
     toolId === 'macro.run' ||
     toolId === 'system.briefing' ||
     toolId === 'system.diagnostics' ||
-    toolId === 'file.find'
+    toolId === 'file.find' ||
+    toolId === 'file.search_content'
   ) {
     const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Completed, sir.';
     return msg;
@@ -736,7 +737,7 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
   }
 
   // 3. System Time: "what time is it", "current time", "what is the time"
-  if (/\b(what\s+time\s+is\s+it|what\s+is\s+the\s+time|current\s+time|system\s+time)\b/i.test(lower)) {
+  if (/^(?:what\s+time\s+is\s+it|what\s+is\s+the\s+time|current\s+time|system\s+time)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.dateTime',
@@ -744,8 +745,8 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
-  // 4. Battery: "what is my battery", "battery level", "battery kitni hai", "battery kitni bachi hai"
-  if (/\b(battery\s*(?:level|percentage|status)|what\s+is\s+my\s+battery|battery\s+kitni\s+(?:bachi\s+)?hai|charge\s+kitna\s+hai|laptop\s+charge\s+ho\s+raha)\b/i.test(lower)) {
+  // 4. Battery: "what is my battery", "check my battery", "battery level", "battery kitni hai"
+  if (/^(?:battery\s*(?:level|percentage|status)|(?:what\s+is|check)\s+(?:my\s+)?battery|battery\s+kitni\s+(?:bachi\s+)?hai|charge\s+kitna\s+hai|laptop\s+charge\s+ho\s+raha)$/i.test(lower)) {
     return {
       proposalId: `fast-${Date.now()}`,
       toolId: 'system.control',
@@ -986,6 +987,58 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 16. Workspace Content RAG Search: "search my notes for deployment", "mere notes me API dhundho"
+  const ragMatch =
+    lower.match(/^(?:search\s+(?:my\s+)?(?:notes|files|workspace|docs)\s+for|find\s+in\s+(?:my\s+)?(?:notes|files|workspace)\s+)(.+)$/i) ||
+    lower.match(/^(?:mere\s+)?(?:notes|files|workspace)\s+(?:me|mein)\s+(.+?)\s+(?:dhundho|search\s+karo|batao)$/i);
+  if (ragMatch && ragMatch[1]?.trim()) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'file.search_content',
+      arguments: { query: ragMatch[1].trim().replace(/^["']|["']$/g, '') }
+    };
+  }
+
+  return undefined;
+}
+
+export function matchChainedFastPathProposals(input: string): ToolProposal[] | undefined {
+  if (matchFastPathProposal(input) !== undefined) {
+    return undefined;
+  }
+  const parts = input
+    .trim()
+    .split(/\s*(?:,?\s*\band\s+then\b|,?\s*\bthen\b|,?\s*\baur\s+fir\b|,?\s*\baur\b|,?\s*\band\b)\s*/i)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  if (parts.length < 2 || parts.length > 4) {
+    return undefined;
+  }
+  const proposals: ToolProposal[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = matchFastPathProposal(parts[i]!);
+    if (!p) return undefined;
+    proposals.push({ ...p, proposalId: `chain-${Date.now()}-${i}` });
+  }
+  return proposals;
+}
+
+export function detectImplicitMemoryFact(input: string): string | undefined {
+  const trimmed = input.trim().replace(/[.,!?;:।]+$/, '').trim();
+  if (trimmed.length < 10 || trimmed.length > 180 || trimmed.includes('?')) {
+    return undefined;
+  }
+  const patterns = [
+    /^(?:i\s+(?:live|stay)\s+in\s+[a-zA-Z\s,'-]+)$/i,
+    /^(?:i\s+(?:work\s+as|am)\s+(?:an?\s+)?(?:software|ai|ml|web|full[- ]?stack|backend|frontend|student|developer|engineer|designer|founder|doctor|teacher)[a-zA-Z\s,'-]*)$/i,
+    /^(?:my\s+favorite\s+[a-zA-Z]+\s+is\s+[a-zA-Z0-9\s,'-]+)$/i,
+    /^(?:main\s+[a-zA-Z\s]+\s+(?:me|mein)\s+rehta\s+hoon)$/i
+  ];
+  for (const pat of patterns) {
+    if (pat.test(trimmed)) {
+      return trimmed;
+    }
+  }
   return undefined;
 }
 
@@ -1180,8 +1233,73 @@ export function createOrchestrator(
       }
 
       // ---------------------------------------------------------------------
-      // 3. Fast-Path Intent Optimization or Model Generation
+      // 3. Fast-Path Intent Optimization (Chained or Single) or Model Generation
       // ---------------------------------------------------------------------
+
+      // Auto-learn implicit personal facts into permanent memory safely
+      const implicitFact = detectImplicitMemoryFact(parsed.data.input);
+      if (implicitFact && proposalValidator !== undefined && toolRunner !== undefined) {
+        const alreadyKnown = memories.some((m) =>
+          m.content.toLowerCase().includes(implicitFact.toLowerCase())
+        );
+        if (!alreadyKnown) {
+          try {
+            const memInv = proposalValidator.validate({
+              proposalId: `automem-${Date.now()}`,
+              toolId: 'memory.remember',
+              arguments: { content: implicitFact, type: 'fact' }
+            });
+            if (permissions) permissions.grant(memInv);
+            await toolRunner.run(memInv);
+          } catch {
+            // non-fatal if memory tool is not registered in minimal test harnesses
+          }
+        }
+      }
+
+      // Multi-step chained fast-path execution (e.g. "check battery and open chrome")
+      const chainedProposals = matchChainedFastPathProposals(parsed.data.input);
+      if (
+        chainedProposals !== undefined &&
+        chainedProposals.length >= 2 &&
+        proposalValidator !== undefined &&
+        toolRunner !== undefined
+      ) {
+        const stepReplies: string[] = [];
+        let lastInvocationMeta: ReturnType<typeof buildToolInvocationMetadata> | undefined;
+        let lastResultMeta: ToolResult | undefined;
+
+        for (const prop of chainedProposals) {
+          const inv = proposalValidator.validate(prop);
+          if (
+            permissions &&
+            (inv.toolId.startsWith('calendar.') ||
+              inv.toolId.startsWith('task.') ||
+              inv.toolId.startsWith('memory.') ||
+              inv.toolId === 'file.write' ||
+              inv.toolId === 'file.delete')
+          ) {
+            permissions.grant(inv);
+          }
+          const res = await toolRunner.run(inv);
+          const bounded = buildToolResultMetadata(res);
+          lastInvocationMeta = buildToolInvocationMetadata(inv.toolId, inv.invocationId, inv.arguments);
+          lastResultMeta = bounded;
+          if (!res.success) {
+            stepReplies.push(`Step ${inv.toolId} failed: ${res.errorMessage ?? 'unknown error'}`);
+            break;
+          }
+          stepReplies.push(formatToolExecutionReply(inv.toolId, inv.arguments, bounded));
+        }
+
+        return {
+          reply: stepReplies.join('\n\n'),
+          model: 'ultron:fast-path-chain',
+          outcome: 'tool_executed',
+          ...(lastInvocationMeta ? { toolInvocation: lastInvocationMeta } : {}),
+          ...(lastResultMeta ? { toolResult: lastResultMeta } : {})
+        };
+      }
 
       const fastProposal = matchFastPathProposal(parsed.data.input);
       let toolProposal: ToolProposal | undefined;

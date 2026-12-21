@@ -14,6 +14,7 @@ export const MACRO_RUN_TOOL_ID = 'macro.run';
 export const SYSTEM_BRIEFING_TOOL_ID = 'system.briefing';
 export const SYSTEM_DIAGNOSTICS_TOOL_ID = 'system.diagnostics';
 export const FILE_FIND_TOOL_ID = 'file.find';
+export const FILE_SEARCH_CONTENT_TOOL_ID = 'file.search_content';
 
 function resolveWorkspaceBase(workspaceDir?: string): string {
   if (workspaceDir && existsSync(workspaceDir)) return resolve(workspaceDir);
@@ -470,14 +471,93 @@ export function createFileFindImplementation(workspaceDir?: string): ToolImpleme
 
     await walk(baseDir, 0);
 
+      return {
+        success: true,
+        query,
+        matches,
+        message:
+          matches.length > 0
+            ? `Found ${matches.length} matching file(s) in workspace, sir: ${matches.slice(0, 5).join(', ')}.`
+            : `No files matching "${query}" were found in your workspace, sir.`
+      };
+    };
+  }
+
+export function createFileSearchContentToolDefinition(): ToolDefinition {
+  return Object.freeze({
+    id: FILE_SEARCH_CONTENT_TOOL_ID,
+    name: 'Search Workspace Content',
+    description:
+      'Searches inside text, markdown, and code files in the confined workspace for keywords or topics.',
+    riskClassification: 'GREEN',
+    timeoutMs: 10_000,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Keyword or phrase to search inside workspace files.'
+        }
+      },
+      required: ['query']
+    },
+    outputDescription: 'Matching file paths and text snippets.'
+  });
+}
+
+export function createFileSearchContentImplementation(workspaceDir?: string): ToolImplementation {
+  const baseDir = resolveWorkspaceBase(workspaceDir);
+
+  return async (args): Promise<Record<string, unknown>> => {
+    const query = typeof args['query'] === 'string' ? args['query'].trim().toLowerCase() : '';
+    if (!query) {
+      return { success: false, hits: [], message: 'Please specify what topic or keyword to search for, sir.' };
+    }
+
+    const hits: Array<{ file: string; snippet: string }> = [];
+    const skip = new Set(['node_modules', '.git', 'dist', 'coverage', 'generated']);
+    const allowedExt = /\.(txt|md|json|ts|tsx|js|jsx|py|ps1|yaml|yml|csv)$/i;
+
+    async function walk(dir: string, depth: number): Promise<void> {
+      if (depth > 4 || hits.length >= 8 || !existsSync(dir)) return;
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (hits.length >= 8) break;
+        if (skip.has(entry.name)) continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full, depth + 1);
+        } else if (allowedExt.test(entry.name)) {
+          try {
+            const content = await readFile(full, 'utf-8');
+            if (content.length > 200_000) continue;
+            const idx = content.toLowerCase().indexOf(query);
+            if (idx !== -1) {
+              const start = Math.max(0, idx - 60);
+              const end = Math.min(content.length, idx + 140);
+              const snippet = content.slice(start, end).replace(/\s+/g, ' ').trim();
+              hits.push({
+                file: relative(baseDir, full).replace(/\\/g, '/'),
+                snippet
+              });
+            }
+          } catch {
+            // ignore unreadable files
+          }
+        }
+      }
+    }
+
+    await walk(baseDir, 0);
+
     return {
       success: true,
       query,
-      matches,
+      hits,
       message:
-        matches.length > 0
-          ? `Found ${matches.length} matching file(s) in workspace, sir: ${matches.slice(0, 5).join(', ')}.`
-          : `No files matching "${query}" were found in your workspace, sir.`
+        hits.length > 0
+          ? `Found "${query}" in ${hits.length} workspace file(s), sir:\n${hits.map((h) => `- **${h.file}**: "${h.snippet}"`).join('\n')}`
+          : `No workspace files contained "${query}", sir.`
     };
   };
 }

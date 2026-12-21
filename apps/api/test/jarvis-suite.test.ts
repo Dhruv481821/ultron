@@ -2,12 +2,17 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { matchFastPathProposal } from '../src/orchestrator/orchestrator.js';
+import {
+  detectImplicitMemoryFact,
+  matchChainedFastPathProposals,
+  matchFastPathProposal
+} from '../src/orchestrator/orchestrator.js';
 import { createSystemControlImplementation } from '../src/tools/app-tools.js';
 import {
   createClipboardReadImplementation,
   createClipboardWriteImplementation,
   createFileFindImplementation,
+  createFileSearchContentImplementation,
   createMacroRunImplementation,
   createSystemBriefingImplementation,
   createSystemDiagnosticsImplementation
@@ -131,5 +136,47 @@ describe('System Control Extensions & Hinglish Fast-Paths', () => {
     expect(matchFastPathProposal('net chal raha hai kya')?.arguments).toEqual({ action: 'network' });
     expect(matchFastPathProposal('kitne baje hain')?.toolId).toBe('system.dateTime');
     expect(matchFastPathProposal('battery kitni bachi hai')?.arguments).toEqual({ action: 'battery' });
+  });
+});
+
+
+describe('Chained Commands, Auto-Memory & Workspace RAG', () => {
+  it('matchChainedFastPathProposals splits multi-step commands safely', () => {
+    const chain = matchChainedFastPathProposals('check my battery and then open chrome');
+    expect(chain).toBeDefined();
+    expect(chain?.length).toBe(2);
+    expect(chain?.[0]?.toolId).toBe('system.control');
+    expect(chain?.[1]?.toolId).toBe('app.open');
+
+    // Compound single-app open should NOT be split
+    expect(matchChainedFastPathProposals('open chrome and antigravity')).toBeUndefined();
+  });
+
+  it('detectImplicitMemoryFact extracts persistent personal facts safely', () => {
+    expect(detectImplicitMemoryFact('I live in Mumbai')).toBe('I live in Mumbai');
+    expect(detectImplicitMemoryFact('I work as a software engineer')).toBe('I work as a software engineer');
+    expect(detectImplicitMemoryFact('my favorite language is TypeScript')).toBe(
+      'my favorite language is TypeScript'
+    );
+    expect(detectImplicitMemoryFact('what is my name?')).toBeUndefined();
+  });
+
+  it('file.search_content searches inside workspace files and returns snippets', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'ultron-rag-'));
+    try {
+      mkdirSync(join(tempDir, 'docs'), { recursive: true });
+      writeFileSync(
+        join(tempDir, 'docs', 'deploy.md'),
+        '# Vercel Deployment\nRun vercel --prod inside apps/web to deploy cleanly.'
+      );
+
+      const impl = createFileSearchContentImplementation(tempDir);
+      const res = await impl({ query: 'vercel' });
+      expect(res['success']).toBe(true);
+      expect(Array.isArray(res['hits'])).toBe(true);
+      expect((res['hits'] as Array<{ file: string }>)[0]?.file).toBe('docs/deploy.md');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

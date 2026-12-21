@@ -1154,6 +1154,15 @@ class VoiceDaemon:
         wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
 
         if not wake_match:
+            # Allow natural follow-up within 6 seconds after Ultron finishes replying,
+            # ONLY for strong, genuine speech containing an actionable intent.
+            if time.time() < self.followup_until and rms >= 0.0050 and INTENT_REGEX.search(transcribed):
+                logger.info(f"[FOLLOW-UP COMMAND]: '{transcribed}' (RMS: {rms:.4f})")
+                reply = self.dispatch_to_orchestrator(transcribed)
+                self.speak(reply)
+                self.speech_worker.wait_until_done(timeout=8.0)
+                self.followup_until = time.time() + 6.0
+                return
             # Wake word was not spoken. Strictly ambient room talk.
             logger.info(f"[AMBIENT / NO WAKE WORD]: '{transcribed}' (RMS: {rms:.4f})")
             return
@@ -1187,6 +1196,8 @@ class VoiceDaemon:
             logger.info(f"Direct command detected: '{embedded_cmd}'")
             reply = self.dispatch_to_orchestrator(embedded_cmd)
             self.speak(reply)
+            self.speech_worker.wait_until_done(timeout=8.0)
+            self.followup_until = time.time() + 6.0
         else:
             # Case B: User called "Ultron" to wake him up
             self.speak("Yes sir, how can I help you?")
@@ -1202,6 +1213,8 @@ class VoiceDaemon:
                 else:
                     reply = self.dispatch_to_orchestrator(cmd)
                     self.speak(reply)
+                    self.speech_worker.wait_until_done(timeout=8.0)
+                    self.followup_until = time.time() + 6.0
             else:
                 self.speak("Standing by, sir.")
 
@@ -1234,6 +1247,35 @@ class VoiceDaemon:
                 pass
             time.sleep(10)
 
+    def _proactive_monitor_loop(self):
+        """Proactive background watchdog for low battery alerts using Win32 GetSystemPowerStatus."""
+        class SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [
+                ("ACLineStatus", ctypes.c_byte),
+                ("BatteryFlag", ctypes.c_byte),
+                ("BatteryLifePercent", ctypes.c_byte),
+                ("SystemStatusFlag", ctypes.c_byte),
+                ("BatteryLifeTime", ctypes.c_ulong),
+                ("BatteryFullLifeTime", ctypes.c_ulong),
+            ]
+
+        alerted_low = False
+        while self.running:
+            try:
+                status = SYSTEM_POWER_STATUS()
+                if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+                    pct = int(status.BatteryLifePercent)
+                    ac_online = int(status.ACLineStatus) == 1
+                    if not ac_online and 0 < pct <= 20 and not alerted_low:
+                        alerted_low = True
+                        logger.info(f"[PROACTIVE ALERT]: Low battery detected ({pct}%).")
+                        self.speak(f"Sir, your laptop battery is down to {pct} percent. Please connect your charger.")
+                    elif ac_online or pct > 25:
+                        alerted_low = False
+            except Exception:
+                pass
+            time.sleep(120)
+
     def run(self):
         """Main listening loop with full-duplex barge-in support."""
         self.running = True
@@ -1241,6 +1283,7 @@ class VoiceDaemon:
             f.write(str(os.getpid()))
 
         threading.Thread(target=self._heartbeat_loop, name="DaemonHeartbeat", daemon=True).start()
+        threading.Thread(target=self._proactive_monitor_loop, name="ProactiveMonitor", daemon=True).start()
 
         logger.info("=" * 60)
         logger.info("ULTRON Autonomous Background Voice Daemon Starting...")
