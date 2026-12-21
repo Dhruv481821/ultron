@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
+  "installCommand": "cd ../.. && npm ci",
+  "buildCommand": "cd ../.. && npm run build -w @ultron/contracts && npm run build -w @ultron/web",
   "outputDirectory": "dist",
   "framework": "vite",
   "rewrites": [
