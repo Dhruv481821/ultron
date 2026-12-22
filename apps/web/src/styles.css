@@ -1059,7 +1059,7 @@ body,
 .human-card-title {
   font-size: 0.95rem;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--text-main, #0f172a);
 }
 
 .human-badge {
@@ -1168,8 +1168,21 @@ body,
 .dev-json-toggle {
   margin-top: 0.5rem;
   padding: 0.45rem 0.95rem 0.65rem;
-  background: rgba(0, 0, 0, 0.25);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--bg-surface-elevated);
+  border-top: 1px solid var(--border-color);
+  color: var(--text-main);
+}
+.dev-json-toggle pre,
+.ultron-tool-card pre {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-x: auto;
+  margin-top: 6px;
 }
 
 .dev-json-toggle summary {

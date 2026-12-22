@@ -1458,16 +1458,25 @@ export function createOrchestrator(
           }
         }
 
-        // INTENT GUARD: Prevent hallucinated calendar actions when user did not mention calendar or meetings
+        // INTENT GUARD: Prevent hallucinated calendar actions when user did not mention calendar or meetings,
+        // or when user asked a broad "plan my day" without specifying what event or time to schedule.
         if (toolProposal.toolId.startsWith('calendar.')) {
           const isCalendarIntent =
             /\b(calendar|meeting|appointment|schedule|event|remind|reminder|sync|call|catch\s*up)\b/i.test(
               lowerInput
             );
-          if (!isCalendarIntent) {
+          const isGenericDayPlan =
+            toolProposal.toolId === 'calendar.create' &&
+            /\b(plan\s+my\s+day|day\s+plan|plan\s+a\s+focus|mere\s+lie\s+day\s+plan)\b/i.test(
+              lowerInput
+            ) &&
+            !/\b(\d{1,2}(:\d{2})?\s*(am|pm|baje)|at\s+\d{1,2})\b/i.test(lowerInput);
+
+          if (!isCalendarIntent || isGenericDayPlan) {
             return {
-              reply:
-                generated.text.trim().startsWith('{') || generated.text.trim().startsWith('```')
+              reply: isGenericDayPlan
+                ? 'Sure sir — before I schedule anything on your calendar, what tasks, priorities, and timings would you like to include in your plan today?'
+                : generated.text.trim().startsWith('{') || generated.text.trim().startsWith('```')
                   ? 'Understood sir. How may I assist you?'
                   : generated.text,
               model: modelName,
