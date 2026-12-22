@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { HandlesGrowthLab } from './handles-growth-lab.js';
 
 export type HandleCategory = 'Social' | 'Ads' | 'SEO' | 'CRM' | 'Analytics' | 'General';
 
@@ -224,7 +225,7 @@ function deriveLabelFromUrl(url: string): string {
   }
 }
 
-type ActiveToolDrawer = 'none' | 'add' | 'dock' | 'utm' | 'dispatch' | 'snapshot';
+type ActiveToolDrawer = 'none' | 'add' | 'dock' | 'utm' | 'dispatch' | 'snapshot' | 'lab';
 
 export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
   const [handles, setHandles] = useState<SocialHandle[]>([]);
@@ -667,6 +668,13 @@ export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
           </button>
           <button
             type="button"
+            className="companion-secondary"
+            onClick={() => setDrawer(drawer === 'lab' ? 'none' : 'lab')}
+          >
+            Growth Lab
+          </button>
+          <button
+            type="button"
             className="companion-primary"
             onClick={() => setDrawer(drawer === 'add' ? 'none' : 'add')}
           >
@@ -689,6 +697,15 @@ export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
           </button>
         ))}
       </div>
+
+      {/* Ideas 11-20: Marketing & Growth Lab */}
+      {drawer === 'lab' && (
+        <HandlesGrowthLab
+          handles={handles}
+          onAskUltron={onAskUltron}
+          onStatus={setStatusMsg}
+        />
+      )}
 
       {/* Idea 1 & 2: Embedded Split-Screen Dock + AI Auto-Action Bar */}
       {drawer === 'dock' && (

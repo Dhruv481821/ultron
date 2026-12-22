@@ -48,6 +48,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { indexVectorDocument, searchVectorRag } from './memory/vector-rag.js';
 import {
+  analyzePageTeardownFromHtml,
+  auditWebsiteLink,
+  fetchPageHtml,
+  generateSeoKeywords,
+  inspectTrackingTagsFromHtml,
+  triggerHandleWebhook
+} from './tools/handles-intel.js';
+import {
   buildUtmUrl,
   checkAllHandlesHealth,
   createHandlesOpenImplementation,
@@ -811,6 +819,56 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
         return reply.status(400).send({ error: { code: 'invalid_input', message: 'brief is required' } });
       }
       return { dispatches: dispatchCampaignBrief(body.brief, body.platforms ?? []) };
+    }
+  );
+
+  // Ideas 11, 12, 15, 17, 19: Marketing Intelligence Endpoints
+  app.post<{ Body: { url: string } }>('/v1/handles/teardown', async (request, reply) => {
+    const url = request.body?.url?.trim();
+    if (!url) return reply.status(400).send({ error: { code: 'invalid_input', message: 'url is required' } });
+    try {
+      const { html, finalUrl } = await fetchPageHtml(url);
+      return { teardown: analyzePageTeardownFromHtml(finalUrl, html) };
+    } catch (err) {
+      return reply.status(400).send({ error: { code: 'teardown_failed', message: err instanceof Error ? err.message : 'Failed' } });
+    }
+  });
+
+  app.post<{ Body: { url: string } }>('/v1/handles/inspect-tags', async (request, reply) => {
+    const url = request.body?.url?.trim();
+    if (!url) return reply.status(400).send({ error: { code: 'invalid_input', message: 'url is required' } });
+    try {
+      const { html, finalUrl } = await fetchPageHtml(url);
+      return { tags: inspectTrackingTagsFromHtml(finalUrl, html) };
+    } catch (err) {
+      return reply.status(400).send({ error: { code: 'inspect_failed', message: err instanceof Error ? err.message : 'Failed' } });
+    }
+  });
+
+  app.post<{ Body: { url: string } }>('/v1/handles/audit-links', async (request, reply) => {
+    const url = request.body?.url?.trim();
+    if (!url) return reply.status(400).send({ error: { code: 'invalid_input', message: 'url is required' } });
+    try {
+      return { audit: await auditWebsiteLink(url) };
+    } catch (err) {
+      return reply.status(400).send({ error: { code: 'audit_failed', message: err instanceof Error ? err.message : 'Failed' } });
+    }
+  });
+
+  app.post<{ Body: { topic: string } }>('/v1/handles/seo-keywords', async (request, reply) => {
+    const topic = request.body?.topic?.trim();
+    if (!topic) return reply.status(400).send({ error: { code: 'invalid_input', message: 'topic is required' } });
+    return { keywords: generateSeoKeywords(topic) };
+  });
+
+  app.post<{ Body: { webhookUrl: string; payload?: Record<string, unknown> } }>(
+    '/v1/handles/webhook',
+    async (request, reply) => {
+      const webhookUrl = request.body?.webhookUrl?.trim();
+      if (!webhookUrl || !/^https?:\/\//i.test(webhookUrl)) {
+        return reply.status(400).send({ error: { code: 'invalid_input', message: 'Valid http/https webhookUrl is required' } });
+      }
+      return await triggerHandleWebhook(webhookUrl, request.body?.payload ?? { source: 'ultron-handles' });
     }
   );
 
