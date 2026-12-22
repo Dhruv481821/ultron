@@ -75,16 +75,24 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
         headers['Authorization'] = `Bearer ${apiToken}`;
       }
 
+      const isJson = (res: Response): boolean => {
+        const ct = typeof res.headers?.get === 'function' ? (res.headers.get('content-type') ?? '') : 'application/json';
+        return res.ok && ct.includes('application/json');
+      };
+
       // 1. Fetch Google Auth Status
       const googleRes = await fetch(`${apiBaseUrl}/v1/auth/google/status`, { headers });
-      if (googleRes.ok) {
+      if (isJson(googleRes)) {
         const data = (await googleRes.json()) as GoogleAuthStatus;
         setGoogleStatus(data);
+      } else if (googleRes.ok) {
+        setError('Local ULTRON backend not bridged yet — open Settings → Laptop Bridge to connect your laptop, or use Connect Sandbox.');
+        return;
       }
 
       // 2. Fetch Workflows & Routines
       const routinesRes = await fetch(`${apiBaseUrl}/v1/routines`, { headers });
-      if (routinesRes.ok) {
+      if (isJson(routinesRes)) {
         const data = (await routinesRes.json()) as { routines: WorkflowRoutineV1[] };
         setRoutines(data.routines || []);
         if (data.routines && data.routines.length > 0 && !newScheduleRoutineId) {
@@ -94,21 +102,21 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
 
       // 3. Fetch Scheduled Routines
       const schedulesRes = await fetch(`${apiBaseUrl}/v1/schedules`, { headers });
-      if (schedulesRes.ok) {
+      if (isJson(schedulesRes)) {
         const data = (await schedulesRes.json()) as { schedules: ScheduledRoutineV1[] };
         setSchedules(data.schedules || []);
       }
 
       // 4. Fetch Content Drafts
       const draftsRes = await fetch(`${apiBaseUrl}/v1/content/drafts`, { headers });
-      if (draftsRes.ok) {
+      if (isJson(draftsRes)) {
         const data = (await draftsRes.json()) as { drafts: ContentDraftV1[] };
         setDrafts(data.drafts || []);
       }
 
       // 5. Fetch Client CRM Records
       const clientsRes = await fetch(`${apiBaseUrl}/v1/clients`, { headers });
-      if (clientsRes.ok) {
+      if (isJson(clientsRes)) {
         const data = (await clientsRes.json()) as { clients: ClientRecordV1[] };
         setClients(data.clients || []);
       }
@@ -168,8 +176,9 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
       }
 
       const res = await fetch(`${apiBaseUrl}/v1/auth/google/url`, { headers });
-      if (!res.ok) {
-        throw new Error(`Failed to generate Google OAuth URL: ${res.statusText}`);
+      const ct = typeof res.headers?.get === 'function' ? (res.headers.get('content-type') ?? '') : 'application/json';
+      if (!res.ok || !ct.includes('application/json')) {
+        throw new Error('Local ULTRON backend is required for Google OAuth. Open Settings → Laptop Bridge first.');
       }
       const data = (await res.json()) as { url: string; state: string };
       setAuthUrl(data.url);
