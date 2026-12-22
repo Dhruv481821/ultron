@@ -1172,16 +1172,7 @@ class VoiceDaemon:
         wake_match, embedded_cmd = self.extract_command_after_wake(transcribed)
 
         if not wake_match:
-            # Allow natural follow-up within 6 seconds after Ultron finishes replying,
-            # ONLY for strong, genuine speech containing an actionable intent.
-            if time.time() < self.followup_until and rms >= 0.0050 and INTENT_REGEX.search(transcribed):
-                logger.info(f"[FOLLOW-UP COMMAND]: '{transcribed}' (RMS: {rms:.4f})")
-                reply = self.dispatch_to_orchestrator(transcribed)
-                self.speak(reply)
-                self.speech_worker.wait_until_done(timeout=8.0)
-                self.followup_until = time.time() + 6.0
-                return
-            # Wake word was not spoken. Strictly ambient room talk.
+            # Strict command-only mode: never execute anything unless wake word "Ultron" is spoken.
             logger.info(f"[AMBIENT / NO WAKE WORD]: '{transcribed}' (RMS: {rms:.4f})")
             return
 
@@ -1215,7 +1206,6 @@ class VoiceDaemon:
             reply = self.dispatch_to_orchestrator(embedded_cmd)
             self.speak(reply)
             self.speech_worker.wait_until_done(timeout=8.0)
-            self.followup_until = time.time() + 6.0
         else:
             # Case B: User called "Ultron" to wake him up
             self.speak("Yes sir, how can I help you?")
@@ -1232,7 +1222,6 @@ class VoiceDaemon:
                     reply = self.dispatch_to_orchestrator(cmd)
                     self.speak(reply)
                     self.speech_worker.wait_until_done(timeout=8.0)
-                    self.followup_until = time.time() + 6.0
             else:
                 self.speak("Standing by, sir.")
 
