@@ -608,18 +608,21 @@ function buildClientProfileUrl(platform: string, handle: string, currentUrl: str
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))',
-            gap: '14px',
-            alignItems: 'start'
+            gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))',
+            gap: '26px 18px',
+            alignItems: 'center',
+            justifyItems: 'center',
+            paddingTop: '8px',
+            paddingBottom: '28px'
           }}
         >
           {filteredHandles.map((item) => (
             <button
               key={item.platform}
               type="button"
-              className="companion-card handle-card"
+              className="handle-icon-tile"
               aria-label={`Open ${item.label}`}
-              title={`Open ${item.label} (${item.url})`}
+              title={`${item.label} (${item.url})`}
               onClick={() => void handleQuickOpen(item)}
             >
               <span
@@ -636,10 +639,7 @@ function buildClientProfileUrl(platform: string, handle: string, currentUrl: str
                 ×
               </span>
               <PlatformLogo item={item} />
-              <span className="handle-tile-label">{item.label}</span>
-              {item.handle && (
-                <small style={{ opacity: 0.65, fontSize: '11px' }}>{item.handle}</small>
-              )}
+              <span className="handle-hover-name">{item.label}</span>
             </button>
           ))}
         </div>

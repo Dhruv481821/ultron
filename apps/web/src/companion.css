@@ -1234,31 +1234,28 @@
   box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.16);
 }
 
-.handle-card {
-  display: flex;
+.handle-icon-tile {
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 20px 14px;
-  min-height: 124px;
-  text-align: center;
+  padding: 6px;
+  border: none;
+  background: transparent;
   position: relative;
   cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
-.handle-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(167, 139, 250, 0.48);
-  background: rgba(167, 139, 250, 0.08);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.28);
+.handle-icon-tile:hover .handle-logo-badge {
+  transform: translateY(-3px) scale(1.08);
+  border-color: rgba(167, 139, 250, 0.55);
+  box-shadow: 0 12px 26px rgba(99, 102, 241, 0.28);
 }
-.handle-card:active {
-  transform: translateY(0);
+.handle-icon-tile:active .handle-logo-badge {
+  transform: scale(0.98);
 }
 .handle-logo-badge {
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
   border-radius: 16px;
   display: inline-flex;
   align-items: center;
@@ -1268,44 +1265,63 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
   overflow: hidden;
   flex-shrink: 0;
-  font-size: 24px;
+  font-size: 26px;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .handle-logo-badge img {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: 8px;
 }
-.handle-tile-label {
-  font-size: 13px;
+.handle-hover-name {
+  position: absolute;
+  bottom: -24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  color: #f8fafc;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--text-main);
-  line-height: 1.25;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 20;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.handle-icon-tile:hover .handle-hover-name,
+.handle-icon-tile:focus-visible .handle-hover-name {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 .handle-tile-remove {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 22px;
-  height: 22px;
+  top: 0;
+  right: 0;
+  width: 20px;
+  height: 20px;
   border-radius: 9999px;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.88);
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   opacity: 0;
+  z-index: 15;
   transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
 }
-.handle-card:hover .handle-tile-remove {
+.handle-icon-tile:hover .handle-tile-remove {
   opacity: 1;
 }
 .handle-tile-remove:hover {
-  background: rgba(239, 68, 68, 0.18);
+  background: rgba(239, 68, 68, 0.25);
   color: #fca5a5;
 }
