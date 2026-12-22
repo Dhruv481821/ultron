@@ -220,6 +220,23 @@ export function App() {
     }
   };
 
+  const handlePowerToggle = async (wake: boolean) => {
+    try {
+      await fetch(wake ? '/api/v1/power/wake' : '/api/v1/power/sleep', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ withVoice: false })
+      });
+      const res = await fetch('/api/v1/emergency-stop');
+      if (res.ok) {
+        const data = (await res.json()) as EmergencyStopStatus;
+        setEmergencyStatus(data);
+      }
+    } catch {
+      // ignore if backend offline
+    }
+  };
+
   const handleSaveBridge = () => {
     saveBridgeConfig({ apiUrl: bridgeUrl.trim(), apiToken: bridgeToken.trim() });
     setBridgeStatus('Saved! Reloading to connect...');
@@ -638,9 +655,9 @@ export function App() {
                         {isStopped
                           ? emergencyStatus === null
                             ? 'Backend offline — connect Laptop Bridge in Settings'
-                            : 'Execution paused'
-                          : 'Ultron is ready'}
-                        {isStopped && emergencyStatus === null && (
+                            : 'Ultron is OFF (Sleep Mode)'
+                          : 'Ultron is ON & Ready'}
+                        {isStopped && emergencyStatus === null ? (
                           <button
                             type="button"
                             className="companion-secondary"
@@ -648,6 +665,15 @@ export function App() {
                             onClick={() => navigate('settings')}
                           >
                             Connect Bridge
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={isStopped ? 'companion-primary' : 'companion-secondary'}
+                            style={{ marginLeft: '8px', padding: '3px 10px', fontSize: '11.5px' }}
+                            onClick={() => void handlePowerToggle(isStopped)}
+                          >
+                            {isStopped ? 'Turn Ultron ON' : 'Turn Ultron OFF (Sleep)'}
                           </button>
                         )}
                       </span>

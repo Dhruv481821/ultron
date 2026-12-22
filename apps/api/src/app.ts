@@ -904,6 +904,53 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     }
   );
 
+  app.post('/v1/power/sleep', async () => {
+    const transition = toolSystem.emergencyStop.stop();
+    if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+      const ps = spawn(
+        'powershell',
+        [
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          '& scripts/stop-daemon.ps1; taskkill /F /IM ollama.exe 2>$null; taskkill /F /IM llama-server.exe 2>$null'
+        ],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      );
+      ps.unref();
+    }
+    return {
+      ok: true,
+      mode: 'sleep',
+      status: { state: 'stopped', stopped: true, generation: transition.generation }
+    };
+  });
+
+  app.post<{ Body?: { withVoice?: boolean } }>('/v1/power/wake', async (request) => {
+    const transition = toolSystem.emergencyStop.clear();
+    if (process.platform === 'win32' && process.env.NODE_ENV !== 'test') {
+      const ollamaProc = spawn('ollama', ['serve'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      ollamaProc.unref();
+      if (request.body?.withVoice) {
+        const daemonProc = spawn(
+          'powershell',
+          ['-ExecutionPolicy', 'Bypass', '-File', 'scripts/start-daemon.ps1'],
+          { detached: true, stdio: 'ignore', windowsHide: true }
+        );
+        daemonProc.unref();
+      }
+    }
+    return {
+      ok: true,
+      mode: 'awake',
+      status: { state: 'running', stopped: false, generation: transition.generation }
+    };
+  });
+
   app.post<{ Body: CreateTaskRequest }>('/v1/tasks', async (request, reply): Promise<Task> => {
     const parsed = createTaskSchema.safeParse(request.body);
 
