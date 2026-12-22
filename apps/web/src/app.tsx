@@ -12,7 +12,14 @@ import { WorkspacePanel } from './workspace-panel.js';
 import { PlanPanel } from './plan-panel.js';
 import { IntegrationsPanel } from './integrations-panel.js';
 import { CodeStudioPanel } from './code-studio-panel.js';
-import { HandlesPanel } from './handles-panel.js';
+import {
+  DEFAULT_FALLBACK_HANDLES,
+  getAppLogoUrl,
+  HANDLES_CACHE_KEY,
+  HANDLES_UPDATED_EVENT,
+  HandlesPanel,
+  type SocialHandle
+} from './handles-panel.js';
 import { getBridgeConfig, saveBridgeConfig } from './remote-bridge.js';
 
 type Tab =
@@ -162,6 +169,29 @@ export function App() {
   };
 
   const [bridgeUrl, setBridgeUrl] = useState(() => getBridgeConfig().apiUrl);
+  const [sidebarHandles, setSidebarHandles] = useState<SocialHandle[]>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(HANDLES_CACHE_KEY) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as SocialHandle[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_FALLBACK_HANDLES;
+  });
+
+  useEffect(() => {
+    const onHandlesUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<SocialHandle[]>).detail;
+      if (Array.isArray(detail) && detail.length > 0) {
+        setSidebarHandles(detail);
+      }
+    };
+    window.addEventListener(HANDLES_UPDATED_EVENT, onHandlesUpdated);
+    return () => window.removeEventListener(HANDLES_UPDATED_EVENT, onHandlesUpdated);
+  }, []);
   const [bridgeToken, setBridgeToken] = useState(() => getBridgeConfig().apiToken);
   const [bridgeStatus, setBridgeStatus] = useState<string | null>(null);
 
@@ -406,69 +436,141 @@ export function App() {
       <div className="companion-layout">
         {leftSidebarOpen && (
           <aside className="companion-sidebar">
-            <div className="companion-brand">
-              <span className="companion-logo">✦</span>
-              <div>
-                <b>
-                  ultron<span>.</span>
-                </b>
-                <small>PERSONAL INTELLIGENCE</small>
-              </div>
-              <button
-                className="companion-icon"
-                aria-label="Close left sidebar"
-                onClick={() => setLeftSidebarOpen(false)}
-              >
-                ‹
-              </button>
-            </div>
-            <button className="companion-new" onClick={handleNewConversation}>
-              ＋ <span>New chat</span>
-            </button>
-            <div className="companion-nav-label">WORKSPACE</div>
-            {navigation.slice(0, 6).map(({ tab, icon, title }) => (
-              <button
-                type="button"
-                key={tab}
-                className={`companion-nav ${activeTab === tab ? 'active' : ''}`}
-                onClick={() => navigate(tab)}
-              >
-                <span className="companion-nav-icon">{icon}</span>
-                {title}
-              </button>
-            ))}
-            <div className="companion-nav-label">CONTROL CENTER</div>
-            {navigation.slice(6).map(({ tab, icon, title }) => (
-              <button
-                type="button"
-                key={tab}
-                className={`companion-nav ${activeTab === tab ? 'active' : ''}`}
-                onClick={() => navigate(tab)}
-              >
-                <span className="companion-nav-icon">{icon}</span>
-                {title}
-                {tab === 'approvals' && pendingCount !== null && pendingCount > 0 && (
-                  <span className="companion-count">{pendingCount}</span>
-                )}
-              </button>
-            ))}
-            {conversations.length > 0 && (
-              <div className="companion-history">
-                <div className="companion-nav-label">RECENT CONVERSATIONS</div>
-                {conversations.map((conv) => (
-                  <div key={conv.id} className="companion-history-row">
-                    <button onClick={() => handleSelectConversation(conv.id)} title={conv.title}>
-                      {conv.title}
-                    </button>
-                    <button
-                      aria-label={'Delete conversation ' + conv.title}
-                      onClick={(e) => void handleDeleteConversation(conv.id, e)}
-                    >
-                      ×
-                    </button>
+            {activeTab === 'handles' ? (
+              <>
+                <div className="companion-brand">
+                  <span className="companion-logo">@</span>
+                  <div>
+                    <b>
+                      handles<span>.</span>
+                    </b>
+                    <small>1-CLICK LAUNCHER</small>
                   </div>
+                  <button
+                    className="companion-icon"
+                    aria-label="Back to Ultron menu"
+                    title="Back to Ultron menu"
+                    onClick={() => navigate('overview')}
+                  >
+                    ←
+                  </button>
+                </div>
+                <div className="companion-nav-label">APPS &amp; WEBSITES</div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    flex: 1,
+                    overflowY: 'auto',
+                    paddingRight: '2px'
+                  }}
+                >
+                  {sidebarHandles.map((item) => {
+                    const logoUrl = getAppLogoUrl(item);
+                    return (
+                      <button
+                        key={item.platform}
+                        type="button"
+                        className="companion-nav"
+                        title={`Open ${item.label}`}
+                        onClick={() => {
+                          const win = window.open(item.url, '_blank', 'noopener,noreferrer');
+                          if (!win) {
+                            const a = document.createElement('a');
+                            a.href = item.url;
+                            a.target = '_blank';
+                            a.rel = 'noopener noreferrer';
+                            document.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                          }
+                        }}
+                      >
+                        {logoUrl ? (
+                          <img
+                            src={logoUrl}
+                            alt=""
+                            style={{ width: '18px', height: '18px', borderRadius: '4px', objectFit: 'contain' }}
+                          />
+                        ) : (
+                          <span className="companion-nav-icon">🌐</span>
+                        )}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="companion-brand">
+                  <span className="companion-logo">✦</span>
+                  <div>
+                    <b>
+                      ultron<span>.</span>
+                    </b>
+                    <small>PERSONAL INTELLIGENCE</small>
+                  </div>
+                  <button
+                    className="companion-icon"
+                    aria-label="Close left sidebar"
+                    onClick={() => setLeftSidebarOpen(false)}
+                  >
+                    ‹
+                  </button>
+                </div>
+                <button className="companion-new" onClick={handleNewConversation}>
+                  ＋ <span>New chat</span>
+                </button>
+                <div className="companion-nav-label">WORKSPACE</div>
+                {navigation.slice(0, 6).map(({ tab, icon, title }) => (
+                  <button
+                    type="button"
+                    key={tab}
+                    className={`companion-nav ${activeTab === tab ? 'active' : ''}`}
+                    onClick={() => navigate(tab)}
+                  >
+                    <span className="companion-nav-icon">{icon}</span>
+                    {title}
+                  </button>
                 ))}
-              </div>
+                <div className="companion-nav-label">CONTROL CENTER</div>
+                {navigation.slice(6).map(({ tab, icon, title }) => (
+                  <button
+                    type="button"
+                    key={tab}
+                    className={`companion-nav ${activeTab === tab ? 'active' : ''}`}
+                    onClick={() => navigate(tab)}
+                  >
+                    <span className="companion-nav-icon">{icon}</span>
+                    {title}
+                    {tab === 'approvals' && pendingCount !== null && pendingCount > 0 && (
+                      <span className="companion-count">{pendingCount}</span>
+                    )}
+                  </button>
+                ))}
+                {conversations.length > 0 && (
+                  <div className="companion-history">
+                    <div className="companion-nav-label">RECENT CONVERSATIONS</div>
+                    {conversations.map((conv) => (
+                      <div key={conv.id} className="companion-history-row">
+                        <button onClick={() => handleSelectConversation(conv.id)} title={conv.title}>
+                          {conv.title}
+                        </button>
+                        <button
+                          aria-label={'Delete conversation ' + conv.title}
+                          onClick={(e) => void handleDeleteConversation(conv.id, e)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
             <div className="companion-profile">
               <span className="companion-avatar">{name.slice(0, 1).toUpperCase()}</span>

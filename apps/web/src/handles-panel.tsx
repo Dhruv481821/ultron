@@ -9,9 +9,10 @@ export interface SocialHandle {
   updatedAt: string;
 }
 
-const HANDLES_CACHE_KEY = 'ultron.handles.cache';
+export const HANDLES_CACHE_KEY = 'ultron.handles.cache';
+export const HANDLES_UPDATED_EVENT = 'ultron:handles-updated';
 
-const DEFAULT_FALLBACK_HANDLES: SocialHandle[] = [
+export const DEFAULT_FALLBACK_HANDLES: SocialHandle[] = [
   {
     platform: 'instagram',
     label: 'Instagram',
@@ -79,7 +80,7 @@ const PLATFORM_DOMAINS: Record<string, string> = {
   discord: 'discord.com'
 };
 
-function getAppLogoUrl(item: SocialHandle): string | null {
+export function getAppLogoUrl(item: SocialHandle): string | null {
   const known = PLATFORM_DOMAINS[item.platform];
   if (known) {
     return `https://www.google.com/s2/favicons?domain=${known}&sz=64`;
@@ -143,10 +144,12 @@ function readCachedHandles(): SocialHandle[] | null {
 
 function writeCachedHandles(items: SocialHandle[]): void {
   try {
-    if (typeof window === 'undefined' || typeof window.localStorage?.setItem !== 'function') {
-      return;
+    if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+      window.localStorage.setItem(HANDLES_CACHE_KEY, JSON.stringify(items));
     }
-    window.localStorage.setItem(HANDLES_CACHE_KEY, JSON.stringify(items));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(HANDLES_UPDATED_EVENT, { detail: items }));
+    }
   } catch {
     // ignore storage quota errors
   }
