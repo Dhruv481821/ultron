@@ -9,6 +9,57 @@ export interface SocialHandle {
   updatedAt: string;
 }
 
+const DEFAULT_FALLBACK_HANDLES: SocialHandle[] = [
+  {
+    platform: 'instagram',
+    label: 'Instagram',
+    handle: '',
+    url: 'https://www.instagram.com',
+    enabled: true,
+    updatedAt: ''
+  },
+  {
+    platform: 'telegram',
+    label: 'Telegram',
+    handle: '',
+    url: 'https://web.telegram.org',
+    enabled: true,
+    updatedAt: ''
+  },
+  {
+    platform: 'whatsapp',
+    label: 'WhatsApp',
+    handle: '',
+    url: 'https://web.whatsapp.com',
+    enabled: true,
+    updatedAt: ''
+  },
+  {
+    platform: 'x',
+    label: 'X (Twitter)',
+    handle: '',
+    url: 'https://x.com',
+    enabled: true,
+    updatedAt: ''
+  },
+  {
+    platform: 'youtube',
+    label: 'YouTube',
+    handle: '',
+    url: 'https://www.youtube.com',
+    enabled: true,
+    updatedAt: ''
+  },
+  {
+    platform: 'facebook',
+    label: 'Facebook',
+    handle: '',
+    url: 'https://www.facebook.com',
+    enabled: true,
+    updatedAt: ''
+  }
+];
+
 interface HandlesPanelProps {
   onAskUltron: (prompt: string) => void;
 }
@@ -35,14 +86,22 @@ export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
     setLoading(true);
     try {
       const res = await fetch('/api/v1/handles');
-      if (res.ok) {
+      const contentType =
+        typeof res.headers?.get === 'function'
+          ? (res.headers.get('content-type') ?? '')
+          : 'application/json';
+      if (res.ok && contentType.includes('application/json')) {
         const data = (await res.json()) as { handles?: SocialHandle[] };
-        if (Array.isArray(data.handles)) {
+        if (Array.isArray(data.handles) && data.handles.length > 0) {
           setHandles(data.handles);
+          return;
         }
       }
+      setHandles(DEFAULT_FALLBACK_HANDLES);
+      setStatusMsg('Showing quick-launch platforms (connect Laptop Bridge in Settings to sync edits).');
     } catch {
-      setStatusMsg('Could not load accounts from local Ultron API.');
+      setHandles(DEFAULT_FALLBACK_HANDLES);
+      setStatusMsg('Showing quick-launch platforms (connect Laptop Bridge in Settings to sync edits).');
     } finally {
       setLoading(false);
     }

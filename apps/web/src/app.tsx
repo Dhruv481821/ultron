@@ -13,6 +13,7 @@ import { PlanPanel } from './plan-panel.js';
 import { IntegrationsPanel } from './integrations-panel.js';
 import { CodeStudioPanel } from './code-studio-panel.js';
 import { HandlesPanel } from './handles-panel.js';
+import { getBridgeConfig, saveBridgeConfig } from './remote-bridge.js';
 
 type Tab =
   | 'overview'
@@ -148,6 +149,49 @@ export function App() {
     } catch {
       // Ignore
     }
+  };
+
+  const [bridgeUrl, setBridgeUrl] = useState(() => getBridgeConfig().apiUrl);
+  const [bridgeToken, setBridgeToken] = useState(() => getBridgeConfig().apiToken);
+  const [bridgeStatus, setBridgeStatus] = useState<string | null>(null);
+
+  const handleTestBridge = async () => {
+    setBridgeStatus('Testing connection...');
+    const targetUrl = bridgeUrl.trim().replace(/\/+$/, '');
+    const endpoint = targetUrl ? `${targetUrl}/v1/status` : '/api/v1/status';
+    const headers: Record<string, string> = {};
+    if (bridgeToken.trim()) {
+      headers['Authorization'] = `Bearer ${bridgeToken.trim()}`;
+    }
+    const started = performance.now();
+    try {
+      const res = await fetch(endpoint, { headers });
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        setBridgeStatus(`Error: HTTP ${res.status} (expected JSON from Ultron API)`);
+        return;
+      }
+      const ms = Math.round(performance.now() - started);
+      setBridgeStatus(`Connected (${ms} ms)`);
+    } catch (err) {
+      setBridgeStatus(
+        `Connection failed: ${err instanceof Error ? err.message : 'Network error'}`
+      );
+    }
+  };
+
+  const handleSaveBridge = () => {
+    saveBridgeConfig({ apiUrl: bridgeUrl.trim(), apiToken: bridgeToken.trim() });
+    setBridgeStatus('Saved! Reloading to connect...');
+    window.location.reload();
+  };
+
+  const handleResetBridge = () => {
+    setBridgeUrl('');
+    setBridgeToken('');
+    saveBridgeConfig({ apiUrl: '', apiToken: '' });
+    setBridgeStatus('Reset to same-origin local mode. Reloading...');
+    window.location.reload();
   };
 
   // Unknown stop state must not look like permission to dispatch. The backend remains authoritative.
@@ -746,6 +790,64 @@ export function App() {
                     >
                       Manage Handles (@)
                     </button>
+                  </section>
+                  <section className="companion-card">
+                    <h2>Laptop Bridge (Vercel &harr; Local ULTRON)</h2>
+                    <p>
+                      Connect this hosted Vercel UI to your local laptop backend tunnel so Chat,
+                      Calendar, Email, Tasks, and Approvals work remotely.
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '0.85rem' }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.82rem' }}>
+                        <span>Laptop Backend URL (leave empty for local same-origin)</span>
+                        <input
+                          type="url"
+                          className="companion-input"
+                          placeholder="https://xxxx.trycloudflare.com"
+                          value={bridgeUrl}
+                          onChange={(e) => setBridgeUrl(e.target.value)}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.82rem' }}>
+                        <span>API Bearer Token</span>
+                        <input
+                          type="password"
+                          className="companion-input"
+                          placeholder="Paste data/api-token"
+                          autoComplete="off"
+                          value={bridgeToken}
+                          onChange={(e) => setBridgeToken(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    {bridgeStatus && (
+                      <p style={{ fontSize: '0.82rem', marginBottom: '0.75rem', opacity: 0.9 }}>
+                        {bridgeStatus}
+                      </p>
+                    )}
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="companion-secondary"
+                        onClick={() => void handleTestBridge()}
+                      >
+                        Test Link
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-secondary"
+                        onClick={handleResetBridge}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-primary"
+                        onClick={handleSaveBridge}
+                      >
+                        Save &amp; Connect
+                      </button>
+                    </div>
                   </section>
                   <section className="companion-card">
                     <h2>Local integrations</h2>
