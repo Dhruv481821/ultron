@@ -5261,8 +5261,8 @@ body,
   box-sizing: border-box;
 }
 .ultron-plus-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border-radius: 9999px;
   border: 1px solid var(--border-color, rgba(139, 92, 246, 0.35));
@@ -5281,12 +5281,12 @@ body,
 }
 .ultron-plus-popover {
   position: absolute;
-  bottom: 32px;
+  bottom: 28px;
   left: 0;
-  width: 138px;
-  max-width: 75vw;
+  width: 122px;
+  max-width: 72vw;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--bg-surface, #ffffff);
   border: 1px solid var(--border-color, rgba(148, 163, 184, 0.28));
   box-shadow: 0 10px 22px rgba(15, 23, 42, 0.16);
@@ -5294,21 +5294,24 @@ body,
   flex-direction: column;
   gap: 1px;
   z-index: 40;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 .companion-app .ultron-plus-item,
 .ultron-plus-item {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   width: 100%;
-  padding: 4px 6px;
+  padding: 3px 5px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--text-main, #1e293b);
-  font-size: 11px;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1.2;
+  letter-spacing: 0.01em;
   text-align: left;
   cursor: pointer;
 }
@@ -5323,15 +5326,17 @@ body,
   font-weight: 600;
 }
 .ultron-plus-model {
-  padding-top: 3px;
+  padding-top: 2px;
   margin-top: 2px;
   border-top: 1px solid var(--border-color, rgba(148, 163, 184, 0.2));
 }
+.companion-app .ultron-plus-model .model-select-dropdown,
 .ultron-plus-model .model-select-dropdown {
   width: 100%;
-  font-size: 10.5px;
-  padding: 3px 5px;
-  border-radius: 6px;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  padding: 2px 4px;
+  border-radius: 5px;
   background: var(--bg-surface-elevated, #f8fafc);
   color: var(--text-main, #1e293b);
   border: 1px solid var(--border-color, rgba(148, 163, 184, 0.28));

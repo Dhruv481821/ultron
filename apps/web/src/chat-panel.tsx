@@ -102,6 +102,25 @@ export function ChatPanel({
   const [audioVolume, setAudioVolume] = useState<number>(0);
   const [standbyHeard, setStandbyHeard] = useState<string>('');
   const [plusMenuOpen, setPlusMenuOpen] = useState<boolean>(false);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!plusMenuOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setPlusMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlusMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [plusMenuOpen]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1427,7 +1446,7 @@ export function ChatPanel({
           />
 
           <div className="ultron-input-toolbar">
-            <div className="toolbar-left" style={{ position: 'relative' }}>
+            <div className="toolbar-left" ref={plusMenuRef} style={{ position: 'relative' }}>
               <input
                 type="file"
                 ref={fileInputRef}
@@ -1447,8 +1466,8 @@ export function ChatPanel({
                 onClick={() => setPlusMenuOpen((prev) => !prev)}
               >
                 <svg
-                  width="11"
-                  height="11"
+                  width="10"
+                  height="10"
                   viewBox="0 0 14 14"
                   fill="none"
                   aria-hidden="true"
