@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HandlesPanel } from './handles-panel.js';
 
 describe('HandlesPanel', () => {
+  afterEach(() => {
+    cleanup();
+  });
   it('renders 1-click launch buttons for Instagram, Telegram, WhatsApp, X, YouTube, Facebook', async () => {
     vi.stubGlobal('open', vi.fn());
     vi.stubGlobal(
@@ -37,5 +40,32 @@ describe('HandlesPanel', () => {
 
     fireEvent.click(screen.getByText('Open WhatsApp'));
     expect(window.open).toHaveBeenCalledWith('https://web.whatsapp.com', '_blank', 'noopener,noreferrer');
+  });
+
+  it('adds a custom marketing website and supports bulk import offline', async () => {
+    vi.stubGlobal('open', vi.fn());
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+
+    render(<HandlesPanel onAskUltron={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('+ Add Website')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText('+ Add Website'));
+    fireEvent.change(screen.getByPlaceholderText('e.g. Meta Ads Manager'), {
+      target: { value: 'HubSpot CRM' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('https://adsmanager.facebook.com'), {
+      target: { value: 'app.hubspot.com' }
+    });
+    fireEvent.click(screen.getByText('Save Website'));
+
+    await waitFor(() => {
+      expect(screen.getByText('Open HubSpot CRM')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText('Open HubSpot CRM'));
+    expect(window.open).toHaveBeenCalledWith('https://app.hubspot.com', '_blank', 'noopener,noreferrer');
   });
 });

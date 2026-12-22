@@ -102,8 +102,9 @@ export function resolveHandlesFilePath(customPath?: string): string {
 }
 
 export function buildProfileUrl(platform: string, handle: string, explicitUrl?: string): string {
-  if (explicitUrl && /^https?:\/\//i.test(explicitUrl.trim())) {
-    return explicitUrl.trim();
+  if (explicitUrl && explicitUrl.trim()) {
+    const raw = explicitUrl.trim();
+    return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
   }
   const clean = handle.trim().replace(/^@+/, '');
   if (!clean) {
@@ -191,6 +192,14 @@ export function upsertSocialHandle(
   } else {
     list.push(record);
   }
+  saveSocialHandles(list, customPath);
+  return list;
+}
+
+export function deleteSocialHandle(platform: string, customPath?: string): SocialHandleRecord[] {
+  const normalized = platform.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!normalized) return loadSocialHandles(customPath);
+  const list = loadSocialHandles(customPath).filter((h) => h.platform !== normalized);
   saveSocialHandles(list, customPath);
   return list;
 }

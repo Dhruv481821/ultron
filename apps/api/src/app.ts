@@ -48,6 +48,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   createHandlesOpenImplementation,
+  deleteSocialHandle,
   loadSocialHandles,
   upsertSocialHandle
 } from './tools/handles.js';
@@ -739,6 +740,11 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       { platform: request.params.platform },
       { invocationId: `handle-${Date.now()}`, signal: new AbortController().signal }
     );
+  });
+
+  app.delete<{ Params: { platform: string } }>('/v1/handles/:platform', async (request) => {
+    const handles = deleteSocialHandle(request.params.platform);
+    return { handles };
   });
 
   app.post<{ Body: CreateTaskRequest }>('/v1/tasks', async (request, reply): Promise<Task> => {
