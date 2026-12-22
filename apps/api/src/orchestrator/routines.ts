@@ -181,6 +181,56 @@ export class RoutineManager {
       createdAt: '2026-11-08T08:00:00Z'
     });
 
+    // Builtin Routine 6: Daily Instagram Edit & Upload Prep
+    this.register({
+      id: 'routine-daily-instagram-edit',
+      name: 'Daily Instagram Edit & Upload Prep',
+      description:
+        'Drafts a daily Instagram Reel/Post edit script with caption & hashtags, previews it, and opens your Instagram profile ready for upload.',
+      goalTemplate:
+        'Prepare daily Instagram edit draft for topic {{topic}} and open Instagram.',
+      parameters: [
+        {
+          name: 'topic',
+          description: 'Daily Instagram edit theme or topic',
+          defaultValue: 'AI & Marketing Growth'
+        }
+      ],
+      steps: [
+        {
+          id: 'step-1',
+          description: 'Draft daily Instagram Reel/Post edit & caption',
+          toolName: 'content.draft',
+          parameters: {
+            title: 'Daily Instagram Edit: {{topic}}',
+            targetPlatform: 'instagram',
+            content:
+              '# Daily Instagram Edit: {{topic}}\n\n- **Hook (0-3s):** Bold visual + 1-line problem statement.\n- **Edit (3-15s):** Fast-cut B-roll + captions.\n- **CTA:** Save & share with your team.\n\n**Hashtags:** #AIMarketing #Growth #Ultron #Reels'
+          }
+        },
+        {
+          id: 'step-2',
+          description: 'Preview Instagram edit draft',
+          toolName: 'content.preview',
+          parameters: {
+            title: 'Daily Instagram Edit: {{topic}}',
+            targetPlatform: 'instagram',
+            content:
+              '# Daily Instagram Edit: {{topic}}\n\n- **Hook (0-3s):** Bold visual + 1-line problem statement.\n- **Edit (3-15s):** Fast-cut B-roll + captions.\n- **CTA:** Save & share with your team.\n\n**Hashtags:** #AIMarketing #Growth #Ultron #Reels'
+          },
+          dependsOnStepId: 'step-1'
+        },
+        {
+          id: 'step-3',
+          description: 'Open Instagram handle for review and upload',
+          toolName: 'handles.open',
+          parameters: { platform: 'instagram' },
+          dependsOnStepId: 'step-2'
+        }
+      ],
+      createdAt: '2026-12-22T12:00:00Z'
+    });
+
     // Builtin Routine 5: Client Engagement & Stage Promotion Workflow (ADR-037 RED Gate)
     this.register({
       id: 'routine-client-engagement-upgrade',

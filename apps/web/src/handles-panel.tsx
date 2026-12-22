@@ -245,13 +245,54 @@ export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
     return false;
   };
 
+function buildClientProfileUrl(platform: string, handle: string, currentUrl: string): string {
+  const clean = handle.trim().replace(/^@+/, '');
+  const baseDefaults: Record<string, string> = {
+    instagram: 'https://www.instagram.com',
+    youtube: 'https://www.youtube.com',
+    facebook: 'https://www.facebook.com',
+    twitter: 'https://x.com',
+    x: 'https://x.com',
+    telegram: 'https://t.me',
+    whatsapp: 'https://web.whatsapp.com',
+    linkedin: 'https://www.linkedin.com',
+    github: 'https://github.com'
+  };
+  const normalizedCurrent = normalizeUrl(currentUrl).replace(/\/+$/, '');
+  const defaultBase = (baseDefaults[platform] ?? '').replace(/\/+$/, '');
+  // If user edited @handle and URL is still blank or the base platform domain, derive their profile URL
+  if (clean && (!normalizedCurrent || normalizedCurrent === defaultBase || normalizedCurrent === 'https://web.telegram.org')) {
+    switch (platform) {
+      case 'instagram':
+        return `https://www.instagram.com/${encodeURIComponent(clean)}/`;
+      case 'youtube':
+        return `https://www.youtube.com/@${encodeURIComponent(clean)}`;
+      case 'facebook':
+        return `https://www.facebook.com/${encodeURIComponent(clean)}`;
+      case 'twitter':
+      case 'x':
+        return `https://x.com/${encodeURIComponent(clean)}`;
+      case 'telegram':
+        return `https://t.me/${encodeURIComponent(clean)}`;
+      case 'linkedin':
+        return `https://www.linkedin.com/in/${encodeURIComponent(clean)}`;
+      case 'github':
+        return `https://github.com/${encodeURIComponent(clean)}`;
+      default:
+        break;
+    }
+  }
+  return normalizeUrl(currentUrl) || defaultBase || 'https://www.google.com';
+}
+
   const handleSave = async (item: SocialHandle) => {
     setStatusMsg('');
+    const resolvedUrl = buildClientProfileUrl(item.platform, item.handle, item.url);
     const synced = await upsertEntry({
       platform: item.platform,
       label: item.label,
       handle: item.handle,
-      url: item.url,
+      url: resolvedUrl,
       enabled: item.enabled
     });
     setEditingPlatform(null);
@@ -377,8 +418,18 @@ export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
   };
 
   const handleQuickOpen = async (item: SocialHandle) => {
-    setStatusMsg(`Opening ${item.label}…`);
-    window.open(item.url, '_blank', 'noopener,noreferrer');
+    const targetUrl = normalizeUrl(item.url) || 'https://www.google.com';
+    setStatusMsg(`Opening ${item.label} (${targetUrl})…`);
+    const win = window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    if (!win && typeof document !== 'undefined') {
+      const link = document.createElement('a');
+      link.href = targetUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
     try {
       await fetch(`/api/v1/handles/${encodeURIComponent(item.platform)}/open`, {
         method: 'POST'
