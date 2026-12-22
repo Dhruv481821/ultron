@@ -231,6 +231,55 @@ export class RoutineManager {
       createdAt: '2026-12-22T12:00:00Z'
     });
 
+    // Builtin Routine 7: Daily Automated Marketing Digest
+    this.register({
+      id: 'routine-daily-marketing-digest',
+      name: 'Daily Automated Marketing Digest',
+      description:
+        'Lists your enabled marketing handles/websites, drafts a daily executive marketing summary, and previews it.',
+      goalTemplate: 'Compile daily marketing digest for {{focus}}.',
+      parameters: [
+        {
+          name: 'focus',
+          description: 'Marketing channel or campaign focus',
+          defaultValue: 'Ads, SEO & Social Growth'
+        }
+      ],
+      steps: [
+        {
+          id: 'step-1',
+          description: 'Load enabled marketing handles & accounts',
+          toolName: 'handles.list',
+          parameters: {}
+        },
+        {
+          id: 'step-2',
+          description: 'Draft daily marketing executive brief',
+          toolName: 'content.draft',
+          parameters: {
+            title: 'Daily Marketing Digest: {{focus}}',
+            targetPlatform: 'marketing_digest',
+            content:
+              '# Daily Marketing Digest ({{focus}})\n\n- Checked configured marketing dashboards & social handles.\n- Ready for campaign review, UTM link tracking, and snapshot monitoring.'
+          },
+          dependsOnStepId: 'step-1'
+        },
+        {
+          id: 'step-3',
+          description: 'Preview marketing digest',
+          toolName: 'content.preview',
+          parameters: {
+            title: 'Daily Marketing Digest: {{focus}}',
+            targetPlatform: 'marketing_digest',
+            content:
+              '# Daily Marketing Digest ({{focus}})\n\n- Checked configured marketing dashboards & social handles.\n- Ready for campaign review, UTM link tracking, and snapshot monitoring.'
+          },
+          dependsOnStepId: 'step-2'
+        }
+      ],
+      createdAt: '2026-12-22T12:30:00Z'
+    });
+
     // Builtin Routine 5: Client Engagement & Stage Promotion Workflow (ADR-037 RED Gate)
     this.register({
       id: 'routine-client-engagement-upgrade',

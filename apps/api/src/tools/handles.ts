@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
@@ -7,6 +8,8 @@ import type { ToolImplementation } from './runner.js';
 export const HANDLES_LIST_TOOL_ID = 'handles.list';
 export const HANDLES_OPEN_TOOL_ID = 'handles.open';
 
+export type HandleCategory = 'Social' | 'Ads' | 'SEO' | 'CRM' | 'Analytics' | 'General';
+
 export interface SocialHandleRecord {
   platform: string;
   label: string;
@@ -14,6 +17,54 @@ export interface SocialHandleRecord {
   url: string;
   enabled: boolean;
   updatedAt: string;
+  category?: HandleCategory;
+  pinned?: boolean;
+  clickCount?: number;
+  lastOpenedAt?: string;
+}
+
+export interface HandleHealthResult {
+  platform: string;
+  label: string;
+  url: string;
+  ok: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  ssl: boolean;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface HandleSnapshotRecord {
+  platform: string;
+  url: string;
+  title: string;
+  hash: string;
+  textPreview: string;
+  contentLength: number;
+  checkedAt: string;
+  changed?: boolean;
+  diffSummary?: string;
+}
+
+export function autoCategorizeHandle(label: string, url: string): HandleCategory {
+  const text = `${label} ${url}`.toLowerCase();
+  if (/(adsmanager|ads\.google|tiktok\.com|campaignmanager|meta\s*ads|adroll|taboola)/.test(text)) {
+    return 'Ads';
+  }
+  if (/(semrush|ahrefs|moz|screaming|ubersuggest|search\.google|yoast|seo)/.test(text)) {
+    return 'SEO';
+  }
+  if (/(hubspot|salesforce|zoho|pipedrive|klaviyo|mailchimp|activecampaign|crm|shopify)/.test(text)) {
+    return 'CRM';
+  }
+  if (/(analytics|hotjar|mixpanel|amplitude|clarity|plausible|matomo|looker)/.test(text)) {
+    return 'Analytics';
+  }
+  if (/(instagram|telegram|whatsapp|twitter|x\.com|youtube|facebook|linkedin|discord|threads)/.test(text)) {
+    return 'Social';
+  }
+  return 'General';
 }
 
 const DEFAULT_HANDLES: SocialHandleRecord[] = [
@@ -168,7 +219,15 @@ export function saveSocialHandles(handles: SocialHandleRecord[], customPath?: st
 }
 
 export function upsertSocialHandle(
-  input: { platform: string; label?: string; handle?: string; url?: string; enabled?: boolean },
+  input: {
+    platform: string;
+    label?: string;
+    handle?: string;
+    url?: string;
+    enabled?: boolean;
+    category?: HandleCategory;
+    pinned?: boolean;
+  },
   customPath?: string
 ): SocialHandleRecord[] {
   const platform = input.platform.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
@@ -176,14 +235,21 @@ export function upsertSocialHandle(
 
   const list = loadSocialHandles(customPath);
   const existingIdx = list.findIndex((h) => h.platform === platform);
-  const handle = (input.handle ?? '').trim();
-  const url = buildProfileUrl(platform, handle, input.url);
+  const existing = existingIdx >= 0 ? list[existingIdx] : undefined;
+  const handle = (input.handle ?? existing?.handle ?? '').trim();
+  const explicitUrl = input.url ?? (input.handle !== undefined ? undefined : existing?.url);
+  const url = buildProfileUrl(platform, handle, explicitUrl);
+  const label = (input.label ?? existing?.label ?? platform).trim() || platform;
   const record: SocialHandleRecord = {
     platform,
-    label: (input.label ?? list[existingIdx]?.label ?? platform).trim() || platform,
+    label,
     handle,
     url,
-    enabled: input.enabled ?? list[existingIdx]?.enabled ?? true,
+    enabled: input.enabled ?? existing?.enabled ?? true,
+    category: input.category ?? existing?.category ?? autoCategorizeHandle(label, url),
+    pinned: input.pinned ?? existing?.pinned ?? false,
+    clickCount: existing?.clickCount ?? 0,
+    ...(existing?.lastOpenedAt ? { lastOpenedAt: existing.lastOpenedAt } : {}),
     updatedAt: new Date().toISOString()
   };
 
@@ -194,6 +260,213 @@ export function upsertSocialHandle(
   }
   saveSocialHandles(list, customPath);
   return list;
+}
+
+export function incrementHandleClick(platform: string, customPath?: string): SocialHandleRecord[] {
+  const normalized = platform.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const list = loadSocialHandles(customPath);
+  const idx = list.findIndex(
+    (h) => h.platform === normalized || h.label.toLowerCase() === platform.trim().toLowerCase()
+  );
+  if (idx >= 0 && list[idx]) {
+    list[idx] = {
+      ...list[idx]!,
+      clickCount: (list[idx]!.clickCount ?? 0) + 1,
+      lastOpenedAt: new Date().toISOString()
+    };
+    saveSocialHandles(list, customPath);
+  }
+  return list;
+}
+
+export async function checkHandleHealth(
+  item: Pick<SocialHandleRecord, 'platform' | 'label' | 'url'>,
+  timeoutMs = 4000
+): Promise<HandleHealthResult> {
+  const started = Date.now();
+  const ssl = /^https:\/\//i.test(item.url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let res = await fetch(item.url, { method: 'HEAD', signal: controller.signal, redirect: 'follow' });
+    if (res.status === 405 || res.status === 403) {
+      res = await fetch(item.url, { method: 'GET', signal: controller.signal, redirect: 'follow' });
+    }
+    return {
+      platform: item.platform,
+      label: item.label,
+      url: item.url,
+      ok: res.status >= 200 && res.status < 400,
+      statusCode: res.status,
+      latencyMs: Date.now() - started,
+      ssl,
+      checkedAt: new Date().toISOString()
+    };
+  } catch (err) {
+    return {
+      platform: item.platform,
+      label: item.label,
+      url: item.url,
+      ok: false,
+      statusCode: null,
+      latencyMs: Date.now() - started,
+      ssl,
+      checkedAt: new Date().toISOString(),
+      error: err instanceof Error ? err.message : 'Unreachable'
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function checkAllHandlesHealth(customPath?: string): Promise<HandleHealthResult[]> {
+  const handles = loadSocialHandles(customPath);
+  return Promise.all(handles.map((h) => checkHandleHealth(h)));
+}
+
+function resolveSnapshotsPath(customHandlesPath?: string): string {
+  const base = resolveHandlesFilePath(customHandlesPath);
+  return resolve(dirname(base), 'handle-snapshots.json');
+}
+
+export function loadHandleSnapshots(customHandlesPath?: string): Record<string, HandleSnapshotRecord> {
+  const snapPath = resolveSnapshotsPath(customHandlesPath);
+  if (!existsSync(snapPath)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(snapPath, 'utf-8')) as Record<string, HandleSnapshotRecord>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function snapshotHandlePage(
+  platform: string,
+  customHandlesPath?: string
+): Promise<HandleSnapshotRecord> {
+  const handles = loadSocialHandles(customHandlesPath);
+  const target = handles.find((h) => h.platform === platform.trim().toLowerCase());
+  if (!target) {
+    throw new Error(`Handle "${platform}" not found.`);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  let html = '';
+  try {
+    const res = await fetch(target.url, { method: 'GET', signal: controller.signal, redirect: 'follow' });
+    html = await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = (titleMatch?.[1] ?? target.label).replace(/\s+/g, ' ').trim();
+  const plain = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hash = createHash('sha256').update(plain).digest('hex').slice(0, 16);
+  const textPreview = plain.slice(0, 240);
+
+  const all = loadHandleSnapshots(customHandlesPath);
+  const prev = all[target.platform];
+  const changed = prev ? prev.hash !== hash : false;
+  const diffSummary = !prev
+    ? 'Baseline snapshot captured.'
+    : changed
+      ? `Page content changed (${prev.contentLength} -> ${plain.length} chars, title: "${title}").`
+      : 'No changes detected since last snapshot.';
+
+  const record: HandleSnapshotRecord = {
+    platform: target.platform,
+    url: target.url,
+    title,
+    hash,
+    textPreview,
+    contentLength: plain.length,
+    checkedAt: new Date().toISOString(),
+    changed,
+    diffSummary
+  };
+
+  all[target.platform] = record;
+  const snapPath = resolveSnapshotsPath(customHandlesPath);
+  if (!existsSync(dirname(snapPath))) {
+    mkdirSync(dirname(snapPath), { recursive: true });
+  }
+  writeFileSync(snapPath, JSON.stringify(all, null, 2), 'utf-8');
+  return record;
+}
+
+export function buildUtmUrl(
+  baseUrl: string,
+  params: { source?: string; medium?: string; campaign?: string; content?: string }
+): string {
+  const normalized = /^https?:\/\//i.test(baseUrl.trim()) ? baseUrl.trim() : `https://${baseUrl.trim()}`;
+  const url = new URL(normalized);
+  if (params.source?.trim()) url.searchParams.set('utm_source', params.source.trim());
+  if (params.medium?.trim()) url.searchParams.set('utm_medium', params.medium.trim());
+  if (params.campaign?.trim()) url.searchParams.set('utm_campaign', params.campaign.trim());
+  if (params.content?.trim()) url.searchParams.set('utm_content', params.content.trim());
+  return url.toString();
+}
+
+export function getHandlesAnalytics(customPath?: string): {
+  totalHandles: number;
+  totalClicks: number;
+  byCategory: Record<string, number>;
+  topClicked: Array<{ platform: string; label: string; clickCount: number; lastOpenedAt?: string }>;
+} {
+  const list = loadSocialHandles(customPath);
+  const byCategory: Record<string, number> = {};
+  let totalClicks = 0;
+  for (const item of list) {
+    const cat = item.category ?? autoCategorizeHandle(item.label, item.url);
+    byCategory[cat] = (byCategory[cat] ?? 0) + 1;
+    totalClicks += item.clickCount ?? 0;
+  }
+  const topClicked = [...list]
+    .sort((a, b) => (b.clickCount ?? 0) - (a.clickCount ?? 0))
+    .slice(0, 8)
+    .map((h) => ({
+      platform: h.platform,
+      label: h.label,
+      clickCount: h.clickCount ?? 0,
+      ...(h.lastOpenedAt ? { lastOpenedAt: h.lastOpenedAt } : {})
+    }));
+  return { totalHandles: list.length, totalClicks, byCategory, topClicked };
+}
+
+export function dispatchCampaignBrief(
+  brief: string,
+  platforms: string[],
+  customPath?: string
+): Array<{ platform: string; label: string; copy: string; url: string }> {
+  const cleanBrief = brief.trim();
+  const handles = loadSocialHandles(customPath);
+  const selected =
+    platforms.length > 0
+      ? handles.filter((h) => platforms.includes(h.platform))
+      : handles.filter((h) => h.enabled).slice(0, 6);
+
+  return selected.map((h) => {
+    let copy = cleanBrief;
+    if (h.platform === 'instagram') {
+      copy = `✨ ${cleanBrief}\n\n👉 Save & share this post!\n#Marketing #Growth #AI #Reels`;
+    } else if (h.platform === 'twitter' || h.platform === 'x') {
+      const short = cleanBrief.length > 220 ? `${cleanBrief.slice(0, 217)}...` : cleanBrief;
+      copy = `🧵 ${short}\n\n#BuildInPublic #Growth`;
+    } else if (h.platform === 'linkedin') {
+      copy = `Key Insight:\n\n${cleanBrief}\n\nWhat's your take? Drop a comment below. #MarketingStrategy #Leadership`;
+    } else if (h.platform === 'telegram') {
+      copy = `📢 Update:\n${cleanBrief}\n\n🔗 ${h.url}`;
+    } else {
+      copy = `[${h.label}] ${cleanBrief}`;
+    }
+    return { platform: h.platform, label: h.label, copy, url: h.url };
+  });
 }
 
 export function deleteSocialHandle(platform: string, customPath?: string): SocialHandleRecord[] {

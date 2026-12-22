@@ -4,8 +4,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { matchFastPathProposal } from '../src/orchestrator/orchestrator.js';
 import {
+  autoCategorizeHandle,
+  buildUtmUrl,
   createHandlesListImplementation,
   createHandlesOpenImplementation,
+  dispatchCampaignBrief,
+  getHandlesAnalytics,
+  incrementHandleClick,
   loadSocialHandles,
   upsertSocialHandle
 } from '../src/tools/handles.js';
@@ -59,5 +64,36 @@ describe('Social Handles Store, Tools & Fast-Paths', () => {
     expect(matchFastPathProposal('whatsapp kholo')?.arguments).toEqual({ platform: 'whatsapp' });
     expect(matchFastPathProposal('open my youtube')?.arguments).toEqual({ platform: 'youtube' });
     expect(matchFastPathProposal('list my handles')?.toolId).toBe('handles.list');
+  });
+
+  it('auto-categorizes marketing sites, builds UTM links, tracks clicks, and dispatches campaign copy', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ultron-handles-intel-'));
+    try {
+      const file = join(dir, 'handles.json');
+      expect(autoCategorizeHandle('Meta Ads', 'https://adsmanager.facebook.com')).toBe('Ads');
+      expect(autoCategorizeHandle('Semrush', 'https://www.semrush.com')).toBe('SEO');
+      expect(autoCategorizeHandle('HubSpot', 'https://app.hubspot.com')).toBe('CRM');
+      expect(autoCategorizeHandle('Google Analytics', 'https://analytics.google.com')).toBe('Analytics');
+
+      const utm = buildUtmUrl('https://ultron.dev', {
+        source: 'instagram',
+        medium: 'social',
+        campaign: 'launch'
+      });
+      expect(utm).toContain('utm_source=instagram');
+      expect(utm).toContain('utm_medium=social');
+      expect(utm).toContain('utm_campaign=launch');
+
+      incrementHandleClick('instagram', file);
+      incrementHandleClick('instagram', file);
+      const analytics = getHandlesAnalytics(file);
+      expect(analytics.totalClicks).toBe(2);
+
+      const dispatches = dispatchCampaignBrief('New AI Update live now!', ['instagram', 'twitter'], file);
+      expect(dispatches).toHaveLength(2);
+      expect(dispatches[0]?.copy).toContain('New AI Update live now!');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

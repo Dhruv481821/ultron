@@ -13,6 +13,7 @@ import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 import type { ToolCapabilityView } from '../tools/capability.js';
 import type { PermissionGateway } from '../tools/approval.js';
 import { extractMathExpression } from '../tools/app-tools.js';
+import { loadSocialHandles } from '../tools/handles.js';
 
 // ---------------------------------------------------------------------------
 // Input validation
@@ -1081,6 +1082,29 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
         toolId: 'handles.open',
         arguments: { platform: plat }
       };
+    }
+  }
+
+  // 19b. Dynamic Custom Website / Marketing Handle Voice Fast-Path ("open my HubSpot", "Semrush kholo")
+  const customOpenMatch =
+    lower.match(/^(?:please\s+|kripya\s+)?(?:open|launch|check)\s+(?:my\s+)?(.+?)(?:\s+website|\s+site|\s+dashboard|\s+handle)?$/i) ||
+    lower.match(/^(?:please\s+|kripya\s+)?(?:mera|meri|apna)?\s*(.+?)\s+(?:kholo|chalao|open\s+karo)$/i);
+  if (customOpenMatch && customOpenMatch[1]) {
+    const candidate = customOpenMatch[1].trim().toLowerCase();
+    if (candidate.length >= 2) {
+      const configured = loadSocialHandles();
+      const matched = configured.find(
+        (h) =>
+          h.enabled &&
+          (h.platform.toLowerCase() === candidate || h.label.toLowerCase() === candidate)
+      );
+      if (matched) {
+        return {
+          proposalId: `fast-${Date.now()}`,
+          toolId: 'handles.open',
+          arguments: { platform: matched.platform }
+        };
+      }
     }
   }
 

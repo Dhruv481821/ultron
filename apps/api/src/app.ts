@@ -47,10 +47,18 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
+  buildUtmUrl,
+  checkAllHandlesHealth,
   createHandlesOpenImplementation,
   deleteSocialHandle,
+  dispatchCampaignBrief,
+  getHandlesAnalytics,
+  incrementHandleClick,
+  loadHandleSnapshots,
   loadSocialHandles,
-  upsertSocialHandle
+  snapshotHandlePage,
+  upsertSocialHandle,
+  type HandleCategory
 } from './tools/handles.js';
 import { z } from 'zod';
 import { AUTHORIZED_BROWSER_REVIEW_TOKEN, type AppConfig } from './config.js';
@@ -724,7 +732,15 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   });
 
   app.put<{
-    Body: { platform: string; label?: string; handle?: string; url?: string; enabled?: boolean };
+    Body: {
+      platform: string;
+      label?: string;
+      handle?: string;
+      url?: string;
+      enabled?: boolean;
+      category?: HandleCategory;
+      pinned?: boolean;
+    };
   }>('/v1/handles', async (request, reply) => {
     const body = request.body;
     if (!body || typeof body.platform !== 'string' || !body.platform.trim()) {
@@ -735,6 +751,7 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
   });
 
   app.post<{ Params: { platform: string } }>('/v1/handles/:platform/open', async (request) => {
+    incrementHandleClick(request.params.platform);
     const impl = createHandlesOpenImplementation();
     return impl(
       { platform: request.params.platform },
@@ -746,6 +763,55 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     const handles = deleteSocialHandle(request.params.platform);
     return { handles };
   });
+
+  app.get('/v1/handles/health', async () => {
+    const health = await checkAllHandlesHealth();
+    return { health };
+  });
+
+  app.get('/v1/handles/snapshots', async () => {
+    return { snapshots: loadHandleSnapshots() };
+  });
+
+  app.post<{ Params: { platform: string } }>('/v1/handles/:platform/snapshot', async (request, reply) => {
+    try {
+      const snapshot = await snapshotHandlePage(request.params.platform);
+      return { snapshot };
+    } catch (err) {
+      return reply.status(400).send({
+        error: { code: 'snapshot_failed', message: err instanceof Error ? err.message : 'Snapshot failed' }
+      });
+    }
+  });
+
+  app.get('/v1/handles/analytics', async () => {
+    return getHandlesAnalytics();
+  });
+
+  app.post<{
+    Body: { url: string; source?: string; medium?: string; campaign?: string; content?: string };
+  }>('/v1/handles/utm', async (request, reply) => {
+    const body = request.body;
+    if (!body?.url?.trim()) {
+      return reply.status(400).send({ error: { code: 'invalid_input', message: 'url is required' } });
+    }
+    try {
+      return { utmUrl: buildUtmUrl(body.url, body) };
+    } catch {
+      return reply.status(400).send({ error: { code: 'invalid_url', message: 'Invalid base URL' } });
+    }
+  });
+
+  app.post<{ Body: { brief: string; platforms?: string[] } }>(
+    '/v1/handles/dispatch',
+    async (request, reply) => {
+      const body = request.body;
+      if (!body?.brief?.trim()) {
+        return reply.status(400).send({ error: { code: 'invalid_input', message: 'brief is required' } });
+      }
+      return { dispatches: dispatchCampaignBrief(body.brief, body.platforms ?? []) };
+    }
+  );
 
   app.post<{ Body: CreateTaskRequest }>('/v1/tasks', async (request, reply): Promise<Task> => {
     const parsed = createTaskSchema.safeParse(request.body);
