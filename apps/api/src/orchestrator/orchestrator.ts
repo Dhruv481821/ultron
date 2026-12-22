@@ -1314,15 +1314,34 @@ export function createOrchestrator(
         };
       }
 
+      // Live status-aware response for "what are you doing?" / "hlo ultron what are you doing?" / "kya kar rahe ho"
+      if (
+        /\b(?:what\s+are\s+you\s+doing|what\s+r\s+u\s+doing|wyd|kya\s+kar\s+rahe?\s+ho|kya\s+kr\s+rhe?\s+ho|how\s+are\s+you|how\s+is\s+it\s+going)\b/i.test(
+          lowerInput
+        )
+      ) {
+        const activeHandlesCount = loadSocialHandles().filter((h) => h.enabled).length;
+        const now12h = new Date().toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true
+        });
+        return {
+          reply: `Online and running smoothly, sir (${now12h}). I'm monitoring your local workspace, keeping ${activeHandlesCount} social & marketing handles ready for 1-click launch, and standing by on voice & AI tools. Want me to open a handle, check system health, or run your daily marketing digest?`,
+          model: 'ultron:fast-path',
+          outcome: 'text'
+        };
+      }
+
       // Greeting or wake-word presence check (e.g. "Ultron", "Hey Ultron", "Namaste Ultron", "Kaise ho Ultron")
       if (
-        /^(?:hey|hi|hello|yo|namaste|नमस्ते)?\s*ultron\s*[.?!]*$/i.test(lowerInput) ||
-        /^(?:are\s+you\s+there\s+ultron|ultron\s+are\s+you\s+there|are\s+you\s+listening|are\s+you\s+there|hello\s+ultron|hey\s+there|namaste\s+ultron|kaise\s+ho(?:\s+ultron)?|good\s+(?:morning|afternoon|evening)(?:\s+ultron)?)\??$/i.test(
+        /^(?:hey|hi|hlo|hello|yo|namaste|नमस्ते)?\s*ultron\s*[.?!]*$/i.test(lowerInput) ||
+        /^(?:are\s+you\s+there\s+ultron|ultron\s+are\s+you\s+there|are\s+you\s+listening|are\s+you\s+there|hello\s+ultron|hlo\s+ultron|hey\s+there|namaste\s+ultron|kaise\s+ho(?:\s+ultron)?|good\s+(?:morning|afternoon|evening)(?:\s+ultron)?)\??$/i.test(
           lowerInput
         )
       ) {
         return {
-          reply: 'Yes, sir? I am online and listening. How may I assist you?',
+          reply: 'Yes, sir? Systems are online and I am listening. What are we working on?',
           model: 'ultron:fast-path',
           outcome: 'text'
         };
