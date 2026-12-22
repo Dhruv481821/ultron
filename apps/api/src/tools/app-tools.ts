@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ToolDefinition } from '@ultron/contracts';
+import { loadSocialHandles } from './handles.js';
 import type { ToolImplementation } from './runner.js';
 import { evaluateArithmetic, resolveCalculatorBotScript } from './calculator.js';
 
@@ -508,7 +509,22 @@ export function createAppOpenImplementation(): ToolImplementation {
             startCmd = `start "" "${requestedApp}" "${resolvedTarget}"`;
           }
         } else {
-          startCmd = `start "" "${requestedApp}"`;
+          // Check configured social/marketing handles before falling back to raw shell executable
+          const lowerReq = requestedApp.trim().toLowerCase();
+          const handles = loadSocialHandles();
+          const handleMatch = handles.find(
+            (h) =>
+              h.platform.toLowerCase() === lowerReq ||
+              h.label.toLowerCase() === lowerReq ||
+              (lowerReq === 'insta' && h.platform === 'instagram') ||
+              (lowerReq === 'fb' && h.platform === 'facebook') ||
+              (lowerReq === 'x' && h.platform === 'twitter')
+          );
+          if (handleMatch?.url) {
+            startCmd = `start "" "${handleMatch.url}"`;
+          } else {
+            startCmd = `start "" "${requestedApp}"`;
+          }
         }
 
         const child = spawn('cmd.exe', ['/c', startCmd], {

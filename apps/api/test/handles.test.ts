@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { matchFastPathProposal } from '../src/orchestrator/orchestrator.js';
+import {
+  matchChainedFastPathProposals,
+  matchFastPathProposal
+} from '../src/orchestrator/orchestrator.js';
 import {
   autoCategorizeHandle,
   buildUtmUrl,
@@ -95,5 +98,19 @@ describe('Social Handles Store, Tools & Fast-Paths', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('routes handle browser summarize and chained image-gen + Instagram upload', () => {
+    const summarizeProp = matchFastPathProposal('Open instagram and summarize recent activity or key metrics');
+    expect(summarizeProp?.toolId).toBe('browser.act');
+    expect(summarizeProp?.arguments['url']).toContain('instagram.com');
+
+    const chain = matchChainedFastPathProposals(
+      'create an image of a sports car and upload it to instagram on the thrills page'
+    );
+    expect(chain).toHaveLength(2);
+    expect(chain?.[0]?.toolId).toBe('media.generate_image');
+    expect(chain?.[1]?.toolId).toBe('handles.open');
+    expect(chain?.[1]?.arguments).toEqual({ platform: 'instagram' });
   });
 });

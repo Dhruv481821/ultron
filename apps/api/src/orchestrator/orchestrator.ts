@@ -1051,6 +1051,41 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
     };
   }
 
+  // 18b. Handle AI Summarize / Fetch Leads: "Open instagram and summarize recent activity or key metrics"
+  const handleBrowserMatch = lower.match(
+    /^(?:open|check|on)\s+([a-z0-9_.-]+)(?:\s+and|\s*:)\s*(?:summarize|fetch|read|extract|inspect|check)\b/i
+  );
+  if (handleBrowserMatch && handleBrowserMatch[1]) {
+    const targetKey = handleBrowserMatch[1].toLowerCase();
+    const handles = loadSocialHandles();
+    const found = handles.find(
+      (h) => h.platform.toLowerCase() === targetKey || h.label.toLowerCase() === targetKey
+    );
+    if (found?.url) {
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'browser.act',
+        arguments: { url: found.url, steps: [{ action: 'extract' }] }
+      };
+    }
+  }
+
+  // 18c. Upload / Post to Social Handle: "upload it to instagram on the thrills page"
+  const uploadToHandleMatch = lower.match(
+    /^(?:please\s+)?(?:upload|post|share|publish)\s+(?:it|this|the\s+image|image|photo|pic|picture|reel)?\s*(?:to|on|par|pe)\s+(instagram|insta|facebook|fb|twitter|x|youtube|linkedin|telegram)(?:\s+(?:on|for|at|page)?\s*(?:the\s+)?([a-z0-9_.-]+?)(?:\s+page|\s+account|\s+profile)?)?$/i
+  );
+  if (uploadToHandleMatch && uploadToHandleMatch[1]) {
+    let plat = uploadToHandleMatch[1].toLowerCase();
+    if (plat === 'insta') plat = 'instagram';
+    if (plat === 'fb') plat = 'facebook';
+    if (plat === 'x') plat = 'twitter';
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'handles.open',
+      arguments: { platform: plat }
+    };
+  }
+
   // 19. Social & Account Handles: "open my instagram", "mera telegram kholo", "list my handles"
   if (
     /^(?:list|show)\s+(?:my\s+)?(?:social\s+)?(?:handles|accounts)|mere\s+(?:accounts|handles)\s+(?:dikhao|batao)$/i.test(
@@ -1113,7 +1148,10 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
 }
 
 export function matchChainedFastPathProposals(input: string): ToolProposal[] | undefined {
-  if (matchFastPathProposal(input) !== undefined) {
+  if (
+    matchFastPathProposal(input) !== undefined &&
+    !/\b(?:and|then|aur)\s+(?:upload|post|share|publish)\b/i.test(input)
+  ) {
     return undefined;
   }
   const parts = input
@@ -1427,6 +1465,19 @@ export function createOrchestrator(
             permissions.grant(inv);
           }
           const res = await toolRunner.run(inv);
+          if (res.success && inv.toolId === 'media.generate_image') {
+            const fp = (res.data as Record<string, unknown> | undefined)?.['filePath'];
+            if (typeof fp === 'string') {
+              stepReplies.push(
+                formatToolExecutionReply(inv.toolId, inv.arguments, buildToolResultMetadata(res)) +
+                  `\n\nSaved image path: \`${fp}\``
+              );
+              const bounded = buildToolResultMetadata(res);
+              lastInvocationMeta = buildToolInvocationMetadata(inv.toolId, inv.invocationId, inv.arguments);
+              lastResultMeta = bounded;
+              continue;
+            }
+          }
           const bounded = buildToolResultMetadata(res);
           lastInvocationMeta = buildToolInvocationMetadata(inv.toolId, inv.invocationId, inv.arguments);
           lastResultMeta = bounded;
