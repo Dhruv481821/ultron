@@ -96,24 +96,11 @@ describe('App Sidebar Toggles', () => {
     expect(screen.getByText('New chat')).toBeTruthy();
   });
 
-  it('toggles right Subsystems sidebar with close button and reopen button', () => {
+  it('moves Subsystems & Controls into Settings without a right sidebar', () => {
     render(<App />);
 
-    // Initially, right sidebar is open and has "SUBSYSTEMS" header
-    expect(screen.getByText('SUBSYSTEMS')).toBeTruthy();
-
-    // Find and click the close button inside the Subsystems sidebar header
-    const closeRightBtn = screen.getByLabelText('Close right sidebar');
-    fireEvent.click(closeRightBtn);
-
-    // Right sidebar should now be closed
     expect(screen.queryByText('SUBSYSTEMS')).toBeNull();
-
-    // Reopen via topbar Subsystems button
-    const toggleSubsystemsBtn = screen.getByText('Subsystems');
-    fireEvent.click(toggleSubsystemsBtn);
-
-    // Right sidebar should be visible again
-    expect(screen.getByText('SUBSYSTEMS')).toBeTruthy();
+    fireEvent.click(screen.getByText('Settings'));
+    expect(screen.getByText('Subsystems & Controls')).toBeTruthy();
   });
 });

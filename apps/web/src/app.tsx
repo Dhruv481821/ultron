@@ -78,12 +78,6 @@ export function App() {
     }
     return true;
   });
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      return false;
-    }
-    return true;
-  });
   const [notificationPermission, setNotificationPermission] = useState<string>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
   );
@@ -304,7 +298,6 @@ export function App() {
     setSearchText('');
     if (window.innerWidth < 768) {
       setLeftSidebarOpen(false);
-      setRightSidebarOpen(false);
     }
   };
   const sendPrompt = (value: string) => {
@@ -516,12 +509,6 @@ export function App() {
                 onClick={() => navigate('approvals')}
               >
                 ♧{pendingCount ? <i /> : null}
-              </button>
-              <button
-                className="companion-secondary"
-                onClick={() => setRightSidebarOpen((v) => !v)}
-              >
-                Subsystems
               </button>
             </div>
           </header>
@@ -862,57 +849,59 @@ export function App() {
                       Manage integrations
                     </button>
                   </section>
+                  <section className="companion-card">
+                    <h2>Subsystems &amp; Controls</h2>
+                    <p>
+                      Today&apos;s rhythm:{' '}
+                      <strong>
+                        {new Date().getDate()}{' '}
+                        {new Date().toLocaleDateString(undefined, { month: 'long', weekday: 'long' })}
+                      </strong>{' '}
+                      · Approval queue:{' '}
+                      <strong>
+                        {pendingCount === null ? 'Unavailable' : `${pendingCount} pending`}
+                      </strong>
+                    </p>
+                    <p>
+                      All execution uses ULTRON&apos;s local policy gateway. Review high-risk
+                      actions and manage browser alerts here.
+                    </p>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="companion-secondary"
+                        onClick={() => navigate('calendar')}
+                      >
+                        Open calendar
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-secondary"
+                        onClick={() => navigate('approvals')}
+                      >
+                        Review approvals
+                      </button>
+                      <button
+                        type="button"
+                        className="companion-secondary"
+                        onClick={() => navigate('audit')}
+                      >
+                        Security &amp; audit
+                      </button>
+                      {typeof Notification !== 'undefined' && (
+                        <button
+                          type="button"
+                          className="companion-secondary"
+                          onClick={() => void handleToggleNotifications()}
+                        >
+                          {notificationPermission === 'granted' ? 'Alerts On' : 'Enable Alerts'}
+                        </button>
+                      )}
+                    </div>
+                  </section>
                 </div>
               )}
             </main>
-            {rightSidebarOpen && (
-              <aside className="companion-right">
-                <div className="companion-right-head">
-                  <strong>SUBSYSTEMS</strong>
-                  <button
-                    className="companion-icon"
-                    aria-label="Close right sidebar"
-                    onClick={() => setRightSidebarOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-                <section className="companion-card">
-                  <h2>Today’s rhythm</h2>
-                  <div className="companion-date">
-                    {new Date().getDate()}{' '}
-                    <small>
-                      {new Date().toLocaleDateString(undefined, { month: 'long', weekday: 'long' })}
-                    </small>
-                  </div>
-                  <button className="companion-secondary" onClick={() => navigate('calendar')}>
-                    Open calendar
-                  </button>
-                </section>
-                <section className="companion-card">
-                  <h2>Approval queue</h2>
-                  <p>{pendingCount === null ? 'Unavailable' : pendingCount + ' pending'}</p>
-                  <button className="companion-secondary" onClick={() => navigate('approvals')}>
-                    Review
-                  </button>
-                </section>
-                <section className="companion-card companion-privacy">
-                  <h2>You're in control.</h2>
-                  <p>All execution uses ULTRON’s local policy gateway. Review high-risk actions.</p>
-                  <button className="companion-secondary" onClick={() => navigate('audit')}>
-                    Security & audit
-                  </button>
-                </section>
-                {typeof Notification !== 'undefined' && (
-                  <button
-                    className="companion-secondary"
-                    onClick={() => void handleToggleNotifications()}
-                  >
-                    {notificationPermission === 'granted' ? 'Alerts On' : 'Enable Alerts'}
-                  </button>
-                )}
-              </aside>
-            )}
           </div>
         </div>
       </div>
