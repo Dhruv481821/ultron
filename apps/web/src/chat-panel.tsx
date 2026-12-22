@@ -1446,7 +1446,20 @@ export function ChatPanel({
                 title="Attach, @workspace, Voice & Model"
                 onClick={() => setPlusMenuOpen((prev) => !prev)}
               >
-                +
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M7 2v10M2 7h10"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
 
               {plusMenuOpen && (

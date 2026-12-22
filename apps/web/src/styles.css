@@ -5248,72 +5248,96 @@ body,
   box-sizing: border-box;
 }
 .ultron-plus-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border-radius: 9999px;
-  border: 1px solid rgba(139, 92, 246, 0.4);
-  background: rgba(139, 92, 246, 0.16);
+  border: 1px solid var(--border-color, rgba(139, 92, 246, 0.35));
+  background: rgba(139, 92, 246, 0.14);
   color: var(--text-main, #1e293b);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.14s ease, transform 0.14s ease;
+  transition: background 0.14s ease, transform 0.14s ease, border-color 0.14s ease;
 }
 .ultron-plus-btn:hover {
-  background: rgba(139, 92, 246, 0.28);
+  background: rgba(139, 92, 246, 0.24);
+  border-color: var(--accent, #8b5cf6);
   transform: scale(1.06);
 }
 .ultron-plus-popover {
   position: absolute;
-  bottom: 42px;
+  bottom: 38px;
   left: 0;
-  min-width: 210px;
-  max-width: min(280px, 85vw);
-  padding: 6px;
+  width: 176px;
+  max-width: 82vw;
+  padding: 4px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.4);
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-color, rgba(148, 163, 184, 0.28));
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   z-index: 40;
 }
 .ultron-plus-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 5px 8px;
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #e2e8f0;
-  font-size: 12.5px;
+  color: var(--text-main, #1e293b);
+  font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.2;
   text-align: left;
   cursor: pointer;
 }
 .ultron-plus-item:hover {
-  background: rgba(139, 92, 246, 0.18);
+  background: rgba(139, 92, 246, 0.12);
 }
 .ultron-plus-item.active {
-  background: rgba(139, 92, 246, 0.24);
-  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.16);
+  color: var(--accent, #6d28d9);
+  font-weight: 600;
 }
 .ultron-plus-model {
   padding-top: 4px;
   margin-top: 2px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  border-top: 1px solid var(--border-color, rgba(148, 163, 184, 0.2));
 }
 .ultron-plus-model .model-select-dropdown {
   width: 100%;
-  font-size: 12px;
-  padding: 6px 8px;
+  font-size: 11.5px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--bg-surface-elevated, #f8fafc);
+  color: var(--text-main, #1e293b);
+  border: 1px solid var(--border-color, rgba(148, 163, 184, 0.28));
+}
+.ultron-textarea {
+  color: var(--text-main);
+}
+.ultron-textarea::placeholder {
+  color: var(--text-muted);
+}
+.ultron-send-btn {
+  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  color: #ffffff;
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  border-radius: 9999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ultron-send-btn:disabled {
+  opacity: 0.6;
+  color: #ffffff;
 }
 @media (max-width: 768px) {
   .ultron-floating-input-box {
