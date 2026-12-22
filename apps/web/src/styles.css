@@ -5295,25 +5295,28 @@ body,
   gap: 1px;
   z-index: 40;
 }
+.companion-app .ultron-plus-item,
 .ultron-plus-item {
   display: flex;
   align-items: center;
   gap: 5px;
   width: 100%;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--text-main, #1e293b);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
   text-align: left;
   cursor: pointer;
 }
+.companion-app .ultron-plus-item:hover,
 .ultron-plus-item:hover {
   background: rgba(139, 92, 246, 0.12);
 }
+.companion-app .ultron-plus-item.active,
 .ultron-plus-item.active {
   background: rgba(139, 92, 246, 0.16);
   color: var(--accent, #6d28d9);
