@@ -30,15 +30,15 @@ describe('HandlesPanel', () => {
     render(<HandlesPanel onAskUltron={vi.fn()} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Open Instagram')).toBeTruthy();
-      expect(screen.getByText('Open Telegram')).toBeTruthy();
-      expect(screen.getByText('Open WhatsApp')).toBeTruthy();
-      expect(screen.getByText('Open X (Twitter)')).toBeTruthy();
-      expect(screen.getByText('Open YouTube')).toBeTruthy();
-      expect(screen.getByText('Open Facebook')).toBeTruthy();
+      expect(screen.getByLabelText('Open Instagram')).toBeTruthy();
+      expect(screen.getByLabelText('Open Telegram')).toBeTruthy();
+      expect(screen.getByLabelText('Open WhatsApp')).toBeTruthy();
+      expect(screen.getByLabelText('Open X (Twitter)')).toBeTruthy();
+      expect(screen.getByLabelText('Open YouTube')).toBeTruthy();
+      expect(screen.getByLabelText('Open Facebook')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText('Open WhatsApp'));
+    fireEvent.click(screen.getByLabelText('Open WhatsApp'));
     expect(window.open).toHaveBeenCalledWith('https://web.whatsapp.com', '_blank', 'noopener,noreferrer');
   });
 
@@ -62,10 +62,10 @@ describe('HandlesPanel', () => {
     fireEvent.click(screen.getByText('Save Website'));
 
     await waitFor(() => {
-      expect(screen.getByText('Open HubSpot CRM')).toBeTruthy();
+      expect(screen.getByLabelText('Open HubSpot CRM')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText('Open HubSpot CRM'));
+    fireEvent.click(screen.getByLabelText('Open HubSpot CRM'));
     expect(window.open).toHaveBeenCalledWith('https://app.hubspot.com', '_blank', 'noopener,noreferrer');
   });
 });

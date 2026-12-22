@@ -608,132 +608,40 @@ function buildClientProfileUrl(platform: string, handle: string, currentUrl: str
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
-            gap: '14px'
+            gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))',
+            gap: '14px',
+            alignItems: 'start'
           }}
         >
-          {filteredHandles.map((item) => {
-            const isEditing = editingPlatform === item.platform;
-            return (
-              <section
-                key={item.platform}
-                className="companion-card handle-card"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
-                  cursor: isEditing ? 'default' : 'pointer'
-                }}
-                onClick={() => {
-                  if (!isEditing) {
-                    void handleQuickOpen(item);
-                  }
+          {filteredHandles.map((item) => (
+            <button
+              key={item.platform}
+              type="button"
+              className="companion-card handle-card"
+              aria-label={`Open ${item.label}`}
+              title={`Open ${item.label} (${item.url})`}
+              onClick={() => void handleQuickOpen(item)}
+            >
+              <span
+                role="button"
+                tabIndex={-1}
+                className="handle-tile-remove"
+                title={`Remove ${item.label}`}
+                aria-label={`Remove ${item.label}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleDelete(item);
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                  <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px', fontSize: '1.02rem' }}>
-                    <PlatformLogo item={item} />
-                    <span>{item.label}</span>
-                  </h2>
-                  <button
-                    type="button"
-                    className="companion-icon"
-                    title={`Edit ${item.label}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditingPlatform(isEditing ? null : item.platform);
-                    }}
-                  >
-                    ⚙
-                  </button>
-                </div>
-
-                {item.handle && !isEditing && (
-                  <small style={{ opacity: 0.75 }}>{item.handle}</small>
-                )}
-
-                {!isEditing ? (
-                  <div
-                    style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      className="companion-primary"
-                      style={{ flex: 1 }}
-                      onClick={() => void handleQuickOpen(item)}
-                    >
-                      Open {item.label}
-                    </button>
-                    <button
-                      type="button"
-                      className="companion-secondary"
-                      title={`Ask Ultron about ${item.label}`}
-                      onClick={() => onAskUltron(`open my ${item.label}`)}
-                    >
-                      Ultron
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <label className="companion-label">
-                      Website Name
-                      <input
-                        value={item.label}
-                        onChange={(e) => updateLocal(item.platform, { label: e.target.value })}
-                      />
-                    </label>
-                    <label className="companion-label">
-                      URL
-                      <input
-                        placeholder={`https://${item.platform}.com/...`}
-                        value={item.url}
-                        onChange={(e) => updateLocal(item.platform, { url: e.target.value })}
-                      />
-                    </label>
-                    <label className="companion-label">
-                      @Handle (optional)
-                      <input
-                        placeholder="@account"
-                        value={item.handle}
-                        onChange={(e) => updateLocal(item.platform, { handle: e.target.value })}
-                      />
-                    </label>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="companion-secondary"
-                        onClick={() => void handleSave(item)}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-secondary"
-                        onClick={() => {
-                          const next = !item.enabled;
-                          updateLocal(item.platform, { enabled: next });
-                          void handleSave({ ...item, enabled: next });
-                        }}
-                      >
-                        {item.enabled ? 'Ultron: On' : 'Ultron: Off'}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-secondary"
-                        onClick={() => void handleDelete(item)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
-            );
-          })}
+                ×
+              </span>
+              <PlatformLogo item={item} />
+              <span className="handle-tile-label">{item.label}</span>
+              {item.handle && (
+                <small style={{ opacity: 0.65, fontSize: '11px' }}>{item.handle}</small>
+              )}
+            </button>
+          ))}
         </div>
       )}
     </div>
