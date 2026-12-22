@@ -22,6 +22,7 @@ describe('Social Handles Store, Tools & Fast-Paths', () => {
       expect(platforms).toContain('facebook');
       expect(platforms).toContain('twitter');
       expect(platforms).toContain('telegram');
+      expect(platforms).toContain('whatsapp');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -54,6 +55,8 @@ describe('Social Handles Store, Tools & Fast-Paths', () => {
   it('routes natural English and Hindi handle commands via fast-path', () => {
     expect(matchFastPathProposal('open my instagram')?.toolId).toBe('handles.open');
     expect(matchFastPathProposal('mera telegram kholo')?.arguments).toEqual({ platform: 'telegram' });
+    expect(matchFastPathProposal('open my whatsapp')?.arguments).toEqual({ platform: 'whatsapp' });
+    expect(matchFastPathProposal('whatsapp kholo')?.arguments).toEqual({ platform: 'whatsapp' });
     expect(matchFastPathProposal('open my youtube')?.arguments).toEqual({ platform: 'youtube' });
     expect(matchFastPathProposal('list my handles')?.toolId).toBe('handles.list');
   });

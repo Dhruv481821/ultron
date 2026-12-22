@@ -26,18 +26,18 @@ const DEFAULT_HANDLES: SocialHandleRecord[] = [
     updatedAt: ''
   },
   {
-    platform: 'youtube',
-    label: 'YouTube',
+    platform: 'telegram',
+    label: 'Telegram',
     handle: '',
-    url: 'https://www.youtube.com',
+    url: 'https://web.telegram.org',
     enabled: true,
     updatedAt: ''
   },
   {
-    platform: 'facebook',
-    label: 'Facebook',
+    platform: 'whatsapp',
+    label: 'WhatsApp',
     handle: '',
-    url: 'https://www.facebook.com',
+    url: 'https://web.whatsapp.com',
     enabled: true,
     updatedAt: ''
   },
@@ -50,10 +50,18 @@ const DEFAULT_HANDLES: SocialHandleRecord[] = [
     updatedAt: ''
   },
   {
-    platform: 'telegram',
-    label: 'Telegram',
+    platform: 'youtube',
+    label: 'YouTube',
     handle: '',
-    url: 'https://web.telegram.org',
+    url: 'https://www.youtube.com',
+    enabled: true,
+    updatedAt: ''
+  },
+  {
+    platform: 'facebook',
+    label: 'Facebook',
+    handle: '',
+    url: 'https://www.facebook.com',
     enabled: true,
     updatedAt: ''
   },
@@ -113,6 +121,10 @@ export function buildProfileUrl(platform: string, handle: string, explicitUrl?: 
       return `https://x.com/${encodeURIComponent(clean)}`;
     case 'telegram':
       return `https://t.me/${encodeURIComponent(clean)}`;
+    case 'whatsapp': {
+      const digits = clean.replace(/[^0-9]/g, '');
+      return digits.length >= 7 ? `https://wa.me/${digits}` : 'https://web.whatsapp.com';
+    }
     case 'linkedin':
       return `https://www.linkedin.com/in/${encodeURIComponent(clean)}`;
     case 'github':

@@ -15,10 +15,11 @@ interface HandlesPanelProps {
 
 const PLATFORM_ICONS: Record<string, string> = {
   instagram: '📸',
+  telegram: '✈️',
+  whatsapp: '💬',
+  twitter: '𝕏',
   youtube: '▶️',
   facebook: '📘',
-  twitter: '𝕏',
-  telegram: '✈️',
   linkedin: '💼',
   github: '🐙',
   discord: '🎮'

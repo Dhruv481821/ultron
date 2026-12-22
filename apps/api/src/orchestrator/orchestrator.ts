@@ -1064,10 +1064,10 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
 
   const handleOpenMatch =
     lower.match(
-      /^(?:please\s+|kripya\s+)?(?:open|launch|check)\s+(?:my\s+)?(instagram|insta|facebook|fb|twitter|x|telegram|linkedin|discord|youtube)\s*(?:account|handle|profile|channel)?$/i
+      /^(?:please\s+|kripya\s+)?(?:open|launch|check)\s+(?:my\s+)?(instagram|insta|facebook|fb|twitter|x|telegram|whatsapp|linkedin|discord|youtube)\s*(?:account|handle|profile|channel)?$/i
     ) ||
     lower.match(
-      /^(?:please\s+|kripya\s+)?(?:mera|meri|apna)?\s*(instagram|insta|facebook|fb|twitter|x|telegram|linkedin|discord|youtube)\s+(?:kholo|chalao|open\s+karo)$/i
+      /^(?:please\s+|kripya\s+)?(?:mera|meri|apna)?\s*(instagram|insta|facebook|fb|twitter|x|telegram|whatsapp|linkedin|discord|youtube)\s+(?:kholo|chalao|open\s+karo)$/i
     );
   if (handleOpenMatch && handleOpenMatch[1]) {
     let plat = handleOpenMatch[1].toLowerCase();
