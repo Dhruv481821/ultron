@@ -528,8 +528,8 @@ export function HandlesPanel({ onAskUltron }: HandlesPanelProps) {
       if (utmCampaign.trim()) u.searchParams.set('utm_campaign', utmCampaign.trim());
       const out = u.toString();
       setUtmResult(out);
-      void navigator.clipboard?.writeText(out);
-      setStatusMsg('UTM link generated & copied to clipboard.');
+      void navigator.clipboard?.writeText(out).catch(() => undefined);
+      setStatusMsg('UTM link generated & ready.');
     } catch {
       setStatusMsg('Enter a valid URL for UTM generation.');
     }
