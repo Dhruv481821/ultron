@@ -99,6 +99,11 @@ function buildToolsPreamble(tools: ReadonlyArray<ToolCapability>): string {
     '- Web Search: When the user asks to search the web, lookup real-time information, check current events, weather, news, definitions, or documentation (e.g. "search the web for...", "who is...", "what is the latest...", "lookup..."), propose web.search with {"query": "..."}.\n' +
     '- Image & Video Generation: When the user asks to generate, create, draw, paint, or make an image, picture, photo, artwork, or wallpaper (e.g. "generate an image of...", "create a picture of a Porsche", "draw an AI robot"), propose media.generate_image with a detailed, creative prompt in {"prompt": "..."}. When asked to generate or make a video or animation (e.g. "create a video of...", "make an animation of a spaceship"), propose media.generate_video with {"prompt": "..."}.\n' +
     '- Multilingual Hindi & Hinglish Understanding: You effortlessly interpret queries and action commands spoken in Hindi, Devanagari, or Romanized Hinglish (e.g. "kholo", "chalao" = open/launch; "banao", "generate karo", "dikhao" = create/generate; "band karo" = close; "batao", "samjhao" = explain/tell; "badhao", "tez karo" = increase; "kam karo", "dheemi karo" = decrease; "mera naam" = user identity). Always propose the exact appropriate tool regardless of whether the user prompted in English or Hindi.\n\n' +
+    'Few-Shot Reasoning & Tool-Calling Examples:\n' +
+    '- User: "Plan my day" -> Ask in plain text what tasks, priorities, and timings they want to schedule today (do NOT invent fake meetings or call calendar.create without details).\n' +
+    '- User: "Open my Instagram" -> Output ONLY: {"proposalId":"ex-1","toolId":"handles.open","arguments":{"platform":"instagram"}}\n' +
+    '- User: "Volume kam karo" -> Output ONLY: {"proposalId":"ex-2","toolId":"system.control","arguments":{"action":"volume_down"}}\n' +
+    '- User: "What is my name?" -> Answer directly from <retrieved_memory> in natural text with zero JSON.\n\n' +
     'To invoke a tool, respond with ONLY a single JSON object in exactly this shape, ' +
     'and nothing else - no explanation, no markdown code fence, no extra text before or after it:\n' +
     '{"proposalId": "<a short unique id you invent>", "toolId": "<the exact tool id above>", "arguments": { ... }}\n\n' +

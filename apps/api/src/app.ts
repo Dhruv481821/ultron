@@ -46,6 +46,7 @@ import type {
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { indexVectorDocument, searchVectorRag } from './memory/vector-rag.js';
 import {
   buildUtmUrl,
   checkAllHandlesHealth,
@@ -810,6 +811,38 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
         return reply.status(400).send({ error: { code: 'invalid_input', message: 'brief is required' } });
       }
       return { dispatches: dispatchCampaignBrief(body.brief, body.platforms ?? []) };
+    }
+  );
+
+  app.post<{ Body: { id?: string; source?: string; text: string } }>(
+    '/v1/rag/index',
+    async (request, reply) => {
+      const body = request.body;
+      if (!body?.text?.trim()) {
+        return reply.status(400).send({ error: { code: 'invalid_input', message: 'text is required' } });
+      }
+      const chunk = await indexVectorDocument(
+        {
+          id: body.id?.trim() || `doc-${Date.now()}`,
+          source: body.source?.trim() || 'user',
+          text: body.text
+        },
+        { ollamaBaseUrl: config.ollamaBaseUrl }
+      );
+      return { chunk: { id: chunk.id, source: chunk.source, dims: chunk.embedding.length, updatedAt: chunk.updatedAt } };
+    }
+  );
+
+  app.get<{ Querystring: { q?: string; topK?: string } }>(
+    '/v1/rag/search',
+    async (request, reply) => {
+      const q = (request.query?.q ?? '').trim();
+      if (!q) {
+        return reply.status(400).send({ error: { code: 'invalid_input', message: 'q query parameter is required' } });
+      }
+      const topK = request.query?.topK ? Math.min(10, Math.max(1, parseInt(request.query.topK, 10) || 4)) : 4;
+      const hits = await searchVectorRag(q, { topK, ollamaBaseUrl: config.ollamaBaseUrl });
+      return { hits };
     }
   );
 

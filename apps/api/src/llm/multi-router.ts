@@ -258,6 +258,16 @@ export class MultiProviderRouter implements LLMProvider {
         if (isWebResearch && this.providers.gemini) {
           return { providerKey: 'gemini', provider: this.providers.gemini };
         }
+
+        // E. Complex reasoning, strategy, coding, analysis -> prefer cloud Gemini when available
+        const isComplexReasoning =
+          lower.length > 100 ||
+          /\b(?:plan|strategy|campaign|architect|debug|refactor|explain|compare|analyze|summarize|write\s+code|script)\b/i.test(
+            lower
+          );
+        if (isComplexReasoning && this.providers.gemini) {
+          return { providerKey: 'gemini', provider: this.providers.gemini };
+        }
       }
 
       const defaultProv = this.providers[this.defaultProviderKey];

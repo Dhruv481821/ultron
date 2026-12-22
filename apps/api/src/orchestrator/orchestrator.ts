@@ -13,6 +13,7 @@ import { ToolRunnerError, type ToolRunner } from '../tools/runner.js';
 import type { ToolCapabilityView } from '../tools/capability.js';
 import type { PermissionGateway } from '../tools/approval.js';
 import { extractMathExpression } from '../tools/app-tools.js';
+import { searchVectorRag } from '../memory/vector-rag.js';
 import { loadSocialHandles } from '../tools/handles.js';
 
 // ---------------------------------------------------------------------------
@@ -1281,6 +1282,22 @@ export function createOrchestrator(
           memories = memory.retrieve(parsed.data.input);
         } catch {
           throw new OrchestrationError('memory_unavailable', 'Memory retrieval is unavailable.');
+        }
+      }
+
+      // Augment with Vector Embeddings RAG hits + active Handles context (non-fatal)
+      if (memories.length < 5) {
+        try {
+          const ragHits = await searchVectorRag(parsed.data.input, { topK: 2 });
+          if (ragHits.length > 0) {
+            const seen = new Set(memories.map((m) => m.id));
+            const extra: PromptMemoryItem[] = ragHits
+              .filter((h) => !seen.has(h.id))
+              .map((h) => ({ id: h.id, type: 'note' as const, content: `[${h.source}] ${h.text}` }));
+            memories = [...memories, ...extra].slice(0, 5);
+          }
+        } catch {
+          // non-fatal
         }
       }
 
