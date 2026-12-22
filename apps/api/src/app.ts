@@ -46,6 +46,10 @@ import type {
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
+import {
+  loadSocialHandles,
+  upsertSocialHandle
+} from './tools/handles.js';
 import { z } from 'zod';
 import { AUTHORIZED_BROWSER_REVIEW_TOKEN, type AppConfig } from './config.js';
 import { openDatabase, type DatabaseConnection } from './database.js';
@@ -711,6 +715,21 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
       }
     }
     return { online: false };
+  });
+
+  app.get('/v1/handles', async () => {
+    return { handles: loadSocialHandles() };
+  });
+
+  app.put<{
+    Body: { platform: string; label?: string; handle?: string; url?: string; enabled?: boolean };
+  }>('/v1/handles', async (request, reply) => {
+    const body = request.body;
+    if (!body || typeof body.platform !== 'string' || !body.platform.trim()) {
+      return reply.status(400).send({ error: { code: 'invalid_input', message: 'platform is required' } });
+    }
+    const handles = upsertSocialHandle(body);
+    return { handles };
   });
 
   app.post<{ Body: CreateTaskRequest }>('/v1/tasks', async (request, reply): Promise<Task> => {

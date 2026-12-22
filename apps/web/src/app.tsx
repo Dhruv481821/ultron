@@ -12,11 +12,13 @@ import { WorkspacePanel } from './workspace-panel.js';
 import { PlanPanel } from './plan-panel.js';
 import { IntegrationsPanel } from './integrations-panel.js';
 import { CodeStudioPanel } from './code-studio-panel.js';
+import { HandlesPanel } from './handles-panel.js';
 
 type Tab =
   | 'overview'
   | 'calendar'
   | 'email'
+  | 'handles'
   | 'settings'
   | 'chat'
   | 'studio'
@@ -32,6 +34,7 @@ const TAB_LABELS: Record<Tab, string> = {
   overview: 'Overview',
   calendar: 'Calendar',
   email: 'Email',
+  handles: 'Handles',
   settings: 'Settings',
   chat: 'Chat & Planning',
   studio: 'Code Studio & Live Preview',
@@ -242,6 +245,7 @@ export function App() {
     { tab: 'memory', icon: '✧', title: 'Memory' },
     { tab: 'calendar', icon: '▣', title: 'Calendar' },
     { tab: 'email', icon: '✉', title: 'Email' },
+    { tab: 'handles', icon: '@', title: 'Handles' },
     { tab: 'approvals', icon: '✓', title: 'Approvals' },
     { tab: 'audit', icon: '⛨', title: 'Security' },
     { tab: 'tasks', icon: '☷', title: 'Tasks' },
@@ -686,6 +690,13 @@ export function App() {
                   )}
                 </div>
               )}
+              {activeTab === 'handles' && (
+                <HandlesPanel
+                  onAskUltron={(cmd) => {
+                    sendPrompt(cmd);
+                  }}
+                />
+              )}
               {activeTab === 'settings' && (
                 <div className="companion-overview">
                   <div className="companion-welcome">
@@ -722,6 +733,19 @@ export function App() {
                         {desktop ? 'On' : 'Off'}
                       </button>
                     </div>
+                  </section>
+                  <section className="companion-card">
+                    <h2>Social &amp; Account Handles</h2>
+                    <p>
+                      Connect and manage your Instagram, YouTube, Facebook, X (Twitter), Telegram
+                      and other accounts so you and Ultron can access them directly.
+                    </p>
+                    <button
+                      className="companion-secondary"
+                      onClick={() => navigate('handles')}
+                    >
+                      Manage Handles (@)
+                    </button>
                   </section>
                   <section className="companion-card">
                     <h2>Local integrations</h2>

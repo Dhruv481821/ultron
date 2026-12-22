@@ -178,6 +178,14 @@ import {
   createSystemDiagnosticsImplementation,
   createSystemDiagnosticsToolDefinition
 } from './jarvis-suite.js';
+import {
+  HANDLES_LIST_TOOL_ID,
+  HANDLES_OPEN_TOOL_ID,
+  createHandlesListImplementation,
+  createHandlesListToolDefinition,
+  createHandlesOpenImplementation,
+  createHandlesOpenToolDefinition
+} from './handles.js';
 import { createPendingInvocationStore, type PendingInvocationStore } from './pending-store.js';
 import { createPolicyGateway, type PolicyGateway } from './policy.js';
 import { createProposalValidator, type ProposalValidator } from './proposal.js';
@@ -442,6 +450,8 @@ export function createToolSystem(
   registry.register(createFileSearchContentToolDefinition());
   registry.register(createDesktopActToolDefinition());
   registry.register(createBrowserActToolDefinition());
+  registry.register(createHandlesListToolDefinition());
+  registry.register(createHandlesOpenToolDefinition());
 
   if (options.tasks) {
     registry.register(createTaskCreateToolDefinition());
@@ -620,6 +630,8 @@ export function createToolSystem(
     BROWSER_ACT_TOOL_ID,
     createBrowserActImplementation()
   );
+  runner.registerImplementation(HANDLES_LIST_TOOL_ID, createHandlesListImplementation());
+  runner.registerImplementation(HANDLES_OPEN_TOOL_ID, createHandlesOpenImplementation());
 
   if (options.tasks) {
     runner.registerImplementation(

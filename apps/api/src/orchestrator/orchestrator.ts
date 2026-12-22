@@ -363,7 +363,9 @@ function formatToolExecutionReply(
     toolId === 'file.find' ||
     toolId === 'file.search_content' ||
     toolId === 'desktop.act' ||
-    toolId === 'browser.act'
+    toolId === 'browser.act' ||
+    toolId === 'handles.list' ||
+    toolId === 'handles.open'
   ) {
     const msg = typeof data?.['message'] === 'string' ? data['message'] : 'Completed, sir.';
     return msg;
@@ -1045,6 +1047,41 @@ export function matchFastPathProposal(input: string): ToolProposal | undefined {
       toolId: 'browser.act',
       arguments: { url: browserActMatch[1], steps: [{ action: 'extract' }] }
     };
+  }
+
+  // 19. Social & Account Handles: "open my instagram", "mera telegram kholo", "list my handles"
+  if (
+    /^(?:list|show)\s+(?:my\s+)?(?:social\s+)?(?:handles|accounts)|mere\s+(?:accounts|handles)\s+(?:dikhao|batao)$/i.test(
+      lower
+    )
+  ) {
+    return {
+      proposalId: `fast-${Date.now()}`,
+      toolId: 'handles.list',
+      arguments: {}
+    };
+  }
+
+  const handleOpenMatch =
+    lower.match(
+      /^(?:please\s+|kripya\s+)?(?:open|launch|check)\s+(?:my\s+)?(instagram|insta|facebook|fb|twitter|x|telegram|linkedin|discord|youtube)\s*(?:account|handle|profile|channel)?$/i
+    ) ||
+    lower.match(
+      /^(?:please\s+|kripya\s+)?(?:mera|meri|apna)?\s*(instagram|insta|facebook|fb|twitter|x|telegram|linkedin|discord|youtube)\s+(?:kholo|chalao|open\s+karo)$/i
+    );
+  if (handleOpenMatch && handleOpenMatch[1]) {
+    let plat = handleOpenMatch[1].toLowerCase();
+    if (plat === 'insta') plat = 'instagram';
+    if (plat === 'fb') plat = 'facebook';
+    if (plat === 'x') plat = 'twitter';
+    // Keep bare "open youtube" going to app.open unless user said "my youtube" / "mera youtube"
+    if (plat !== 'youtube' || /\b(?:my|mera|meri|channel)\b/i.test(lower)) {
+      return {
+        proposalId: `fast-${Date.now()}`,
+        toolId: 'handles.open',
+        arguments: { platform: plat }
+      };
+    }
   }
 
   return undefined;
