@@ -11,16 +11,18 @@ describe('ChatPanel', () => {
     delete (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
   });
 
-  it('renders initial welcome message, input field, and multimodal attach button', () => {
+  it('renders initial welcome message, input field, and multimodal attach button inside + menu', () => {
     render(<ChatPanel />);
     expect(screen.getByText(/Hello. I am ULTRON/)).toBeTruthy();
     expect(screen.getByPlaceholderText(/ask ULTRON to calculate/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
     expect(screen.getByText('Attach')).toBeTruthy();
     expect(screen.getByText('Send →')).toBeTruthy();
   });
 
   it('renders voice control buttons and toggles voice output', () => {
     render(<ChatPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
 
     const voiceBtn = screen.getByRole('button', { name: 'Voice Command' });
     expect(voiceBtn).toBeTruthy();
@@ -63,6 +65,7 @@ describe('ChatPanel', () => {
     (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = MockSpeechRecognition;
 
     render(<ChatPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
 
     const voiceBtn = screen.getByRole('button', { name: 'Voice Command' });
     fireEvent.click(voiceBtn);
@@ -85,6 +88,7 @@ describe('ChatPanel', () => {
     vi.stubGlobal('webkitSpeechRecognition', undefined);
 
     render(<ChatPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
 
     const voiceBtn = screen.getByRole('button', { name: 'Voice Command' });
     fireEvent.click(voiceBtn);
@@ -92,24 +96,22 @@ describe('ChatPanel', () => {
     expect(screen.getByText(/Voice recognition is not supported in this browser/i)).toBeTruthy();
   });
 
-  it('renders JARVIS standby wake-word pill and toggles wake-word listening', () => {
+  it('toggles wake-word listening cleanly inside + menu without standby banner', () => {
     render(<ChatPanel />);
 
-    // Verify standby pill is visible on initial load
-    expect(screen.getByTestId('jarvis-standby-pill')).toBeTruthy();
-    expect(screen.getByText(/Standby: Say/i)).toBeTruthy();
+    expect(screen.queryByTestId('jarvis-standby-pill')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
 
     const wakeWordToggleBtn = screen.getByRole('button', { name: /Wake Word ON/i });
     expect(wakeWordToggleBtn).toBeTruthy();
 
     // Toggle OFF
     fireEvent.click(wakeWordToggleBtn);
-    expect(screen.queryByTestId('jarvis-standby-pill')).toBeNull();
     expect(screen.getByRole('button', { name: /Wake Word OFF/i })).toBeTruthy();
 
     // Toggle back ON
     fireEvent.click(screen.getByRole('button', { name: /Wake Word OFF/i }));
-    expect(screen.getByTestId('jarvis-standby-pill')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Wake Word ON/i })).toBeTruthy();
   });
 
   it('activates JARVIS command HUD when wake word "Ultron" is spoken', () => {
@@ -157,8 +159,8 @@ describe('ChatPanel', () => {
 
     render(<ChatPanel />);
 
-    // Ultron starts in standby mode
-    expect(screen.getByTestId('jarvis-standby-pill')).toBeTruthy();
+    // Ultron starts without standby pill or active HUD
+    expect(screen.queryByTestId('jarvis-standby-pill')).toBeNull();
     expect(screen.queryByTestId('jarvis-voice-hud')).toBeNull();
 
     // Simulate user speaking wake word "Ultron"

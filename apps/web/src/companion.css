@@ -1325,3 +1325,194 @@
   background: rgba(239, 68, 68, 0.25);
   color: #fca5a5;
 }
+
+/* Memory Panel & Form Contrast + Responsiveness (Light & Dark themes) */
+.memory-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 980px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+.memory-panel .panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.memory-panel .panel-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.memory-panel .card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 18px;
+  color: var(--text-main);
+  box-sizing: border-box;
+}
+.memory-panel .form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.memory-panel .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.memory-panel .form-group label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.memory-panel .input-select,
+.memory-panel .input-text,
+.memory-panel .input-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-main);
+  font-size: 13.5px;
+  font-family: inherit;
+  outline: none;
+}
+.memory-panel .input-select option {
+  background: var(--bg-surface-elevated);
+  color: var(--text-main);
+}
+.memory-panel .input-select:focus,
+.memory-panel .input-text:focus,
+.memory-panel .input-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.16);
+}
+.memory-filter-bar .filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.memory-filter-bar .filter-search {
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+.memory-filter-bar .filter-type {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 140px;
+}
+.memory-filter-bar .checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.memory-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.memory-card-header .badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.memory-card-header .memory-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.memory-panel .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-color);
+  transition: transform 0.14s ease, filter 0.14s ease, background 0.14s ease;
+}
+.memory-panel .btn-xs,
+.memory-panel .btn-sm {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+.memory-panel .btn-primary {
+  background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #ffffff;
+}
+.memory-panel .btn-secondary {
+  background: var(--bg-surface-elevated);
+  color: var(--text-main);
+}
+.memory-panel .btn-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #ef4444;
+}
+.memory-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Responsive mobile navigation strip when screen is narrow */
+@media (max-width: 768px) {
+  .companion-layout {
+    flex-direction: column;
+  }
+  .companion-sidebar {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border-color);
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 8px;
+    gap: 6px;
+  }
+  .companion-sidebar .companion-brand,
+  .companion-sidebar .companion-nav-label,
+  .companion-sidebar .companion-new,
+  .companion-sidebar .companion-user {
+    display: none;
+  }
+  .companion-sidebar .companion-nav {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 7px 10px;
+  }
+}

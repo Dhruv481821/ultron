@@ -128,6 +128,22 @@ export function App() {
       } catch {
         setPendingCount(null);
       }
+
+      try {
+        const stopRes = await fetch('/api/v1/emergency-stop');
+        if (stopRes.ok) {
+          const stopData = (await stopRes.json()) as EmergencyStopStatus;
+          if (stopData && (stopData.state === 'running' || stopData.state === 'stopped')) {
+            setEmergencyStatus(stopData);
+          } else {
+            setEmergencyStatus(null);
+          }
+        } else {
+          setEmergencyStatus(null);
+        }
+      } catch {
+        setEmergencyStatus(null);
+      }
     };
 
     void fetchPending();
@@ -490,10 +506,6 @@ export function App() {
               </button>
             </div>
           </header>
-          <div className="companion-safety">
-            <StatusPanel />
-            <EmergencyStopControl onStatusChange={setEmergencyStatus} />
-          </div>
           <div className="companion-main-body">
             <main className="companion-content">
               {activeTab === 'overview' && (
@@ -829,6 +841,10 @@ export function App() {
                   </section>
                   <section className="companion-card">
                     <h2>Subsystems &amp; Controls</h2>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+                      <StatusPanel />
+                      <EmergencyStopControl onStatusChange={setEmergencyStatus} />
+                    </div>
                     <p>
                       Today&apos;s rhythm:{' '}
                       <strong>

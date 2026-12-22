@@ -49,7 +49,9 @@ describe('App Sidebar Toggles', () => {
 
   it('routes an overview prompt through the existing orchestration contract', async () => {
     render(<App />);
-    await screen.findByText('SYSTEM RUNNING');
+    await waitFor(() => {
+      expect((screen.getByLabelText('Ask Ultron anything…') as HTMLInputElement).disabled).toBe(false);
+    });
     fireEvent.change(screen.getByLabelText('Ask Ultron anything…'), {
       target: { value: 'What is 2 + 2?' }
     });
@@ -67,7 +69,9 @@ describe('App Sidebar Toggles', () => {
   it('blocks overview execution while emergency stop status is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
     render(<App />);
-    await screen.findByText('STATUS UNKNOWN');
+    await waitFor(() => {
+      expect((screen.getByLabelText('Ask Ultron anything…') as HTMLInputElement).disabled).toBe(true);
+    });
     expect((screen.getByLabelText('Ask Ultron anything…') as HTMLInputElement).disabled).toBe(true);
     expect(
       (screen.getByRole('button', { name: 'Send prompt' }) as HTMLButtonElement).disabled

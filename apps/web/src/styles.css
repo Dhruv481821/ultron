@@ -5214,3 +5214,113 @@ body,
   background: #0ea5e9;
   color: #020617;
 }
+
+/* Compact + menu & responsive floating chat composer */
+.ultron-floating-input-wrapper {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px 22px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.ultron-floating-input-box {
+  width: min(640px, 92%);
+  max-width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  border-radius: 22px;
+  box-shadow:
+    0 18px 42px rgba(15, 23, 42, 0.24),
+    0 4px 14px rgba(139, 92, 246, 0.16);
+  backdrop-filter: blur(16px);
+  pointer-events: auto;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+.ultron-floating-input-box:focus-within {
+  transform: translateY(-2px);
+  box-shadow:
+    0 22px 48px rgba(15, 23, 42, 0.28),
+    0 6px 20px rgba(139, 92, 246, 0.24);
+}
+.ultron-input-dock {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ultron-plus-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  background: rgba(139, 92, 246, 0.16);
+  color: var(--text-main, #1e293b);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+.ultron-plus-btn:hover {
+  background: rgba(139, 92, 246, 0.28);
+  transform: scale(1.06);
+}
+.ultron-plus-popover {
+  position: absolute;
+  bottom: 42px;
+  left: 0;
+  min-width: 210px;
+  max-width: min(280px, 85vw);
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 40;
+}
+.ultron-plus-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.ultron-plus-item:hover {
+  background: rgba(139, 92, 246, 0.18);
+}
+.ultron-plus-item.active {
+  background: rgba(139, 92, 246, 0.24);
+  color: #c4b5fd;
+}
+.ultron-plus-model {
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.ultron-plus-model .model-select-dropdown {
+  width: 100%;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+@media (max-width: 768px) {
+  .ultron-floating-input-box {
+    padding: 8px 10px;
+  }
+  .ultron-send-btn {
+    padding: 6px 12px;
+    font-size: 12.5px;
+  }
+}

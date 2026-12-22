@@ -34,10 +34,17 @@ interface Props {
     ((filePath?: string | undefined, content?: string | undefined) => void) | undefined;
 }
 
+const format12HourTime = (): string =>
+  new Date().toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true
+  });
+
 const DEFAULT_WELCOME_MESSAGE: Message = {
   id: 'welcome',
   sender: 'assistant',
-  timestamp: new Date().toLocaleTimeString(),
+  timestamp: format12HourTime(),
   text: 'Hello. I am ULTRON, your local-first personal assistant. How can I assist you with planning, calculation, or workspace analysis today?'
 };
 
@@ -94,6 +101,7 @@ export function ChatPanel({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [audioVolume, setAudioVolume] = useState<number>(0);
   const [standbyHeard, setStandbyHeard] = useState<string>('');
+  const [plusMenuOpen, setPlusMenuOpen] = useState<boolean>(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -927,7 +935,7 @@ export function ChatPanel({
     const userMsg: Message = {
       id: `user-${Date.now()}`,
       sender: 'user',
-      timestamp: new Date().toLocaleTimeString(),
+      timestamp: format12HourTime(),
       text: trimmed || (currentImages ? '[Image attached]' : ''),
       ...(currentImages ? { images: currentImages } : {})
     };
@@ -990,7 +998,7 @@ export function ChatPanel({
       const assistantMsg: Message = {
         id: `assistant-${Date.now()}`,
         sender: 'assistant',
-        timestamp: new Date().toLocaleTimeString(),
+        timestamp: format12HourTime(),
         text: assistantResponse.reply,
         response: assistantResponse
       };
@@ -1086,11 +1094,7 @@ export function ChatPanel({
               ) : (
                 <div className="ultron-assistant-turn">
                   <div className="ultron-message-header">
-                    <span className="assistant-avatar">🛡️</span>
                     <span className="assistant-name">ULTRON</span>
-                    {msg.response?.model && (
-                      <span className="assistant-model-tag">{msg.response.model}</span>
-                    )}
                   </div>
 
                   <div className="ultron-message-body">
@@ -1263,34 +1267,6 @@ export function ChatPanel({
       {/* Modern Floating Bottom Input Bar */}
       <div className="ultron-floating-input-wrapper">
         <div className={`ultron-floating-input-box ${isListening ? 'listening-glow' : ''}`}>
-          {/* JARVIS Standby Wake-Word Pill */}
-          {wakeWordEnabled && !isListening && (
-            <div className="jarvis-standby-pill" data-testid="jarvis-standby-pill">
-              <div className="standby-pill-left">
-                <span className="standby-pulse-dot" />
-                <span className="standby-text">
-                  Standby: Say <strong>"Ultron"</strong>
-                  {standbyHeard ? (
-                    <span className="standby-heard-tag"> (Heard: "{standbyHeard}")</span>
-                  ) : (
-                    ' (Listening…)'
-                  )}
-                </span>
-                {audioVolume > 3 && (
-                  <span className="standby-volume-badge">🎙️ Voice {audioVolume}%</span>
-                )}
-              </div>
-              <button
-                type="button"
-                className="standby-quick-mic-btn"
-                onClick={() => void startListening(false)}
-                title="Activate Voice Command immediately (or say 'Ultron')"
-              >
-                🎙️ Speak Now
-              </button>
-            </div>
-          )}
-
           {/* JARVIS Speaking Pill Indicator */}
           {isSpeaking && (
             <div className="jarvis-speaking-pill" data-testid="jarvis-speaking-pill">
@@ -1451,7 +1427,7 @@ export function ChatPanel({
           />
 
           <div className="ultron-input-toolbar">
-            <div className="toolbar-left">
+            <div className="toolbar-left" style={{ position: 'relative' }}>
               <input
                 type="file"
                 ref={fileInputRef}
@@ -1465,98 +1441,96 @@ export function ChatPanel({
               />
               <button
                 type="button"
-                className="toolbar-btn attach-image-btn"
-                title="Attach image or screenshot (PNG, JPEG, WebP, GIF)"
-                onClick={() => fileInputRef.current?.click()}
+                className="ultron-plus-btn"
+                aria-label="More tools"
+                title="Attach, @workspace, Voice & Model"
+                onClick={() => setPlusMenuOpen((prev) => !prev)}
               >
-                <span className="btn-icon">📎</span>
-                <span>Attach</span>
+                +
               </button>
-              <button
-                type="button"
-                className="toolbar-btn add-context-btn"
-                title="Add @workspace context to message"
-                onClick={() => {
-                  setInput((prev) => (prev ? `${prev} ` : '') + '@workspace ');
-                  textareaRef.current?.focus();
-                }}
-              >
-                <span className="btn-icon">+</span>
-                <span>@workspace</span>
-              </button>
-              <button
-                type="button"
-                className={`toolbar-btn voice-mic-btn ${isListening ? 'listening-active' : ''}`}
-                aria-label={isListening ? 'Stop Voice Command' : 'Voice Command'}
-                title={
-                  isListening
-                    ? 'Stop Voice Command (Alt+V)'
-                    : 'Voice Command - Talk to Ultron (Alt+V)'
-                }
-                onClick={isListening ? stopListening : () => void startListening(false)}
-              >
-                <span className={`btn-icon ${isListening ? 'pulse-mic' : ''}`}>
-                  {isListening ? '🔴' : '🎙️'}
-                </span>
-                <span>{isListening ? 'Listening…' : 'Voice'}</span>
-              </button>
-              <button
-                type="button"
-                className={`toolbar-btn voice-tts-btn ${voiceOutputEnabled ? 'tts-active' : ''}`}
-                aria-label={voiceOutputEnabled ? 'Voice Output ON' : 'Voice Output OFF'}
-                title={
-                  voiceOutputEnabled
-                    ? 'Voice Output ON (Ultron speaks replies) - Click to Mute'
-                    : 'Voice Output Muted - Click to Enable Spoken Replies'
-                }
-                onClick={toggleVoiceOutput}
-              >
-                <span className="btn-icon">{voiceOutputEnabled ? '🔊' : '🔇'}</span>
-                <span className="tts-label">{voiceOutputEnabled ? 'Voice ON' : 'Voice OFF'}</span>
-              </button>
-              <button
-                type="button"
-                className={`toolbar-btn wake-word-btn ${wakeWordEnabled ? 'wake-active' : ''}`}
-                aria-label={wakeWordEnabled ? 'Wake Word ON ("Ultron")' : 'Wake Word OFF'}
-                title={
-                  wakeWordEnabled
-                    ? 'Hands-Free Wake Word Active: Say "Ultron" anytime to activate Ultron - Click to Disable'
-                    : 'Wake Word Inactive - Click to enable hands-free "Ultron" activation'
-                }
-                onClick={toggleWakeWord}
-              >
-                <span className="btn-icon">⚡</span>
-                <span className="wake-label">
-                  {wakeWordEnabled ? 'Wake: "Ultron"' : 'Wake: OFF'}
-                </span>
-              </button>
-              {availableModels.length > 0 ? (
-                <div className="model-select-wrapper" title="Choose AI Provider / Model">
-                  <select
-                    className="model-select-dropdown"
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
+
+              {plusMenuOpen && (
+                <div className="ultron-plus-popover">
+                  <button
+                    type="button"
+                    className="ultron-plus-item"
+                    title="Attach image or screenshot (PNG, JPEG, WebP, GIF)"
+                    onClick={() => {
+                      fileInputRef.current?.click();
+                      setPlusMenuOpen(false);
+                    }}
                   >
-                    <option value="">Auto-Route (Default)</option>
-                    {availableModels.map((m) => (
-                      <option key={`${m.provider}-${m.model}`} value={m.model}>
-                        {m.label} {m.default ? '★' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <div className="model-pill" title="Default Model">
-                  <span className="model-indicator-dot" />
-                  <span>Auto-Route</span>
+                    <span>📎</span>
+                    <span>Attach</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ultron-plus-item"
+                    title="Add @workspace context to message"
+                    onClick={() => {
+                      setInput((prev) => (prev ? `${prev} ` : '') + '@workspace ');
+                      setPlusMenuOpen(false);
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    <span>#</span>
+                    <span>@workspace</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ultron-plus-item ${isListening ? 'active' : ''}`}
+                    aria-label={isListening ? 'Stop Voice Command' : 'Voice Command'}
+                    onClick={() => {
+                      if (isListening) {
+                        stopListening();
+                      } else {
+                        void startListening(false);
+                      }
+                      setPlusMenuOpen(false);
+                    }}
+                  >
+                    <span>{isListening ? '🔴' : '🎙️'}</span>
+                    <span>{isListening ? 'Listening…' : 'Voice'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ultron-plus-item ${voiceOutputEnabled ? 'active' : ''}`}
+                    aria-label={voiceOutputEnabled ? 'Voice Output ON' : 'Voice Output OFF'}
+                    onClick={toggleVoiceOutput}
+                  >
+                    <span>{voiceOutputEnabled ? '🔊' : '🔇'}</span>
+                    <span>{voiceOutputEnabled ? 'Voice ON' : 'Voice OFF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`ultron-plus-item ${wakeWordEnabled ? 'active' : ''}`}
+                    aria-label={wakeWordEnabled ? 'Wake Word ON ("Ultron")' : 'Wake Word OFF'}
+                    onClick={toggleWakeWord}
+                  >
+                    <span>⚡</span>
+                    <span>{wakeWordEnabled ? 'Wake: "Ultron"' : 'Wake: OFF'}</span>
+                  </button>
+                  {availableModels.length > 0 && (
+                    <div className="ultron-plus-model">
+                      <select
+                        className="model-select-dropdown"
+                        value={selectedModel}
+                        onChange={(e) => setSelectedModel(e.target.value)}
+                      >
+                        <option value="">Auto-Route</option>
+                        {availableModels.map((m) => (
+                          <option key={`${m.provider}-${m.model}`} value={m.model}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             <div className="toolbar-right">
-              <div className="status-indicator-pill" title="Deterministic local Fastify pipeline">
-                <span>⚡ Local API</span>
-              </div>
               <button
                 type="button"
                 className="ultron-send-btn"

@@ -461,10 +461,16 @@ export function MemoryPanel() {
                 )}
 
                 <div className="memory-card-footer">
-                  <span className="meta-text">ID: {m.id.slice(0, 8)}…</span>
                   <span className="meta-text">Source: {m.source.kind}</span>
                   <span className="meta-text">
-                    Updated: {new Date(m.updatedAt).toLocaleTimeString()}
+                    Updated:{' '}
+                    {new Date(m.updatedAt).toLocaleString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                      hour12: true
+                    })}
                   </span>
                 </div>
               </div>
