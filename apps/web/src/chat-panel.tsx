@@ -1562,7 +1562,21 @@ export function ChatPanel({
               )}
             </div>
 
-            <div className="toolbar-right">
+            <div className="toolbar-right" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {(isSpeaking || isListening) && (
+                <button
+                  type="button"
+                  className="companion-secondary"
+                  style={{ padding: '6px 10px', fontSize: '11.5px' }}
+                  onClick={() => {
+                    stopSpeaking();
+                    stopListening();
+                  }}
+                  title="Stop Ultron from speaking or listening (Esc)"
+                >
+                  ⏹ Stop
+                </button>
+              )}
               <button
                 type="button"
                 className="ultron-send-btn"

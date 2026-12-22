@@ -635,7 +635,21 @@ export function App() {
                       <p>Plan, create and get things done, at your pace.</p>
                       <span className="companion-ready">
                         <i className={isStopped ? 'paused' : ''} />
-                        {isStopped ? 'Execution paused or status unavailable' : 'Ultron is ready'}
+                        {isStopped
+                          ? emergencyStatus === null
+                            ? 'Backend offline — connect Laptop Bridge in Settings'
+                            : 'Execution paused'
+                          : 'Ultron is ready'}
+                        {isStopped && emergencyStatus === null && (
+                          <button
+                            type="button"
+                            className="companion-secondary"
+                            style={{ marginLeft: '8px', padding: '3px 9px', fontSize: '11.5px' }}
+                            onClick={() => navigate('settings')}
+                          >
+                            Connect Bridge
+                          </button>
+                        )}
                       </span>
                     </div>
                     {mascot()}
