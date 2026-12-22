@@ -22,11 +22,19 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
     return data;
   };
 
+  const parseJsonStatus = async (res: Response): Promise<EmergencyStopStatus> => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = typeof res.headers?.get === 'function' ? (res.headers.get('content-type') ?? '') : 'application/json';
+    if (!ct.includes('application/json')) {
+      throw new Error('Local ULTRON backend not connected — configure Laptop Bridge in Settings.');
+    }
+    return parseStatus(await res.json());
+  };
+
   const fetchStatus = async () => {
     try {
       const res = await fetch('/api/v1/emergency-stop');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = parseStatus(await res.json());
+      const data = await parseJsonStatus(res);
       setStatus(data);
       onStatusChange?.(data);
       setError(null);
@@ -49,8 +57,7 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
     setLoading(true);
     try {
       const res = await fetch('/api/v1/emergency-stop', { method: 'POST' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = parseStatus(await res.json());
+      const data = await parseJsonStatus(res);
       setStatus(data);
       onStatusChange?.(data);
       setError(null);
@@ -67,8 +74,7 @@ export function EmergencyStopControl({ onStatusChange }: Props) {
     setLoading(true);
     try {
       const res = await fetch('/api/v1/emergency-stop', { method: 'DELETE' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = parseStatus(await res.json());
+      const data = await parseJsonStatus(res);
       setStatus(data);
       onStatusChange?.(data);
       setError(null);

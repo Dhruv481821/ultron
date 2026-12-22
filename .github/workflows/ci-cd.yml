@@ -1,0 +1,68 @@
+name: ULTRON CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - security-approval-milestone
+  pull_request:
+    branches:
+      - main
+      - security-approval-milestone
+
+jobs:
+  build-and-test:
+    name: Build & Test Monorepo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build all workspaces
+        run: npm run build
+
+      - name: Run Web UI tests
+        run: npm run test --workspace=@ultron/web
+
+      - name: Run API test suite
+        run: npm run test --workspace=@ultron/api
+
+  docker-build:
+    name: Build & Verify Docker Images
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build ULTRON API Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/api/Dockerfile
+          push: false
+          tags: ultron-api:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build ULTRON Web Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/web/Dockerfile
+          push: false
+          tags: ultron-web:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
