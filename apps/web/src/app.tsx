@@ -472,21 +472,7 @@ export function App() {
         )}
         <div className="companion-main">
           <header className="companion-topbar">
-            <div className="companion-breadcrumb">
-              <button
-                className="companion-icon"
-                aria-label="Toggle Left Sidebar"
-                onClick={() => setLeftSidebarOpen((v) => !v)}
-              >
-                ☰
-              </button>
-              <span>Workspace /</span>
-              <strong>{TAB_LABELS[activeTab]}</strong>
-            </div>
-            <div className="companion-top-actions">
-              <button className="companion-search" onClick={() => setSearchOpen(true)}>
-                ⌕ Search <kbd>Ctrl K</kbd>
-              </button>
+            <div className="companion-top-actions" style={{ marginLeft: 'auto' }}>
               <button
                 className="companion-icon"
                 title="Toggle theme"
@@ -494,14 +480,6 @@ export function App() {
                 onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
               >
                 {theme === 'light' ? '☾' : '☀'}
-              </button>
-              <button
-                className="companion-icon"
-                title="Desktop layout"
-                aria-label="Desktop layout"
-                onClick={() => setDesktop((v) => !v)}
-              >
-                ▣
               </button>
               <button
                 className="companion-icon"

@@ -75,11 +75,13 @@ describe('App Sidebar Toggles', () => {
     expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/v1/orchestrate')).toBe(false);
   });
 
-  it('toggles left sidebar with ChatGPT-style close button and reopen button', () => {
+  it('closes left sidebar with ChatGPT-style close button and hides topbar clutter', () => {
     render(<App />);
 
     // Initially, left sidebar is open and has "New chat" button
     expect(screen.getByText('New chat')).toBeTruthy();
+    expect(screen.queryByLabelText('Toggle Left Sidebar')).toBeNull();
+    expect(screen.queryByLabelText('Desktop layout')).toBeNull();
 
     // Find and click the ChatGPT-style close button inside the left sidebar header
     const closeLeftBtn = screen.getByLabelText('Close left sidebar');
@@ -87,13 +89,6 @@ describe('App Sidebar Toggles', () => {
 
     // Left sidebar should now be closed
     expect(screen.queryByText('New chat')).toBeNull();
-
-    // Reopen via topbar toggle button
-    const openLeftBtn = screen.getByLabelText('Toggle Left Sidebar');
-    fireEvent.click(openLeftBtn);
-
-    // Left sidebar should be visible again
-    expect(screen.getByText('New chat')).toBeTruthy();
   });
 
   it('moves Subsystems & Controls into Settings without a right sidebar', () => {
