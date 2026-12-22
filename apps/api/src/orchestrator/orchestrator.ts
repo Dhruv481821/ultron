@@ -1554,6 +1554,24 @@ export function createOrchestrator(
           };
         }
 
+        // INTENT GUARD: Prevent hallucinated app.open (especially Calculator) when user did not ask to open an app
+        if (toolProposal.toolId === 'app.open') {
+          const proposedApp = String(toolProposal.arguments['app'] ?? '').trim().toLowerCase();
+          const hasOpenVerb =
+            /\b(open|launch|start|run|play|visit|go\s+to|kholo|chalao|shuru|खोलो|चलाओ)\b/i.test(
+              lowerInput
+            );
+          const isCalcProposal = proposedApp === 'calculator' || proposedApp === 'calc';
+          const userMentionedCalc = /\b(calculator|calc|कैलकुलेटर)\b/i.test(lowerInput);
+          if (!hasOpenVerb || (isCalcProposal && !userMentionedCalc)) {
+            return {
+              reply: 'Standing by, sir. How may I assist you?',
+              model: modelName,
+              outcome: 'text'
+            };
+          }
+        }
+
         // INTENT GUARD: Prevent hallucinated system.control actions when user did not request system control
         if (toolProposal.toolId === 'system.control') {
           const isSystemControlIntent =
