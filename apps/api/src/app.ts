@@ -47,6 +47,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
+  createHandlesOpenImplementation,
   loadSocialHandles,
   upsertSocialHandle
 } from './tools/handles.js';
@@ -730,6 +731,14 @@ export function buildApp(config: AppConfig, dependencies: AppDependencies = {}):
     }
     const handles = upsertSocialHandle(body);
     return { handles };
+  });
+
+  app.post<{ Params: { platform: string } }>('/v1/handles/:platform/open', async (request) => {
+    const impl = createHandlesOpenImplementation();
+    return impl(
+      { platform: request.params.platform },
+      { invocationId: `handle-${Date.now()}`, signal: new AbortController().signal }
+    );
   });
 
   app.post<{ Body: CreateTaskRequest }>('/v1/tasks', async (request, reply): Promise<Task> => {
