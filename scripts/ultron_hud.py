@@ -42,7 +42,7 @@ class UltronHUD:
         if self._started:
             return
         self._started = True
-        threading.Thread(target=self._run_tk, name="UltronHUD-UI", daemon=True).start()
+        # Only run the unobtrusive Windows System Tray icon (no floating window covering the screen)
         threading.Thread(target=self._run_tray, name="UltronHUD-Tray", daemon=True).start()
 
     def set_state(self, state: str, detail: str = ""):
