@@ -66,6 +66,54 @@ interface HandlesPanelProps {
   onAskUltron: (prompt: string) => void;
 }
 
+const PLATFORM_DOMAINS: Record<string, string> = {
+  instagram: 'instagram.com',
+  telegram: 'telegram.org',
+  whatsapp: 'whatsapp.com',
+  twitter: 'x.com',
+  x: 'x.com',
+  youtube: 'youtube.com',
+  facebook: 'facebook.com',
+  linkedin: 'linkedin.com',
+  github: 'github.com',
+  discord: 'discord.com'
+};
+
+function getAppLogoUrl(item: SocialHandle): string | null {
+  const known = PLATFORM_DOMAINS[item.platform];
+  if (known) {
+    return `https://www.google.com/s2/favicons?domain=${known}&sz=64`;
+  }
+  try {
+    const parsed = new URL(normalizeUrl(item.url));
+    if (parsed.hostname) {
+      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(parsed.hostname)}&sz=64`;
+    }
+  } catch {
+    // ignore invalid url
+  }
+  return null;
+}
+
+function PlatformLogo({ item }: { item: SocialHandle }) {
+  const [failed, setFailed] = useState(false);
+  const logoUrl = getAppLogoUrl(item);
+  return (
+    <span className="handle-logo-badge">
+      {logoUrl && !failed ? (
+        <img
+          src={logoUrl}
+          alt={item.label}
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span>{PLATFORM_ICONS[item.platform] ?? '🌐'}</span>
+      )}
+    </span>
+  );
+}
+
 const PLATFORM_ICONS: Record<string, string> = {
   instagram: '📸',
   telegram: '✈️',
@@ -569,7 +617,7 @@ function buildClientProfileUrl(platform: string, handle: string, currentUrl: str
             return (
               <section
                 key={item.platform}
-                className="companion-card"
+                className="companion-card handle-card"
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
@@ -582,9 +630,9 @@ function buildClientProfileUrl(platform: string, handle: string, currentUrl: str
                   }
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.05rem' }}>
-                    <span>{PLATFORM_ICONS[item.platform] ?? '🌐'}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px', fontSize: '1.02rem' }}>
+                    <PlatformLogo item={item} />
                     <span>{item.label}</span>
                   </h2>
                   <button
